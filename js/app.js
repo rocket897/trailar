@@ -42,16 +42,19 @@ class TrailApp {
     this.yolo = new YoloObstacleDetector(this.dom.yoloCanvas);
     this.yoloGuidance = { status: 'clear', nudgeDeg: 0, message: '' };
 
-    // Trail & navigation state
+    // Trail & game state
     this.plannerMode = 'route'; // 'route' (auto walking route) | 'custom' (multi-checkpoint trail)
     this.rawCheckpoints = []; // User-selected destination or custom checkpoints
     this.waypoints = []; // Densified AR breadcrumbs
     this.activeIndex = 0; // Next uncollected waypoint index
     this.obstacles = []; // User-flagged blocked spots
-    this.routeProvider = 'READY';
     this.isRouting = false;
     this.lastAutoRerouteAt = 0;
     this.victoryShown = false;
+    this.isAutoStarterQuest = false;
+    this.reanchoredStarterToGps = false;
+    this.questStartSteps = 0;
+    this._lastDisplayedSteps = -1;
 
     this._lastFrameTime = performance.now();
     this._toastTimer = null;
@@ -75,24 +78,18 @@ class TrailApp {
       topHud: $('top-hud'),
       bottomDock: $('bottom-dock'),
       destModal: $('dest-modal'),
+      stepPill: $('step-pill'),
+      stepCount: $('step-count'),
+      orbPill: $('orb-pill'),
+      orbCount: $('orb-count'),
+      questPill: $('quest-pill'),
       cueIcon: $('cue-icon'),
       cueTitle: $('cue-title'),
-      cueSub: $('cue-sub'),
       nextDist: $('next-dist'),
-      totalDist: $('total-dist'),
       progressFill: $('progress-fill'),
-      progressText: $('progress-text'),
-      gpsBadge: $('gps-badge'),
-      compassHeading: $('compass-heading'),
-      compassTargetDot: $('compass-target-dot'),
-      routeProviderBadge: $('route-provider-badge'),
       offscreenCue: $('offscreen-cue'),
       offscreenCueText: $('offscreen-cue-text'),
       toast: $('toast'),
-      calibBar: $('calib-bar'),
-      btnCalibLeft: $('btn-calib-left'),
-      btnCalibReset: $('btn-calib-reset'),
-      btnCalibRight: $('btn-calib-right'),
       btnLaunchLive: $('btn-launch-live'),
       btnOpenRoute: $('btn-open-route'),
       btnCloseDest: $('btn-close-dest'),
@@ -103,16 +100,17 @@ class TrailApp {
       btnClearTrail: $('btn-clear-trail'),
       btnShareTrail: $('btn-share-trail'),
       btnObstacle: $('btn-obstacle'),
-      btnRecenter: $('btn-recenter'),
       victoryModal: $('victory-modal'),
       victorySummary: $('victory-summary'),
+      victoryOrbs: $('victory-orbs'),
+      victorySteps: $('victory-steps'),
       btnVictoryNew: $('btn-victory-new'),
       btnVictoryClose: $('btn-victory-close'),
     };
   }
 
   _bindEvents() {
-    // Launch AR Experience
+    // Launch AR Game
     this.dom.btnLaunchLive.addEventListener('click', async () => {
       unlockAudio();
       const label = this.dom.btnLaunchLive.querySelector('.cta-label');
@@ -124,12 +122,11 @@ class TrailApp {
 
       if (res.camera) {
         this.dom.video.classList.add('active');
-      } else {
-        this.showToast('Camera unavailable — running with 3D radar grid');
       }
 
+      // Auto-spawn a glowing orb quest immediately so the game starts right away!
       if (this.rawCheckpoints.length === 0) {
-        this.showToast('Tap 🔍 Route to pick a destination or spawn a Nearby Trail');
+        this.spawnDemoTrail({ auto: true });
       }
     });
 
@@ -203,30 +200,10 @@ class TrailApp {
     this.dom.btnYolo.addEventListener('click', () => this.toggleYoloVision());
     this.dom.btnObstacle.addEventListener('click', () => this.markPathBlockedAndReroute());
 
-    this.dom.btnRecenter.addEventListener('click', () => {
-      this.sensors.compassOffset = 0;
-      this.showToast('Compass & view recentered');
-    });
-
-    // Compass manual calibration buttons
-    this.dom.btnCalibLeft.addEventListener('click', () => {
-      this.sensors.nudgeCompassOffset(-5);
-      this.showToast(`Compass offset: ${Math.round(this.sensors.compassOffset)}°`);
-    });
-    this.dom.btnCalibRight.addEventListener('click', () => {
-      this.sensors.nudgeCompassOffset(5);
-      this.showToast(`Compass offset: ${Math.round(this.sensors.compassOffset)}°`);
-    });
-    this.dom.btnCalibReset.addEventListener('click', () => {
-      this.sensors.compassOffset = 0;
-      this.showToast('Compass offset reset to 0°');
-    });
-
     // Victory modal buttons
     this.dom.btnVictoryNew.addEventListener('click', () => {
       this.dom.victoryModal.classList.add('hidden');
-      this.clearTrail();
-      this.setDestModalOpen(true);
+      this.spawnDemoTrail();
     });
     this.dom.btnVictoryClose.addEventListener('click', () => {
       this.dom.victoryModal.classList.add('hidden');
@@ -258,8 +235,14 @@ class TrailApp {
     this.dom.splash.classList.add('hidden');
     this.dom.topHud.classList.remove('hidden');
     this.dom.bottomDock.classList.remove('hidden');
-    this.dom.calibBar.classList.remove('hidden');
-    this.dom.gpsBadge.textContent = this.sensors.gpsStatus;
+  }
+
+  _popPill(el) {
+    if (!el) return;
+    el.classList.remove('pop');
+    void el.offsetWidth;
+    el.classList.add('pop');
+    setTimeout(() => el.classList.remove('pop'), 220);
   }
 
   async toggleYoloVision() {
@@ -269,17 +252,16 @@ class TrailApp {
     if (this.yolo.enabled) {
       this.yolo.setEnabled(false);
       this.dom.btnYolo.classList.remove('active');
-      this.dom.yoloLabel.textContent = 'AI YOLO';
+      this.dom.yoloLabel.textContent = 'Vision';
       this.dom.yoloAlert.classList.add('hidden');
-      this.showToast('YOLOv8n obstacle detection paused');
+      this.showToast('AI Vision paused');
       return;
     }
 
-    // Ensure rear camera is streaming so YOLO has live video frames (works even in Demo mode!)
     if (!this.sensors.cameraActive) {
       const ok = await this.sensors.startCamera();
       if (!ok) {
-        this.showToast('Camera permission is needed for YOLOv8n obstacle vision');
+        this.showToast('Camera permission needed for Vision');
         return;
       }
       this.dom.video.classList.add('active');
@@ -289,22 +271,22 @@ class TrailApp {
       this.dom.yoloLabel.textContent = 'Loading…';
       try {
         await this.yolo.load((msg) => {
-          this.dom.yoloAlert.textContent = `🧠 ${msg}`;
+          this.dom.yoloAlert.textContent = `👁️ ${msg}`;
           this.dom.yoloAlert.classList.remove('hidden', 'danger');
         });
       } catch (err) {
-        this.dom.yoloLabel.textContent = 'AI YOLO';
+        this.dom.yoloLabel.textContent = 'Vision';
         this.dom.yoloAlert.classList.add('hidden');
-        this.showToast(`YOLOv8n load failed: ${err.message || 'check internet'}`);
+        this.showToast(`Vision failed: ${err.message || 'check connection'}`);
         return;
       }
     }
 
     this.yolo.setEnabled(true);
     this.dom.btnYolo.classList.add('active');
-    this.dom.yoloLabel.textContent = 'YOLO ON';
+    this.dom.yoloLabel.textContent = 'Vision ON';
     this.dom.yoloAlert.classList.add('hidden');
-    this.showToast('🧠 YOLOv8n active — point camera ahead to steer around obstacles!');
+    this.showToast('👁️ AI Vision active!');
   }
 
   setDestModalOpen(open) {
@@ -318,8 +300,10 @@ class TrailApp {
 
   async _setDestination(point) {
     this.plannerMode = 'route';
+    this.isAutoStarterQuest = false;
     this.rawCheckpoints = [{ ...point, label: point.label || 'Destination', isMilestone: true }];
     this.obstacles = [];
+    this.questStartSteps = this.sensors.steps;
     await this._rebuildTrail();
   }
 
@@ -333,22 +317,17 @@ class TrailApp {
     const pos = this.sensors.position;
     this.isRouting = true;
     this.victoryShown = false;
-    this.dom.routeProviderBadge.textContent = 'ROUTING…';
 
     try {
       if (this.plannerMode === 'route') {
         const via = [pos, ...this.rawCheckpoints];
         const result = await fetchWalkingRoute(via);
-        this.routeProvider =
-          result.provider === 'osrm-foot' ? 'WALKWAY ROUTE' : 'DIRECT TRAIL';
 
-        // Densify walking route into ~18m AR breadcrumbs
+        // Densify walking route into ~18m AR orbs
         const dense = densifyRoute(result.coordinates, 18);
-        // Drop the very first breadcrumb if it's right on top of the player
         if (dense.length > 1 && haversineDistance(pos, dense[0]) < 8) {
           dense.shift();
         }
-        // Tag final point with destination label
         if (dense.length > 0) {
           const lastRaw = this.rawCheckpoints[this.rawCheckpoints.length - 1];
           dense[dense.length - 1].label = lastRaw.label || 'Destination';
@@ -356,36 +335,26 @@ class TrailApp {
         }
         this.waypoints = dense;
       } else {
-        this.routeProvider = 'CUSTOM TRAIL';
         this.waypoints = densifyRoute(this.rawCheckpoints, 22);
       }
 
       this.activeIndex = 0;
-      this.dom.routeProviderBadge.textContent = this.routeProvider;
-
-      // In simulator mode, aim camera toward the first breadcrumb so it's immediately visible
-      if (this.sensors.mode === 'sim' && this.waypoints[0]) {
-        this.sensors.simHeading = bearingDeg(pos, this.waypoints[0]);
-      }
-
-      this.showToast(
-        `${this.waypoints.length} AR waypoints ready (${this.routeProvider})`
-      );
+      this.showToast(`✨ ${this.waypoints.length} orbs ahead — let's walk!`);
     } finally {
       this.isRouting = false;
     }
   }
 
-  spawnDemoTrail() {
+  spawnDemoTrail({ auto = false } = {}) {
     this.plannerMode = 'custom';
+    this.isAutoStarterQuest = auto;
     this.obstacles = [];
     this.rawCheckpoints = buildDemoTrail(this.sensors.position);
     this.waypoints = densifyRoute(this.rawCheckpoints, 16);
     this.activeIndex = 0;
     this.victoryShown = false;
-    this.routeProvider = 'NEARBY TRAIL';
-    this.dom.routeProviderBadge.textContent = 'NEARBY TRAIL';
-    this.showToast('Spawned 6-stop AR Trail around you!');
+    this.questStartSteps = this.sensors.steps;
+    this.showToast(`✨ ${this.waypoints.length} orbs spawned around you!`);
   }
 
   clearTrail() {
@@ -394,8 +363,7 @@ class TrailApp {
     this.obstacles = [];
     this.activeIndex = 0;
     this.victoryShown = false;
-    this.routeProvider = 'READY';
-    this.dom.routeProviderBadge.textContent = 'READY';
+    this.isAutoStarterQuest = false;
     this.showToast('Trail cleared');
   }
 
@@ -434,9 +402,7 @@ class TrailApp {
       }
       this.waypoints = dense;
       this.activeIndex = 0;
-      this.routeProvider = 'DETOUR ACTIVE';
-      this.dom.routeProviderBadge.textContent = 'DETOUR';
-      this.showToast('✅ Rerouted around obstacle!');
+      this.showToast('✅ Detour ready!');
     } finally {
       this.isRouting = false;
     }
@@ -478,40 +444,48 @@ class TrailApp {
   }
 
   _onSensorUpdate() {
-    this.dom.gpsBadge.textContent = this.sensors.gpsStatus;
+    // Re-anchor the initial auto-spawned quest onto the player's real GPS location on first fix
+    if (
+      this.sensors.hasRealGps &&
+      this.isAutoStarterQuest &&
+      !this.reanchoredStarterToGps &&
+      this.activeIndex === 0
+    ) {
+      this.reanchoredStarterToGps = true;
+      this.rawCheckpoints = buildDemoTrail(this.sensors.position);
+      this.waypoints = densifyRoute(this.rawCheckpoints, 16);
+    }
   }
 
   _updateGameplayAndHUD() {
     const pos = this.sensors.position;
     const heading = this.sensors.heading;
 
-    // Compass readout
-    const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
-    const cardinal = dirs[Math.round(heading / 45) % 8];
-    this.dom.compassHeading.textContent = `${Math.round(heading)}° ${cardinal}`;
+    // Live step counter with subtle bounce on increment
+    const steps = this.sensors.steps;
+    if (steps !== this._lastDisplayedSteps) {
+      const grew = this._lastDisplayedSteps >= 0 && steps > this._lastDisplayedSteps;
+      this._lastDisplayedSteps = steps;
+      this.dom.stepCount.textContent = steps.toLocaleString();
+      if (grew) this._popPill(this.dom.stepPill);
+    }
 
     if (this.waypoints.length === 0) {
-      this.dom.cueIcon.textContent = '🧭';
-      this.dom.cueTitle.textContent = 'No Active Trail';
-      this.dom.cueSub.textContent = 'Tap Route to search a destination or spawn a Nearby Trail';
-      this.dom.nextDist.textContent = '—';
-      this.dom.totalDist.textContent = 'Total —';
+      this.dom.cueIcon.textContent = '✨';
+      this.dom.cueTitle.textContent = 'Tap Trail to Play';
+      this.dom.nextDist.textContent = '';
       this.dom.progressFill.style.width = '0%';
-      this.dom.progressText.textContent = '0 / 0 Orbs';
-      this.dom.compassTargetDot.classList.add('hidden');
+      this.dom.orbCount.textContent = '0 / 0';
       this.dom.offscreenCue.classList.add('hidden');
       return;
     }
 
     if (this.activeIndex >= this.waypoints.length) {
       this.dom.cueIcon.textContent = '🏆';
-      this.dom.cueTitle.textContent = 'Trail Complete!';
-      this.dom.cueSub.textContent = 'All waypoints collected';
-      this.dom.nextDist.textContent = '0 m';
-      this.dom.totalDist.textContent = 'Arrived';
+      this.dom.cueTitle.textContent = 'Quest Complete!';
+      this.dom.nextDist.textContent = 'Done';
       this.dom.progressFill.style.width = '100%';
-      this.dom.progressText.textContent = `${this.waypoints.length} / ${this.waypoints.length} Orbs`;
-      this.dom.compassTargetDot.classList.add('hidden');
+      this.dom.orbCount.textContent = `${this.waypoints.length} / ${this.waypoints.length}`;
       this.dom.offscreenCue.classList.add('hidden');
       return;
     }
@@ -519,74 +493,65 @@ class TrailApp {
     const nextWp = this.waypoints[this.activeIndex];
     const distToNext = haversineDistance(pos, nextWp);
 
-    // Check geofence collection!
+    // Check geofence orb collection!
     if (distToNext <= COLLECT_RADIUS_METERS) {
       const enu = latLngToLocalENU(pos, nextWp);
       const isFinal = this.activeIndex === this.waypoints.length - 1;
       this.ar.spawnCollectionBurst(enu.east, enu.north, isFinal ? 0xffbe0b : 0x00f5d4);
 
       this.activeIndex++;
+      this._popPill(this.dom.orbPill);
 
       if (isFinal) {
         playVictoryFanfare();
         if (!this.victoryShown) {
           this.victoryShown = true;
-          this.dom.victorySummary.textContent = `You reached ${nextWp.label || 'your destination'} and collected all ${this.waypoints.length} AR waypoints!`;
+          const questSteps = Math.max(0, this.sensors.steps - this.questStartSteps);
+          this.dom.victoryOrbs.textContent = String(this.waypoints.length);
+          this.dom.victorySteps.textContent = (questSteps || this.sensors.steps).toLocaleString();
+          this.dom.victorySummary.textContent = nextWp.label
+            ? `You reached ${nextWp.label}!`
+            : 'Every orb on the trail collected!';
           this.dom.victoryModal.classList.remove('hidden');
         }
         return;
       } else {
         playBreadcrumbChime();
-        const label = nextWp.label ? `Reached ${nextWp.label}!` : `Orb #${this.activeIndex} collected!`;
+        const label = nextWp.label ? `${nextWp.label} reached!` : `+1 Orb (${this.activeIndex}/${this.waypoints.length})`;
         this.showToast(`✨ ${label}`);
       }
     }
 
-    // Check off-route auto-rerouting in live walking-route mode
+    // Check off-route auto-rerouting in walking-route mode
     this._checkAutoReroute(pos);
 
     const activeWp = this.waypoints[this.activeIndex];
     if (!activeWp) return;
 
     const dNext = haversineDistance(pos, activeWp);
-    let dTotal = dNext;
-    for (let i = this.activeIndex; i < this.waypoints.length - 1; i++) {
-      dTotal += haversineDistance(this.waypoints[i], this.waypoints[i + 1]);
-    }
-
     const targetBearing = bearingDeg(pos, activeWp);
     const relAngle = angleDeltaDeg(heading, targetBearing);
     const cue = getTurnCue(relAngle);
 
     this.dom.cueIcon.textContent = cue.icon;
     this.dom.cueTitle.textContent = cue.label;
-    this.dom.cueSub.textContent = activeWp.label
-      ? `Next: ${activeWp.label}`
-      : `Waypoint ${this.activeIndex + 1} of ${this.waypoints.length}`;
     this.dom.nextDist.textContent = formatDistance(dNext);
-    this.dom.totalDist.textContent = `Total ${formatDistance(dTotal)}`;
 
     const pct = Math.round((this.activeIndex / this.waypoints.length) * 100);
     this.dom.progressFill.style.width = `${pct}%`;
-    this.dom.progressText.textContent = `${this.activeIndex} / ${this.waypoints.length} Orbs`;
+    this.dom.orbCount.textContent = `${this.activeIndex} / ${this.waypoints.length}`;
 
-    // Update target dot on compass strip (-90°..+90° maps to 5%..95%)
-    this.dom.compassTargetDot.classList.remove('hidden');
-    const clamped = Math.max(-90, Math.min(90, relAngle));
-    const leftPct = 50 + (clamped / 90) * 45;
-    this.dom.compassTargetDot.style.left = `${leftPct}%`;
-
-    // Show edge-of-screen off-axis turn banner if target is outside camera FOV (~34° half-FOV)
+    // Edge-of-screen turn cue when next orb is off-screen
     if (Math.abs(relAngle) > 36) {
       this.dom.offscreenCue.classList.remove('hidden', 'left', 'right');
       if (Math.abs(relAngle) > 135) {
         this.dom.offscreenCueText.textContent = '🔄 TURN AROUND';
       } else if (relAngle < 0) {
         this.dom.offscreenCue.classList.add('left');
-        this.dom.offscreenCueText.textContent = '◀ TURN LEFT';
+        this.dom.offscreenCueText.textContent = '◀ LEFT';
       } else {
         this.dom.offscreenCue.classList.add('right');
-        this.dom.offscreenCueText.textContent = 'TURN RIGHT ▶';
+        this.dom.offscreenCueText.textContent = 'RIGHT ▶';
       }
     } else {
       this.dom.offscreenCue.classList.add('hidden');

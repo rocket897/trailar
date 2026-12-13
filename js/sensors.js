@@ -1,6 +1,6 @@
-// Camera, GPS, Compass/Orientation fusion with circular smoothing + Simulator Mode.
+// Camera, GPS, Compass/Orientation & Step Counter (DeviceMotion + GPS fallback).
 
-import { offsetLatLng } from './geo.js';
+import { haversineDistance, offsetLatLng } from './geo.js';
 
 const DEG2RAD = Math.PI / 180;
 
@@ -30,15 +30,25 @@ export class SensorController {
 
     this.pitchDeg = -8; // Slight downward default angle to see ground trail well
 
-    // Simulator state
+    // Step counter state (DeviceMotion pedometer + GPS distance fallback)
+    this.steps = 0;
+    this.hasStepMotion = false;
+    this._lastMotionStepAt = 0;
+    this._gravityMag = 9.81;
+    this._stepHigh = false;
+    this._gpsStepAccumMeters = 0;
+
+    // Fallback position before GPS lock
     this.simPos = { ...FALLBACK_POS };
     this.simHeading = 15;
     this.simPitch = -12;
-    this.simSpeed = 0; // m/s forward velocity when holding walk button
+    this.simSpeed = 0;
     this.autoWalk = false;
 
     this._boundOrientation = this._onOrientation.bind(this);
+    this._boundMotion = this._onMotion.bind(this);
     this._orientationAttached = false;
+    this._motionAttached = false;
   }
 
   get position() {
@@ -65,7 +75,7 @@ export class SensorController {
   async startLiveSensors() {
     const results = { camera: false, compass: false, gps: false };
 
-    // 1. iOS 13+ DeviceOrientation permission (must be requested directly in user gesture)
+    // 1. iOS 13+ DeviceOrientation & DeviceMotion permissions (must run in user gesture)
     if (
       typeof DeviceOrientationEvent !== 'undefined' &&
       typeof DeviceOrientationEvent.requestPermission === 'function'
@@ -82,6 +92,22 @@ export class SensorController {
     } else {
       this._attachOrientationListeners();
       results.compass = true;
+    }
+
+    if (
+      typeof DeviceMotionEvent !== 'undefined' &&
+      typeof DeviceMotionEvent.requestPermission === 'function'
+    ) {
+      try {
+        const perm = await DeviceMotionEvent.requestPermission();
+        if (perm === 'granted') {
+          this._attachMotionListener();
+        }
+      } catch {
+        // User denied or non-HTTPS
+      }
+    } else {
+      this._attachMotionListener();
     }
 
     // 2. Rear camera stream
@@ -150,9 +176,9 @@ export class SensorController {
 
         if (!this.livePos) {
           this.livePos = { lat: latitude, lng: longitude, accuracy };
-          // Seed simulator near user's actual location so Demo mode feels local!
           this.simPos = { lat: latitude, lng: longitude, accuracy: 4 };
         } else {
+          const prevPos = this.livePos;
           // Mild exponential smoothing to reduce GPS jitter while staying responsive
           const alpha = accuracy < 12 ? 0.55 : 0.35;
           this.livePos = {
@@ -160,6 +186,19 @@ export class SensorController {
             lng: this.livePos.lng + (longitude - this.livePos.lng) * alpha,
             accuracy,
           };
+
+          // Fallback step counting from GPS walking distance if motion sensor isn't active
+          if (Date.now() - this._lastMotionStepAt > 2500 && accuracy <= 35) {
+            const moved = haversineDistance(prevPos, this.livePos);
+            if (moved >= 1.2 && moved <= 25) {
+              this._gpsStepAccumMeters += moved;
+              if (this._gpsStepAccumMeters >= 0.75) {
+                const added = Math.floor(this._gpsStepAccumMeters / 0.75);
+                this.steps += added;
+                this._gpsStepAccumMeters -= added * 0.75;
+              }
+            }
+          }
         }
 
         this.gpsStatus = `GPS ±${this.gpsAccuracy}m`;
@@ -188,6 +227,49 @@ export class SensorController {
       window.addEventListener('deviceorientationabsolute', this._boundOrientation, true);
     }
     window.addEventListener('deviceorientation', this._boundOrientation, true);
+  }
+
+  _attachMotionListener() {
+    if (this._motionAttached || typeof window === 'undefined') return;
+    this._motionAttached = true;
+    window.addEventListener('devicemotion', this._boundMotion, true);
+  }
+
+  _onMotion(e) {
+    const accG = e.accelerationIncludingGravity;
+    const acc = e.acceleration;
+    let dyn = null;
+
+    if (
+      accG &&
+      typeof accG.x === 'number' &&
+      typeof accG.y === 'number' &&
+      typeof accG.z === 'number'
+    ) {
+      const mag = Math.hypot(accG.x, accG.y, accG.z);
+      this._gravityMag = this._gravityMag * 0.92 + mag * 0.08;
+      dyn = mag - this._gravityMag;
+    } else if (
+      acc &&
+      typeof acc.x === 'number' &&
+      typeof acc.y === 'number' &&
+      typeof acc.z === 'number'
+    ) {
+      dyn = Math.hypot(acc.x, acc.y, acc.z);
+    }
+
+    if (dyn === null) return;
+
+    const now = Date.now();
+    if (!this._stepHigh && dyn > 1.75 && now - this._lastMotionStepAt >= 330) {
+      this._stepHigh = true;
+      this._lastMotionStepAt = now;
+      this.hasStepMotion = true;
+      this.steps += 1;
+      this._emit();
+    } else if (this._stepHigh && dyn < 0.55) {
+      this._stepHigh = false;
+    }
   }
 
   _onOrientation(e) {

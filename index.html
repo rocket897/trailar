@@ -9,7 +9,7 @@
   <title>TrailAR Go — AR Trail Navigation</title>
 
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css?v=6" />
+  <link rel="stylesheet" href="./styles.css?v=7" />
 
   <script type="importmap">
     {
@@ -28,106 +28,80 @@
     <canvas id="yolo-canvas"></canvas>
   </div>
 
-  <!-- Top Navigation HUD -->
+  <!-- Simple Game HUD -->
   <header id="top-hud" class="hud-layer hidden">
-    <div class="nav-card glass">
-      <div class="nav-card-left">
-        <div id="cue-icon" class="cue-icon">🧭</div>
-        <div class="nav-text">
-          <div id="cue-title" class="cue-title">Pick a Destination</div>
-          <div id="cue-sub" class="cue-sub">Tap Route to set a destination</div>
-        </div>
+    <div class="game-stats-row">
+      <div id="step-pill" class="stat-pill glass">
+        <span class="stat-icon" aria-hidden="true">👣</span>
+        <span id="step-count" class="stat-value">0</span>
+        <span class="stat-label">steps</span>
       </div>
-      <div class="nav-card-right">
-        <div id="next-dist" class="dist-big">—</div>
-        <div id="total-dist" class="dist-small">Total —</div>
+      <div id="orb-pill" class="stat-pill stat-pill-gold glass">
+        <span class="stat-icon" aria-hidden="true">✨</span>
+        <span id="orb-count" class="stat-value">0 / 0</span>
       </div>
     </div>
 
-    <!-- Progress & Status Strip -->
-    <div class="status-row">
-      <div class="progress-pill glass">
-        <div class="progress-bar-wrap">
-          <div id="progress-fill" class="progress-fill"></div>
-        </div>
-        <span id="progress-text">0 / 0 Orbs</span>
+    <div id="quest-pill" class="quest-pill glass">
+      <span id="cue-icon" class="cue-icon">🧭</span>
+      <span id="cue-title" class="cue-title">Follow the Trail</span>
+      <span id="next-dist" class="dist-chip">—</span>
+      <div class="quest-progress-track">
+        <div id="progress-fill" class="progress-fill"></div>
       </div>
-      <div id="gps-badge" class="status-pill glass">GPS —</div>
-    </div>
-
-    <!-- Live Compass Bar -->
-    <div class="compass-bar glass">
-      <span id="compass-heading">0° N</span>
-      <div class="compass-track">
-        <div class="compass-center-tick"></div>
-        <div id="compass-target-dot" class="compass-target-dot hidden"></div>
-      </div>
-      <span id="route-provider-badge" class="tiny-tag">READY</span>
     </div>
   </header>
 
   <!-- Edge-of-Screen Off-Axis Turn Prompt -->
   <div id="offscreen-cue" class="offscreen-cue hidden">
-    <span id="offscreen-cue-text">◀ TURN LEFT</span>
+    <span id="offscreen-cue-text">◀ LEFT</span>
   </div>
 
   <!-- YOLO Real-Time Obstacle Steering Banner -->
   <div id="yolo-alert" class="yolo-alert hidden"></div>
 
-  <!-- Toast Banner (Rerouting, Pickup, Shared Link) -->
+  <!-- Toast Banner (Pickup, Rerouting, Shared Link) -->
   <div id="toast" class="toast hidden"></div>
 
-  <!-- Live Mode Compass Calibration Pill -->
-  <div id="calib-bar" class="calib-bar glass hidden">
-    <span>Compass</span>
-    <button id="btn-calib-left" type="button">−5°</button>
-    <button id="btn-calib-reset" type="button">0°</button>
-    <button id="btn-calib-right" type="button">+5°</button>
-  </div>
-
-  <!-- Compact Destination & Trail Sheet (AR-only, no map) -->
+  <!-- Pick a Quest Sheet -->
   <div id="dest-modal" class="modal-backdrop hidden">
     <div class="dest-sheet glass">
       <div class="planner-title-row">
-        <h2>Set AR Destination</h2>
-        <button id="btn-close-dest" class="icon-btn" type="button" aria-label="Close destination sheet">✕</button>
+        <h2>Pick a Trail</h2>
+        <button id="btn-close-dest" class="icon-btn" type="button" aria-label="Close trail sheet">✕</button>
       </div>
 
       <form id="search-form" class="search-row">
-        <input id="search-input" type="text" placeholder="Search place or address…" autocomplete="off" />
+        <input id="search-input" type="text" placeholder="Search a place to walk to…" autocomplete="off" />
         <button type="submit">Go</button>
       </form>
       <div id="search-results" class="search-results hidden"></div>
 
       <p class="planner-help">
-        Search any place to generate a walking AR trail, or spawn a quick loop right around you.
+        Walk to any destination or spawn a quick 6-orb quest right around you.
       </p>
 
       <div class="planner-actions">
-        <button id="btn-demo-trail" class="pill-btn primary" type="button">✨ Nearby Trail</button>
+        <button id="btn-demo-trail" class="pill-btn primary" type="button">✨ Quick Quest</button>
         <button id="btn-share-trail" class="pill-btn secondary" type="button">🔗 Share</button>
         <button id="btn-clear-trail" class="pill-btn secondary" type="button">🗑 Clear</button>
       </div>
     </div>
   </div>
 
-  <!-- Bottom Action Dock -->
+  <!-- Simple Floating Game Bar -->
   <footer id="bottom-dock" class="bottom-dock hidden">
     <button id="btn-open-route" class="dock-btn glass" type="button">
-      <span class="dock-icon">🔍</span>
-      <span>Route</span>
-    </button>
-    <button id="btn-yolo" class="dock-btn glass" type="button">
-      <span class="dock-icon">🧠</span>
-      <span id="yolo-label">AI YOLO</span>
+      <span class="dock-icon">🗺️</span>
+      <span>Trail</span>
     </button>
     <button id="btn-obstacle" class="dock-btn glass danger" type="button">
       <span class="dock-icon">🚧</span>
-      <span>Blocked</span>
+      <span>Detour</span>
     </button>
-    <button id="btn-recenter" class="dock-btn glass" type="button">
-      <span class="dock-icon">🎯</span>
-      <span>Center</span>
+    <button id="btn-yolo" class="dock-btn glass" type="button">
+      <span class="dock-icon">👁️</span>
+      <span id="yolo-label">Vision</span>
     </button>
   </footer>
 
@@ -135,11 +109,21 @@
   <div id="victory-modal" class="modal-backdrop hidden">
     <div class="modal-card glass">
       <div class="victory-emoji">🏆</div>
-      <h2>Destination Reached!</h2>
-      <p id="victory-summary">You followed the AR trail and collected all waypoints.</p>
+      <h2>Quest Complete!</h2>
+      <p id="victory-summary">You collected all orbs on the trail.</p>
+      <div class="victory-stats">
+        <div class="v-stat">
+          <span id="victory-orbs" class="v-stat-num">0</span>
+          <span class="v-stat-lbl">Orbs</span>
+        </div>
+        <div class="v-stat">
+          <span id="victory-steps" class="v-stat-num">0</span>
+          <span class="v-stat-lbl">Steps</span>
+        </div>
+      </div>
       <div class="modal-actions">
-        <button id="btn-victory-new" class="pill-btn primary" type="button">Plan New Trail</button>
-        <button id="btn-victory-close" class="pill-btn secondary" type="button">Keep Exploring</button>
+        <button id="btn-victory-new" class="pill-btn primary" type="button">New Quest</button>
+        <button id="btn-victory-close" class="pill-btn secondary" type="button">Keep Roaming</button>
       </div>
     </div>
   </div>
@@ -211,6 +195,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js" crossorigin=""></script>
-  <script type="module" src="./js/app.js?v=6"></script>
+  <script type="module" src="./js/app.js?v=7"></script>
 </body>
 </html>
