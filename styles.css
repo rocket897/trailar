@@ -871,6 +871,12 @@ body.xr-active #camera-video {
   color: rgba(148, 163, 184, 0.8);
 }
 
+.splash-version {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-weight: 700;
+  color: rgba(0, 245, 212, 0.85);
+}
+
 @keyframes gridScroll {
   from { background-position: 0 0; }
   to { background-position: 0 46px; }
