@@ -18,11 +18,11 @@ import {
   latLngToLocalENU,
   offsetLatLng,
   searchPlace,
-} from './geo.js';
-import { SensorController } from './sensors.js?v=9';
-import { ARRenderer } from './ar-renderer.js?v=9';
+} from './geo.js?v=12';
+import { SensorController } from './sensors.js?v=12';
+import { ARRenderer } from './ar-renderer.js?v=12';
 import { YoloObstacleDetector } from './yolo-detector.js';
-import { OpticalFlowStabilizer } from './optical-flow.js?v=9';
+import { OpticalFlowStabilizer } from './optical-flow.js?v=12';
 import {
   playBreadcrumbChime,
   playRerouteChime,
@@ -290,9 +290,9 @@ class TrailApp {
     if (this.yolo.enabled) {
       this.yolo.setEnabled(false);
       this.dom.btnYolo.classList.remove('active');
-      this.dom.yoloLabel.textContent = 'Vision';
+      this.dom.yoloLabel.textContent = 'VISION';
       this.dom.yoloAlert.classList.add('hidden');
-      this.showToast('AI Vision paused');
+      this.showToast('Vision paused');
       return;
     }
 
@@ -313,14 +313,14 @@ class TrailApp {
     }
 
     if (!this.yolo.isReady) {
-      this.dom.yoloLabel.textContent = 'Loading…';
+      this.dom.yoloLabel.textContent = 'LOAD…';
       try {
         await this.yolo.load((msg) => {
-          this.dom.yoloAlert.textContent = `👁️ ${msg}`;
+          this.dom.yoloAlert.textContent = msg;
           this.dom.yoloAlert.classList.remove('hidden', 'danger');
         });
       } catch (err) {
-        this.dom.yoloLabel.textContent = 'Vision';
+        this.dom.yoloLabel.textContent = 'VISION';
         this.dom.yoloAlert.classList.add('hidden');
         this.showToast(`Vision failed: ${err.message || 'check connection'}`);
         return;
@@ -329,9 +329,9 @@ class TrailApp {
 
     this.yolo.setEnabled(true);
     this.dom.btnYolo.classList.add('active');
-    this.dom.yoloLabel.textContent = 'Vision ON';
+    this.dom.yoloLabel.textContent = 'ON';
     this.dom.yoloAlert.classList.add('hidden');
-    this.showToast('👁️ AI Vision active!');
+    this.showToast('Vision active');
   }
 
   setDestModalOpen(open) {
@@ -384,7 +384,7 @@ class TrailApp {
       }
 
       this.activeIndex = 0;
-      this.showToast(`✨ ${this.waypoints.length} orbs ahead — let's walk!`);
+      this.showToast(`${this.waypoints.length} orbs ahead`);
     } finally {
       this.isRouting = false;
     }
@@ -399,7 +399,7 @@ class TrailApp {
     this.activeIndex = 0;
     this.victoryShown = false;
     this.questStartSteps = this.sensors.steps;
-    this.showToast(`✨ ${this.waypoints.length} orbs spawned around you!`);
+    this.showToast(`${this.waypoints.length} orbs spawned nearby`);
   }
 
   clearTrail() {
@@ -431,7 +431,7 @@ class TrailApp {
 
     this.obstacles.push(obstaclePos);
     playRerouteChime();
-    this.showToast('🚧 Obstacle marked — calculating detour…');
+    this.showToast('Calculating detour…');
     this.isRouting = true;
 
     try {
@@ -447,7 +447,7 @@ class TrailApp {
       }
       this.waypoints = dense;
       this.activeIndex = 0;
-      this.showToast('✅ Detour ready!');
+      this.showToast('Detour ready');
     } finally {
       this.isRouting = false;
     }
@@ -519,21 +519,21 @@ class TrailApp {
     }
 
     if (this.waypoints.length === 0) {
-      this.dom.cueIcon.textContent = '✨';
-      this.dom.cueTitle.textContent = 'Tap Trail to Play';
+      this.dom.cueIcon.textContent = '◆';
+      this.dom.cueTitle.textContent = 'TAP TRAIL';
       this.dom.nextDist.textContent = '';
       this.dom.progressFill.style.width = '0%';
-      this.dom.orbCount.textContent = '0 / 0';
+      this.dom.orbCount.textContent = '0/0';
       this.dom.offscreenCue.classList.add('hidden');
       return;
     }
 
     if (this.activeIndex >= this.waypoints.length) {
-      this.dom.cueIcon.textContent = '🏆';
-      this.dom.cueTitle.textContent = 'Quest Complete!';
-      this.dom.nextDist.textContent = 'Done';
+      this.dom.cueIcon.textContent = '★';
+      this.dom.cueTitle.textContent = 'CLEARED';
+      this.dom.nextDist.textContent = '0 m';
       this.dom.progressFill.style.width = '100%';
-      this.dom.orbCount.textContent = `${this.waypoints.length} / ${this.waypoints.length}`;
+      this.dom.orbCount.textContent = `${this.waypoints.length}/${this.waypoints.length}`;
       this.dom.offscreenCue.classList.add('hidden');
       return;
     }
@@ -547,7 +547,7 @@ class TrailApp {
         this.ar.isXRActive && this.ar.xrAnchorGps ? this.ar.xrAnchorGps : pos;
       const enu = latLngToLocalENU(burstOrigin, nextWp);
       const isFinal = this.activeIndex === this.waypoints.length - 1;
-      this.ar.spawnCollectionBurst(enu.east, enu.north, isFinal ? 0xffbe0b : 0x00f5d4);
+      this.ar.spawnCollectionBurst(enu.east, enu.north, isFinal ? 0xf4b400 : 0xff4d1a);
 
       this.activeIndex++;
       this._popPill(this.dom.orbPill);
@@ -560,15 +560,15 @@ class TrailApp {
           this.dom.victoryOrbs.textContent = String(this.waypoints.length);
           this.dom.victorySteps.textContent = (questSteps || this.sensors.steps).toLocaleString();
           this.dom.victorySummary.textContent = nextWp.label
-            ? `You reached ${nextWp.label}!`
-            : 'Every orb on the trail collected!';
+            ? `Reached ${nextWp.label}.`
+            : 'Every orb on the trail collected.';
           this.dom.victoryModal.classList.remove('hidden');
         }
         return;
       } else {
         playBreadcrumbChime();
-        const label = nextWp.label ? `${nextWp.label} reached!` : `+1 Orb (${this.activeIndex}/${this.waypoints.length})`;
-        this.showToast(`✨ ${label}`);
+        const label = nextWp.label ? `${nextWp.label} reached` : `+1 ORB (${this.activeIndex}/${this.waypoints.length})`;
+        this.showToast(label);
       }
     }
 
@@ -589,19 +589,19 @@ class TrailApp {
 
     const pct = Math.round((this.activeIndex / this.waypoints.length) * 100);
     this.dom.progressFill.style.width = `${pct}%`;
-    this.dom.orbCount.textContent = `${this.activeIndex} / ${this.waypoints.length}`;
+    this.dom.orbCount.textContent = `${this.activeIndex}/${this.waypoints.length}`;
 
     // Edge-of-screen turn cue when next orb is off-screen
     if (Math.abs(relAngle) > 36) {
       this.dom.offscreenCue.classList.remove('hidden', 'left', 'right');
       if (Math.abs(relAngle) > 135) {
-        this.dom.offscreenCueText.textContent = '🔄 TURN AROUND';
+        this.dom.offscreenCueText.textContent = '↺ TURN AROUND';
       } else if (relAngle < 0) {
         this.dom.offscreenCue.classList.add('left');
-        this.dom.offscreenCueText.textContent = '◀ LEFT';
+        this.dom.offscreenCueText.textContent = '← LEFT';
       } else {
         this.dom.offscreenCue.classList.add('right');
-        this.dom.offscreenCueText.textContent = 'RIGHT ▶';
+        this.dom.offscreenCueText.textContent = 'RIGHT →';
       }
     } else {
       this.dom.offscreenCue.classList.add('hidden');
@@ -650,7 +650,7 @@ class TrailApp {
 
       if (this.ar.isXRActive && this.ar.xrGroundLocked && !this._notifiedGroundLock) {
         this._notifiedGroundLock = true;
-        this.showToast('✨ Ground locked in 3D AR!');
+        this.showToast('Ground locked in AR');
       }
 
       this._updateGameplayAndHUD();

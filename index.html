@@ -3,13 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#070b18" />
+  <meta name="theme-color" content="#ff4d1a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>TrailAR Go — AR Trail Navigation</title>
+  <title>TrailAR Go</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Space+Mono:wght@700&display=swap" rel="stylesheet" />
 
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css?v=11" />
+  <link rel="stylesheet" href="./styles.css?v=12" />
 
   <script type="importmap">
     {
@@ -20,7 +24,7 @@
   </script>
 </head>
 <body>
-  <!-- Live Camera Feed + Simulated Sky Fallback -->
+  <!-- Live Camera Feed + Fallback Ground Backdrop -->
   <div id="ar-stage">
     <div id="sim-sky"></div>
     <video id="camera-video" autoplay playsinline muted></video>
@@ -30,170 +34,193 @@
 
   <!-- WebXR DOM Overlay Container (renders Game HUD over native ARCore camera) -->
   <div id="xr-overlay" class="xr-overlay">
-  <!-- Simple Game HUD -->
-  <header id="top-hud" class="hud-layer hidden">
-    <div class="game-stats-row">
-      <div id="step-pill" class="stat-pill glass">
-        <span class="stat-icon" aria-hidden="true">👣</span>
-        <span id="step-count" class="stat-value">0</span>
-        <span class="stat-label">steps</span>
-      </div>
-      <div id="orb-pill" class="stat-pill stat-pill-gold glass">
-        <span class="stat-icon" aria-hidden="true">✨</span>
-        <span id="orb-count" class="stat-value">0 / 0</span>
-      </div>
-    </div>
-
-    <div id="quest-pill" class="quest-pill glass">
-      <span id="cue-icon" class="cue-icon">🧭</span>
-      <span id="cue-title" class="cue-title">Follow the Trail</span>
-      <span id="next-dist" class="dist-chip">—</span>
-      <div class="quest-progress-track">
-        <div id="progress-fill" class="progress-fill"></div>
-      </div>
-    </div>
-  </header>
-
-  <!-- Edge-of-Screen Off-Axis Turn Prompt -->
-  <div id="offscreen-cue" class="offscreen-cue hidden">
-    <span id="offscreen-cue-text">◀ LEFT</span>
-  </div>
-
-  <!-- YOLO Real-Time Obstacle Steering Banner -->
-  <div id="yolo-alert" class="yolo-alert hidden"></div>
-
-  <!-- Toast Banner (Pickup, Rerouting, Shared Link) -->
-  <div id="toast" class="toast hidden"></div>
-
-  <!-- Pick a Quest Sheet -->
-  <div id="dest-modal" class="modal-backdrop hidden">
-    <div class="dest-sheet glass">
-      <div class="planner-title-row">
-        <h2>Pick a Trail</h2>
-        <button id="btn-close-dest" class="icon-btn" type="button" aria-label="Close trail sheet">✕</button>
-      </div>
-
-      <form id="search-form" class="search-row">
-        <input id="search-input" type="text" placeholder="Search a place to walk to…" autocomplete="off" />
-        <button type="submit">Go</button>
-      </form>
-      <div id="search-results" class="search-results hidden"></div>
-
-      <p class="planner-help">
-        Walk to any destination or spawn a quick 6-orb quest right around you.
-      </p>
-
-      <div class="planner-actions">
-        <button id="btn-demo-trail" class="pill-btn primary" type="button">✨ Quick Quest</button>
-        <button id="btn-share-trail" class="pill-btn secondary" type="button">🔗 Share</button>
-        <button id="btn-clear-trail" class="pill-btn secondary" type="button">🗑 Clear</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Simple Floating Game Bar -->
-  <footer id="bottom-dock" class="bottom-dock hidden">
-    <button id="btn-open-route" class="dock-btn glass" type="button">
-      <span class="dock-icon">🗺️</span>
-      <span>Trail</span>
-    </button>
-    <button id="btn-obstacle" class="dock-btn glass danger" type="button">
-      <span class="dock-icon">🚧</span>
-      <span>Detour</span>
-    </button>
-    <button id="btn-yolo" class="dock-btn glass" type="button">
-      <span class="dock-icon">👁️</span>
-      <span id="yolo-label">Vision</span>
-    </button>
-  </footer>
-
-  <!-- Arrival / Victory Modal -->
-  <div id="victory-modal" class="modal-backdrop hidden">
-    <div class="modal-card glass">
-      <div class="victory-emoji">🏆</div>
-      <h2>Quest Complete!</h2>
-      <p id="victory-summary">You collected all orbs on the trail.</p>
-      <div class="victory-stats">
-        <div class="v-stat">
-          <span id="victory-orbs" class="v-stat-num">0</span>
-          <span class="v-stat-lbl">Orbs</span>
+    <!-- Minimal Outdoor Arcade HUD -->
+    <header id="top-hud" class="hud-layer hidden">
+      <div class="game-stats-row">
+        <div id="step-pill" class="stat-tile stat-tile-ink">
+          <svg class="stat-svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M7 13c-1.5 0-2.5 1.3-2.5 3.2S5.8 20 7.5 20s2.5-1.5 2.5-3.5S8.8 13 7 13Z" />
+            <path d="M16.5 4c-1.6 0-2.7 1.4-2.7 3.4s1.2 3.8 3 3.8 2.7-1.6 2.7-3.6S18.2 4 16.5 4Z" />
+          </svg>
+          <span id="step-count" class="stat-value">0</span>
+          <span class="stat-label">STEPS</span>
         </div>
-        <div class="v-stat">
-          <span id="victory-steps" class="v-stat-num">0</span>
-          <span class="v-stat-lbl">Steps</span>
+
+        <div id="orb-pill" class="stat-tile stat-tile-gold">
+          <svg class="stat-svg" viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true">
+            <path d="M12 2L20 12L12 22L4 12L12 2Z" />
+          </svg>
+          <span id="orb-count" class="stat-value">0/0</span>
         </div>
       </div>
-      <div class="modal-actions">
-        <button id="btn-victory-new" class="pill-btn primary" type="button">New Quest</button>
-        <button id="btn-victory-close" class="pill-btn secondary" type="button">Keep Roaming</button>
+
+      <div id="quest-pill" class="quest-pill">
+        <span id="cue-icon" class="cue-icon">↑</span>
+        <span id="cue-title" class="cue-title">FOLLOW TRAIL</span>
+        <span id="next-dist" class="dist-chip">—</span>
+        <div class="quest-progress-track">
+          <div id="progress-fill" class="progress-fill"></div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Edge-of-Screen Off-Axis Turn Prompt -->
+    <div id="offscreen-cue" class="offscreen-cue hidden">
+      <span id="offscreen-cue-text">← LEFT</span>
+    </div>
+
+    <!-- Real-Time Obstacle Steering Banner -->
+    <div id="yolo-alert" class="yolo-alert hidden"></div>
+
+    <!-- Compact Arcade Toast -->
+    <div id="toast" class="toast hidden"></div>
+
+    <!-- Pick a Trail Sheet -->
+    <div id="dest-modal" class="modal-backdrop hidden">
+      <div class="dest-sheet paper-card">
+        <div class="planner-title-row">
+          <h2>PICK A TRAIL</h2>
+          <button id="btn-close-dest" class="icon-btn" type="button" aria-label="Close">✕</button>
+        </div>
+
+        <form id="search-form" class="search-row">
+          <input id="search-input" type="text" placeholder="Search a place to walk to…" autocomplete="off" />
+          <button type="submit">GO</button>
+        </form>
+        <div id="search-results" class="search-results hidden"></div>
+
+        <p class="planner-help">
+          Walk to any real place or drop a quick 6-orb loop right around you.
+        </p>
+
+        <div class="planner-actions">
+          <button id="btn-demo-trail" class="arcade-btn arcade-btn-primary" type="button">Quick Quest</button>
+          <button id="btn-share-trail" class="arcade-btn arcade-btn-secondary" type="button">Share</button>
+          <button id="btn-clear-trail" class="arcade-btn arcade-btn-secondary" type="button">Clear</button>
+        </div>
       </div>
     </div>
-  </div>
+
+    <!-- Tactile 3-Button Game Dock -->
+    <footer id="bottom-dock" class="bottom-dock hidden">
+      <button id="btn-open-route" class="dock-btn" type="button">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10Z" />
+          <circle cx="12" cy="11" r="2.2" />
+        </svg>
+        <span>TRAIL</span>
+      </button>
+      <button id="btn-obstacle" class="dock-btn dock-btn-warn" type="button">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 18h16L12 5 4 18Z" />
+          <path d="M12 10v3.5" />
+          <circle cx="12" cy="15.8" r="0.6" fill="currentColor" />
+        </svg>
+        <span>DETOUR</span>
+      </button>
+      <button id="btn-yolo" class="dock-btn" type="button">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2 12s3.8-6 10-6 10 6 10 6-3.8 6-10 6-10-6-10-6Z" />
+          <circle cx="12" cy="12" r="2.8" />
+        </svg>
+        <span id="yolo-label">VISION</span>
+      </button>
+    </footer>
+
+    <!-- Quest Complete Modal -->
+    <div id="victory-modal" class="modal-backdrop hidden">
+      <div class="modal-card paper-card">
+        <div class="victory-stamp">CLEARED</div>
+        <h2>QUEST COMPLETE</h2>
+        <p id="victory-summary">Every orb on the trail collected.</p>
+        <div class="victory-stats">
+          <div class="v-stat v-stat-gold">
+            <span id="victory-orbs" class="v-stat-num">0</span>
+            <span class="v-stat-lbl">ORBS</span>
+          </div>
+          <div class="v-stat">
+            <span id="victory-steps" class="v-stat-num">0</span>
+            <span class="v-stat-lbl">STEPS</span>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button id="btn-victory-new" class="arcade-btn arcade-btn-primary" type="button">New Quest</button>
+          <button id="btn-victory-close" class="arcade-btn arcade-btn-secondary" type="button">Keep Roaming</button>
+        </div>
+      </div>
+    </div>
   </div><!-- /#xr-overlay -->
 
-  <!-- Welcome / Launch Splash Screen -->
+  <!-- Sunlit Topographic Game Title Screen -->
   <div id="splash-screen" class="splash-screen">
-    <div class="splash-bg" aria-hidden="true">
-      <div class="splash-orb-glow splash-glow-1"></div>
-      <div class="splash-orb-glow splash-glow-2"></div>
-      <div class="splash-grid"></div>
-      <div class="splash-trail-path">
-        <span class="trail-chevron c1"></span>
-        <span class="trail-chevron c2"></span>
-        <span class="trail-chevron c3"></span>
-      </div>
-    </div>
+    <svg class="topo-bg" viewBox="0 0 420 820" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <!-- Hand-plotted topographic contour loops -->
+      <g fill="none" stroke="#141914" stroke-opacity="0.11" stroke-width="1.3">
+        <path d="M-40 120 C 60 55, 190 45, 290 115 C 375 175, 430 140, 470 95" />
+        <path d="M-40 165 C 75 95, 210 95, 315 165 C 395 218, 445 190, 470 155" />
+        <path d="M-50 225 C 85 155, 225 160, 340 235 C 405 278, 445 255, 475 230" />
+        <path d="M-35 555 C 55 490, 175 470, 265 530 C 350 586, 415 565, 465 510" />
+        <path d="M-40 620 C 75 545, 215 540, 310 610 C 385 665, 435 645, 475 595" />
+        <path d="M-45 695 C 90 620, 235 625, 345 700 C 415 748, 455 728, 480 690" />
+        <ellipse cx="340" cy="95" rx="72" ry="44" transform="rotate(-14 340 95)" />
+        <ellipse cx="340" cy="95" rx="44" ry="25" transform="rotate(-14 340 95)" />
+        <ellipse cx="78" cy="645" rx="88" ry="52" transform="rotate(16 78 645)" />
+        <ellipse cx="78" cy="645" rx="52" ry="30" transform="rotate(16 78 645)" />
+      </g>
+
+      <!-- Winding vermilion trail across the map -->
+      <path
+        class="topo-trail-line"
+        d="M 55 740 C 115 620, 315 605, 330 475 C 345 360, 95 365, 110 230 C 122 135, 265 130, 340 95"
+        fill="none"
+        stroke="#ff4d1a"
+        stroke-width="4"
+        stroke-linecap="round"
+        stroke-dasharray="10 12"
+      />
+
+      <!-- Plotted diamond orb waypoints on the map -->
+      <g stroke="#141914" stroke-width="2.5">
+        <polygon points="110,217 121,230 110,243 99,230" fill="#f4b400" />
+        <polygon points="330,462 341,475 330,488 319,475" fill="#f4b400" />
+        <circle cx="340" cy="95" r="9" fill="#ff4d1a" />
+        <circle cx="340" cy="95" r="3.5" fill="#f4eee2" stroke="none" />
+      </g>
+    </svg>
 
     <div class="splash-shell">
       <div class="splash-top">
-        <div class="splash-badge">
-          <span class="live-dot"></span>
-          AR TRAIL EXPLORER
-        </div>
+        <span class="field-tag">TRAIL · AR</span>
       </div>
 
       <div class="splash-hero">
-        <div class="ar-emblem" aria-hidden="true">
-          <span class="emblem-ring ring-outer"></span>
-          <span class="emblem-ring ring-inner"></span>
-          <span class="emblem-core">
-            <svg viewBox="0 0 64 64" width="44" height="44" fill="none">
-              <defs>
-                <linearGradient id="arrowGrad" x1="0" y1="0" x2="1" y2="1">
-                  <stop offset="0%" stop-color="#ffffff" />
-                  <stop offset="50%" stop-color="#00f5d4" />
-                  <stop offset="100%" stop-color="#38bdf8" />
-                </linearGradient>
-              </defs>
-              <path d="M32 7L53 51L32 41L11 51L32 7Z" fill="url(#arrowGrad)" />
-            </svg>
-          </span>
-          <span class="floating-orb orb-a"></span>
-          <span class="floating-orb orb-b"></span>
+        <div class="trail-mark" aria-hidden="true">
+          <svg viewBox="0 0 72 72" width="66" height="66" fill="none">
+            <rect x="6" y="6" width="60" height="60" rx="16" fill="#ff4d1a" stroke="#141914" stroke-width="3.5" />
+            <path d="M36 16L52 50L36 42L20 50L36 16Z" fill="#f4eee2" stroke="#141914" stroke-width="3" stroke-linejoin="round" />
+            <circle cx="54" cy="18" r="6" fill="#f4b400" stroke="#141914" stroke-width="2.5" />
+          </svg>
         </div>
 
-        <h1>TrailAR Go</h1>
+        <h1 class="game-title">
+          TRAILAR<span class="title-stamp">GO</span>
+        </h1>
         <p class="splash-tagline">
-          Follow the glowing orbs.
+          Step outside. Chase the orbs.
         </p>
       </div>
 
       <div class="splash-footer">
-        <div class="splash-buttons">
-          <button id="btn-launch-live" class="cta-btn cta-primary" type="button">
-            <span class="cta-shine" aria-hidden="true"></span>
-            <span class="cta-label">Play</span>
-            <span class="cta-arrow" aria-hidden="true">→</span>
-          </button>
-        </div>
-        <p class="splash-note">
-          <span class="splash-version">v1.0.11</span>
-        </p>
+        <button id="btn-launch-live" class="play-btn" type="button">
+          <span class="cta-label">PLAY</span>
+          <span class="play-arrow" aria-hidden="true">→</span>
+        </button>
+        <p class="splash-version-line">v1.1.0</p>
       </div>
     </div>
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js" crossorigin=""></script>
-  <script type="module" src="./js/app.js?v=11"></script>
+  <script type="module" src="./js/app.js?v=12"></script>
 </body>
 </html>

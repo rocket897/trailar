@@ -73,18 +73,18 @@ export function angleDeltaDeg(current, target) {
  */
 export function getTurnCue(relAngle) {
   const abs = Math.abs(relAngle);
-  if (abs <= 22) return { label: 'Head Straight', icon: '⬆️', side: 'ahead' };
+  if (abs <= 22) return { label: 'Straight', icon: '↑', side: 'ahead' };
   if (abs <= 65) {
     return relAngle > 0
-      ? { label: 'Bear Right', icon: '↗️', side: 'right' }
-      : { label: 'Bear Left', icon: '↖️', side: 'left' };
+      ? { label: 'Bear Right', icon: '↗', side: 'right' }
+      : { label: 'Bear Left', icon: '↖', side: 'left' };
   }
   if (abs <= 130) {
     return relAngle > 0
-      ? { label: 'Turn Right', icon: '➡️', side: 'right' }
-      : { label: 'Turn Left', icon: '⬅️', side: 'left' };
+      ? { label: 'Turn Right', icon: '→', side: 'right' }
+      : { label: 'Turn Left', icon: '←', side: 'left' };
   }
-  return { label: 'Turn Around', icon: '🔄', side: 'behind' };
+  return { label: 'Turn Around', icon: '↺', side: 'behind' };
 }
 
 /**

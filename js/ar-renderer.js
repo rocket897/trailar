@@ -55,7 +55,7 @@ export class ARRenderer {
     this._xrGroundLockTimer = 0;
 
     // Lighting for 3D crystals & arrows
-    const hemi = new THREE.HemisphereLight(0x88f7ff, 0x162447, 1.35);
+    const hemi = new THREE.HemisphereLight(0xfff4d6, 0x1d2b22, 1.45);
     this.scene.add(hemi);
     const dir = new THREE.DirectionalLight(0xffffff, 1.1);
     dir.position.set(8, 22, 10);
@@ -215,9 +215,9 @@ export class ARRenderer {
     const geo = new THREE.RingGeometry(0.18, 0.26, 32);
     geo.rotateX(-Math.PI / 2);
     const mat = new THREE.MeshBasicMaterial({
-      color: 0x00f5d4,
+      color: 0xff4d1a,
       transparent: true,
-      opacity: 0.75,
+      opacity: 0.8,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
@@ -238,9 +238,9 @@ export class ARRenderer {
    */
   _createSimBackdrop() {
     const group = new THREE.Group();
-    const grid = new THREE.GridHelper(160, 40, 0x00f5d4, 0x1d3557);
+    const grid = new THREE.GridHelper(160, 40, 0xff4d1a, 0x2e3b31);
     grid.position.y = 0.01;
-    grid.material.opacity = 0.35;
+    grid.material.opacity = 0.4;
     grid.material.transparent = true;
     group.add(grid);
     return group;
@@ -272,11 +272,11 @@ export class ARRenderer {
     const group = new THREE.Group();
 
     const shaftMat = new THREE.MeshStandardMaterial({
-      color: 0x00f5d4,
-      emissive: 0x00a896,
-      emissiveIntensity: 0.65,
+      color: 0xff4d1a,
+      emissive: 0xd9380b,
+      emissiveIntensity: 0.55,
       roughness: 0.25,
-      metalness: 0.3,
+      metalness: 0.2,
     });
 
     const headGeo = new THREE.ConeGeometry(0.24, 0.52, 4);
@@ -593,12 +593,12 @@ export class ARRenderer {
       orb.position.y = 1.45 + Math.sin(elapsed * 3.0 + i * 0.9) * 0.22;
       orb.rotation.y = elapsed * (isNext ? 2.2 : 1.1) + i;
 
-      const color = isNext ? 0x00f5d4 : isMilestone ? 0x9b5de5 : 0x38bdf8;
+      const color = isNext ? 0xff4d1a : isMilestone ? 0xf4b400 : 0x2155cd;
       orb.material.color.setHex(color);
       orb.material.emissive.setHex(color);
-      orb.material.emissiveIntensity = isNext ? 0.85 : 0.45;
+      orb.material.emissiveIntensity = isNext ? 0.72 : 0.42;
       ring.material.color.setHex(color);
-      ring.material.opacity = isNext ? 0.85 : 0.4;
+      ring.material.opacity = isNext ? 0.9 : 0.45;
 
       const pulse = isNext ? 1 + Math.sin(elapsed * 4.5) * 0.16 : 1;
       ring.scale.setScalar(pulse);
@@ -720,7 +720,7 @@ export class ARRenderer {
         const wave = 0.55 + 0.45 * Math.sin(elapsed * 5.0 - poolIdx * 0.65);
         const fade = Math.max(0.12, 1 - distFromPlayer / 95);
         mesh.material.opacity = wave * fade * 0.85;
-        mesh.material.color.setHex(s === 0 ? 0x00f5d4 : 0x38bdf8);
+        mesh.material.color.setHex(s === 0 ? 0xff4d1a : 0xf4b400);
 
         poolIdx++;
       }
@@ -776,8 +776,8 @@ export class ARRenderer {
         mat.color.setHex(0xffbe0b);
         mat.emissive.setHex(0xfb8500);
       } else {
-        mat.color.setHex(0x00f5d4);
-        mat.emissive.setHex(0x00a896);
+        mat.color.setHex(0xff4d1a);
+        mat.emissive.setHex(0xd9380b);
       }
     }
   }
