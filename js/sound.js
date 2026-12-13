@@ -66,3 +66,43 @@ export function playVictoryFanfare() {
 export function unlockAudio() {
   ensureContext();
 }
+
+/**
+ * Ridiculous rubbery boop / squeak / party-honk synth that escalates with boop combo!
+ */
+export function playMascotBoop(combo = 1) {
+  const ctx = ensureContext();
+  if (!ctx) return;
+
+  const now = ctx.currentTime;
+  const pitchBoost = Math.min(1.9, 1 + (combo - 1) * 0.11);
+
+  // Main rubbery pitch-sweep boing!
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = combo % 5 === 0 ? 'sawtooth' : 'triangle';
+  osc.frequency.setValueAtTime(240 * pitchBoost, now);
+  osc.frequency.exponentialRampToValueAtTime(780 * pitchBoost, now + 0.08);
+  osc.frequency.exponentialRampToValueAtTime(360 * pitchBoost, now + 0.19);
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.exponentialRampToValueAtTime(0.16, now + 0.015);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.24);
+
+  // Extra silly squeak / party fanfare on milestone combos
+  if (combo % 5 === 0) {
+    [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) => {
+      playTone(f, 0.05 + i * 0.055, 0.16, 'square', 0.07);
+    });
+    vibrate([40, 30, 40, 30, 90]);
+  } else if (combo % 3 === 0) {
+    playTone(920 * pitchBoost, 0.08, 0.12, 'sine', 0.11);
+    playTone(1240 * pitchBoost, 0.14, 0.14, 'sine', 0.11);
+    vibrate([25, 25, 40]);
+  } else {
+    vibrate(30);
+  }
+}

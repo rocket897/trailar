@@ -25,10 +25,11 @@ import { YoloObstacleDetector } from './yolo-detector.js';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=12';
 import {
   playBreadcrumbChime,
+  playMascotBoop,
   playRerouteChime,
   playVictoryFanfare,
   unlockAudio,
-} from './sound.js';
+} from './sound.js?v=18';
 
 const COLLECT_RADIUS_METERS = 11; // Geofence radius to collect an orb/waypoint
 const OFF_ROUTE_THRESHOLD_METERS = 28; // Auto-reroute distance in walking-route mode
@@ -85,6 +86,8 @@ class TrailApp {
       btnYolo: $('btn-yolo'),
       yoloLabel: $('yolo-label'),
       splash: $('splash-screen'),
+      mascotFxLayer: $('mascot-fx-layer'),
+      boopCounter: $('boop-counter'),
       xrOverlay: $('xr-overlay'),
       topHud: $('top-hud'),
       bottomDock: $('bottom-dock'),
@@ -122,6 +125,7 @@ class TrailApp {
 
   _bindEvents() {
     // Launch AR Game (progressive WebXR Ground-Lock on Android Chrome, else Camera + Optical Flow)
+    this._bindMascotBoops();
     this.dom.btnLaunchLive.addEventListener('click', async () => {
       unlockAudio();
       const label = this.dom.btnLaunchLive.querySelector('.cta-label');
@@ -252,6 +256,117 @@ class TrailApp {
     });
     window.addEventListener('pointerup', () => {
       dragging = false;
+    });
+  }
+
+  _bindMascotBoops() {
+    const peekers = document.querySelectorAll('.mascot-peek');
+    if (!peekers.length || !this.dom.mascotFxLayer) return;
+
+    const quips = [
+      'BOOP!',
+      'HEY!!',
+      'TICKLES!',
+      "I'M JUST FLUFFY!",
+      'SQUEAK!',
+      'CHUBBY POWER!',
+      'WALK ME!',
+      'NO TOUCHY!',
+      'ORB TIME!',
+      'MY NOSE!!',
+    ];
+    const colors = ['#ff4d1a', '#f4b400', '#f4eee2', '#1f6e43', '#2155cd'];
+    let boopCount = 0;
+
+    peekers.forEach((el) => {
+      el.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        unlockAudio();
+
+        boopCount += 1;
+        playMascotBoop(boopCount);
+
+        const isMegaChonk = boopCount % 5 === 0;
+        const isSpin = !isMegaChonk && boopCount % 3 === 0;
+        const inner = el.querySelector('.mascot-inner');
+
+        // Trigger jelly squish, 720 helicopter spin, or 2.15x MEGA CHONK inflation!
+        if (inner) {
+          inner.classList.remove('fx-squish', 'fx-spin', 'fx-chonk');
+          void inner.offsetWidth;
+          inner.classList.add(isMegaChonk ? 'fx-chonk' : isSpin ? 'fx-spin' : 'fx-squish');
+        }
+
+        if (isMegaChonk) {
+          this.dom.splash.classList.remove('screen-shake');
+          void this.dom.splash.offsetWidth;
+          this.dom.splash.classList.add('screen-shake');
+        }
+
+        // Update secret boop counter badge
+        if (this.dom.boopCounter) {
+          this.dom.boopCounter.classList.remove('hidden');
+          this.dom.boopCounter.textContent = isMegaChonk
+            ? `CHONK ×${boopCount}!`
+            : `BOOPS ×${boopCount}`;
+          this._popPill(this.dom.boopCounter);
+        }
+
+        // Spawn comic sticker speech bubble near tap point (clamped inside screen)
+        const bx = Math.max(82, Math.min(window.innerWidth - 82, e.clientX));
+        const by = Math.max(76, Math.min(window.innerHeight - 90, e.clientY));
+        const bubble = document.createElement('div');
+        bubble.className = `boop-bubble${isMegaChonk ? ' mega' : ''}`;
+        bubble.style.left = `${bx}px`;
+        bubble.style.top = `${by}px`;
+        bubble.textContent = isMegaChonk
+          ? 'MAXIMUM CHONK!!'
+          : isSpin
+            ? 'WEEEEEEE!!'
+            : quips[(boopCount - 1) % quips.length];
+        this.dom.mascotFxLayer.appendChild(bubble);
+        setTimeout(() => bubble.remove(), 1000);
+
+        // Shower crisp diamond confetti from the boop!
+        const pieceCount = isMegaChonk ? 24 : 12;
+        for (let i = 0; i < pieceCount; i++) {
+          const piece = document.createElement('div');
+          piece.className = 'boop-confetti';
+          const angle = (Math.PI * 2 * i) / pieceCount + (Math.random() - 0.5) * 0.4;
+          const dist = (isMegaChonk ? 110 : 65) + Math.random() * 85;
+          piece.style.left = `${e.clientX}px`;
+          piece.style.top = `${e.clientY}px`;
+          piece.style.background = colors[i % colors.length];
+          piece.style.setProperty('--dx', `${Math.round(Math.cos(angle) * dist)}px`);
+          piece.style.setProperty('--dy', `${Math.round(Math.sin(angle) * dist)}px`);
+          piece.style.setProperty('--rot', `${Math.round((Math.random() - 0.5) * 540)}deg`);
+          this.dom.mascotFxLayer.appendChild(piece);
+          setTimeout(() => piece.remove(), 850);
+        }
+
+        // Every even boop starting at 4: launch a runaway spinning mini-mascot across the whole screen!
+        if (boopCount >= 4 && boopCount % 2 === 0) {
+          const svg = el.querySelector('svg');
+          if (svg) {
+            const zoomie = document.createElement('div');
+            zoomie.className = 'zoomie-mascot';
+            const fromLeft = e.clientX < window.innerWidth * 0.5;
+            const sy = Math.max(80, Math.min(window.innerHeight - 160, e.clientY));
+            const ey = Math.max(80, Math.min(window.innerHeight - 160, window.innerHeight - sy));
+            zoomie.style.setProperty('--sx', fromLeft ? '-90px' : `${window.innerWidth + 20}px`);
+            zoomie.style.setProperty('--ex', fromLeft ? `${window.innerWidth + 90}px` : '-110px');
+            zoomie.style.setProperty('--sy', `${sy}px`);
+            zoomie.style.setProperty('--ey', `${ey}px`);
+            const cloneSvg = svg.cloneNode(true);
+            cloneSvg.setAttribute('width', '78');
+            cloneSvg.setAttribute('height', '78');
+            zoomie.appendChild(cloneSvg);
+            this.dom.mascotFxLayer.appendChild(zoomie);
+            setTimeout(() => zoomie.remove(), 1100);
+          }
+        }
+      });
     });
   }
 
