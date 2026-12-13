@@ -9,7 +9,7 @@
   <title>TrailAR Go — AR Trail Navigation</title>
 
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css?v=5" />
+  <link rel="stylesheet" href="./styles.css?v=6" />
 
   <script type="importmap">
     {
@@ -77,16 +77,6 @@
   <!-- Toast Banner (Rerouting, Pickup, Shared Link) -->
   <div id="toast" class="toast hidden"></div>
 
-  <!-- Simulator / Demo Controls (visible in Demo mode) -->
-  <div id="sim-controls" class="sim-controls hidden">
-    <div class="sim-hint">Drag screen to look around</div>
-    <div class="sim-btn-row">
-      <button id="btn-sim-back" class="sim-btn glass" type="button">▼ Back</button>
-      <button id="btn-sim-walk" class="sim-btn sim-btn-primary" type="button">▲ Walk</button>
-      <button id="btn-sim-auto" class="sim-btn glass" type="button">🤖 Auto-Walk</button>
-    </div>
-  </div>
-
   <!-- Live Mode Compass Calibration Pill -->
   <div id="calib-bar" class="calib-bar glass hidden">
     <span>Compass</span>
@@ -110,11 +100,11 @@
       <div id="search-results" class="search-results hidden"></div>
 
       <p class="planner-help">
-        Search any place to generate a walking AR trail, or launch a Demo Trail right around you.
+        Search any place to generate a walking AR trail, or spawn a quick loop right around you.
       </p>
 
       <div class="planner-actions">
-        <button id="btn-demo-trail" class="pill-btn primary" type="button">✨ Demo Trail</button>
+        <button id="btn-demo-trail" class="pill-btn primary" type="button">✨ Nearby Trail</button>
         <button id="btn-share-trail" class="pill-btn secondary" type="button">🔗 Share</button>
         <button id="btn-clear-trail" class="pill-btn secondary" type="button">🗑 Clear</button>
       </div>
@@ -134,10 +124,6 @@
     <button id="btn-obstacle" class="dock-btn glass danger" type="button">
       <span class="dock-icon">🚧</span>
       <span>Blocked</span>
-    </button>
-    <button id="btn-toggle-mode" class="dock-btn glass" type="button">
-      <span class="dock-icon" id="mode-icon">🎮</span>
-      <span id="mode-label">Demo</span>
     </button>
     <button id="btn-recenter" class="dock-btn glass" type="button">
       <span class="dock-icon">🎯</span>
@@ -215,11 +201,8 @@
         <div class="splash-buttons">
           <button id="btn-launch-live" class="cta-btn cta-primary" type="button">
             <span class="cta-shine" aria-hidden="true"></span>
-            <span class="cta-label">Start Live AR</span>
+            <span class="cta-label">Start AR</span>
             <span class="cta-arrow" aria-hidden="true">→</span>
-          </button>
-          <button id="btn-launch-demo" class="cta-btn cta-secondary" type="button">
-            Try Indoor Demo
           </button>
         </div>
         <p class="splash-note">Uses Camera · GPS · Compass</p>
@@ -228,6 +211,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js" crossorigin=""></script>
-  <script type="module" src="./js/app.js?v=4"></script>
+  <script type="module" src="./js/app.js?v=6"></script>
 </body>
 </html>

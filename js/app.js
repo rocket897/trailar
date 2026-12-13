@@ -89,16 +89,11 @@ class TrailApp {
       offscreenCue: $('offscreen-cue'),
       offscreenCueText: $('offscreen-cue-text'),
       toast: $('toast'),
-      simControls: $('sim-controls'),
-      btnSimBack: $('btn-sim-back'),
-      btnSimWalk: $('btn-sim-walk'),
-      btnSimAuto: $('btn-sim-auto'),
       calibBar: $('calib-bar'),
       btnCalibLeft: $('btn-calib-left'),
       btnCalibReset: $('btn-calib-reset'),
       btnCalibRight: $('btn-calib-right'),
       btnLaunchLive: $('btn-launch-live'),
-      btnLaunchDemo: $('btn-launch-demo'),
       btnOpenRoute: $('btn-open-route'),
       btnCloseDest: $('btn-close-dest'),
       searchForm: $('search-form'),
@@ -108,9 +103,6 @@ class TrailApp {
       btnClearTrail: $('btn-clear-trail'),
       btnShareTrail: $('btn-share-trail'),
       btnObstacle: $('btn-obstacle'),
-      btnToggleMode: $('btn-toggle-mode'),
-      modeIcon: $('mode-icon'),
-      modeLabel: $('mode-label'),
       btnRecenter: $('btn-recenter'),
       victoryModal: $('victory-modal'),
       victorySummary: $('victory-summary'),
@@ -120,10 +112,12 @@ class TrailApp {
   }
 
   _bindEvents() {
-    // Launch Live AR vs Indoor Demo
+    // Launch AR Experience
     this.dom.btnLaunchLive.addEventListener('click', async () => {
       unlockAudio();
-      this.dom.btnLaunchLive.textContent = 'Starting sensors…';
+      const label = this.dom.btnLaunchLive.querySelector('.cta-label');
+      if (label) label.textContent = 'Starting…';
+      this.dom.btnLaunchLive.disabled = true;
       const res = await this.sensors.startLiveSensors();
       this.sensors.setMode('live');
       this._enterApp();
@@ -135,18 +129,8 @@ class TrailApp {
       }
 
       if (this.rawCheckpoints.length === 0) {
-        this.showToast('Tap 🔍 Route to search a destination or start a Demo Trail');
+        this.showToast('Tap 🔍 Route to pick a destination or spawn a Nearby Trail');
       }
-    });
-
-    this.dom.btnLaunchDemo.addEventListener('click', () => {
-      unlockAudio();
-      this.sensors.setMode('sim');
-      this._enterApp();
-      if (this.rawCheckpoints.length === 0) {
-        this.spawnDemoTrail();
-      }
-      this.showToast('Demo Mode: drag to look around, hold Walk or tap Auto-Walk!');
     });
 
     // Destination sheet open / close
@@ -219,35 +203,9 @@ class TrailApp {
     this.dom.btnYolo.addEventListener('click', () => this.toggleYoloVision());
     this.dom.btnObstacle.addEventListener('click', () => this.markPathBlockedAndReroute());
 
-    this.dom.btnToggleMode.addEventListener('click', async () => {
-      unlockAudio();
-      if (this.sensors.mode === 'sim') {
-        this.sensors.autoWalk = false;
-        this.dom.btnSimAuto.classList.remove('active');
-        this.sensors.setMode('live');
-        const res = await this.sensors.startLiveSensors();
-        if (res.camera) this.dom.video.classList.add('active');
-        this.showToast('Switched to Live AR Sensors');
-      } else {
-        this.sensors.setMode('sim');
-        if (!this.yolo.enabled) {
-          this.sensors.stopCamera();
-          this.dom.video.classList.remove('active');
-        }
-        this.showToast('Switched to Indoor Demo Mode');
-      }
-      this._syncModeUI();
-    });
-
     this.dom.btnRecenter.addEventListener('click', () => {
-      const pos = this.sensors.position;
-      if (this.waypoints[this.activeIndex] && this.sensors.mode === 'sim') {
-        this.sensors.simHeading = bearingDeg(pos, this.waypoints[this.activeIndex]);
-        this.showToast('Aimed toward next AR waypoint');
-      } else {
-        this.sensors.compassOffset = 0;
-        this.showToast('Compass & view recentered');
-      }
+      this.sensors.compassOffset = 0;
+      this.showToast('Compass & view recentered');
     });
 
     // Compass manual calibration buttons
@@ -274,34 +232,7 @@ class TrailApp {
       this.dom.victoryModal.classList.add('hidden');
     });
 
-    // Simulator Walk / Back / Auto-Walk controls
-    const bindHold = (btn, speed) => {
-      const start = (e) => {
-        e.preventDefault();
-        this.sensors.autoWalk = false;
-        this.dom.btnSimAuto.classList.remove('active');
-        this.sensors.simSpeed = speed;
-      };
-      const stop = () => {
-        if (this.sensors.simSpeed === speed) this.sensors.simSpeed = 0;
-      };
-      btn.addEventListener('pointerdown', start);
-      btn.addEventListener('pointerup', stop);
-      btn.addEventListener('pointerleave', stop);
-      btn.addEventListener('pointercancel', stop);
-    };
-    bindHold(this.dom.btnSimWalk, 5.2);
-    bindHold(this.dom.btnSimBack, -3.5);
-
-    this.dom.btnSimAuto.addEventListener('click', () => {
-      this.sensors.autoWalk = !this.sensors.autoWalk;
-      this.dom.btnSimAuto.classList.toggle('active', this.sensors.autoWalk);
-      if (this.sensors.autoWalk && this.waypoints.length === 0) {
-        this.spawnDemoTrail();
-      }
-    });
-
-    // Touch/mouse drag on AR stage to rotate view in Demo mode (or calibrate heading)
+    // Touch/mouse drag on AR stage to calibrate heading or look around without compass
     let dragging = false;
     let lastX = 0;
     let lastY = 0;
@@ -327,16 +258,8 @@ class TrailApp {
     this.dom.splash.classList.add('hidden');
     this.dom.topHud.classList.remove('hidden');
     this.dom.bottomDock.classList.remove('hidden');
-    this._syncModeUI();
-  }
-
-  _syncModeUI() {
-    const isSim = this.sensors.mode === 'sim';
-    this.dom.simControls.classList.toggle('hidden', !isSim);
-    this.dom.calibBar.classList.toggle('hidden', isSim);
-    this.dom.modeIcon.textContent = isSim ? '📡' : '🎮';
-    this.dom.modeLabel.textContent = isSim ? 'Go Live' : 'Demo';
-    this.dom.gpsBadge.textContent = isSim ? 'DEMO SIM' : this.sensors.gpsStatus;
+    this.dom.calibBar.classList.remove('hidden');
+    this.dom.gpsBadge.textContent = this.sensors.gpsStatus;
   }
 
   async toggleYoloVision() {
@@ -348,10 +271,6 @@ class TrailApp {
       this.dom.btnYolo.classList.remove('active');
       this.dom.yoloLabel.textContent = 'AI YOLO';
       this.dom.yoloAlert.classList.add('hidden');
-      if (this.sensors.mode === 'sim') {
-        this.sensors.stopCamera();
-        this.dom.video.classList.remove('active');
-      }
       this.showToast('YOLOv8n obstacle detection paused');
       return;
     }
@@ -464,14 +383,9 @@ class TrailApp {
     this.waypoints = densifyRoute(this.rawCheckpoints, 16);
     this.activeIndex = 0;
     this.victoryShown = false;
-    this.routeProvider = 'DEMO TRAIL';
-    this.dom.routeProviderBadge.textContent = 'DEMO TRAIL';
-
-    if (this.sensors.mode === 'sim' && this.waypoints[0]) {
-      this.sensors.simHeading = bearingDeg(this.sensors.position, this.waypoints[0]);
-    }
-
-    this.showToast('Spawned 6-stop Demo AR Trail around you!');
+    this.routeProvider = 'NEARBY TRAIL';
+    this.dom.routeProviderBadge.textContent = 'NEARBY TRAIL';
+    this.showToast('Spawned 6-stop AR Trail around you!');
   }
 
   clearTrail() {
@@ -480,8 +394,6 @@ class TrailApp {
     this.obstacles = [];
     this.activeIndex = 0;
     this.victoryShown = false;
-    this.sensors.autoWalk = false;
-    this.dom.btnSimAuto.classList.remove('active');
     this.routeProvider = 'READY';
     this.dom.routeProviderBadge.textContent = 'READY';
     this.showToast('Trail cleared');
@@ -566,8 +478,7 @@ class TrailApp {
   }
 
   _onSensorUpdate() {
-    this.dom.gpsBadge.textContent =
-      this.sensors.mode === 'sim' ? 'DEMO SIM' : this.sensors.gpsStatus;
+    this.dom.gpsBadge.textContent = this.sensors.gpsStatus;
   }
 
   _updateGameplayAndHUD() {
@@ -582,7 +493,7 @@ class TrailApp {
     if (this.waypoints.length === 0) {
       this.dom.cueIcon.textContent = '🧭';
       this.dom.cueTitle.textContent = 'No Active Trail';
-      this.dom.cueSub.textContent = 'Tap Route to search a destination or start a Demo Trail';
+      this.dom.cueSub.textContent = 'Tap Route to search a destination or spawn a Nearby Trail';
       this.dom.nextDist.textContent = '—';
       this.dom.totalDist.textContent = 'Total —';
       this.dom.progressFill.style.width = '0%';
@@ -618,8 +529,6 @@ class TrailApp {
 
       if (isFinal) {
         playVictoryFanfare();
-        this.sensors.autoWalk = false;
-        this.dom.btnSimAuto.classList.remove('active');
         if (!this.victoryShown) {
           this.victoryShown = true;
           this.dom.victorySummary.textContent = `You reached ${nextWp.label || 'your destination'} and collected all ${this.waypoints.length} AR waypoints!`;
