@@ -9,62 +9,70 @@ const RECIPES = {
   buddyTorso: {
     scene: true,
     code: `
-      coat = box(0.46, 0.34, 0.54)
-        | bevel(all, 0.085, segs=2)
-        | mat("blaze", color=(1.0, 0.30, 0.10), metallic=0.1, roughness=0.45, emissive=(0.35, 0.08, 0.02), emissive_strength=0.35)
-      scarf = torus(0.21, 0.06, segs=20, rings=10, at=(0, 0, 0.25))
-        | mat("gold", color=(0.96, 0.71, 0.0), metallic=0.25, roughness=0.35, emissive=(0.45, 0.3, 0.0), emissive_strength=0.3)
-      pack = box(0.34, 0.20, 0.36, at=(0, 0.22, 0.02))
-        | bevel(all, 0.045, segs=2)
-        | mat("goldPack", color=(0.96, 0.71, 0.0), metallic=0.2, roughness=0.4, emissive=(0.35, 0.22, 0.0), emissive_strength=0.25)
-      badge = cyl(0.08, 0.04, segs=14, axis=y, at=(0, -0.17, 0.05))
-        | mat("paperBadge", color=(0.96, 0.93, 0.89), metallic=0.15, roughness=0.35)
+      belly = sphere(0.42, segs=22, rings=14)
+        | mat("blaze", color=(1.0, 0.30, 0.10), metallic=0.06, roughness=0.48, emissive=(0.32, 0.07, 0.02), emissive_strength=0.3)
+      tummy = sphere(0.31, segs=18, rings=12, at=(0, -0.19, -0.05))
+        | mat("paperTummy", color=(0.96, 0.93, 0.89), metallic=0.04, roughness=0.52, emissive=(0.18, 0.16, 0.12), emissive_strength=0.18)
+      scarf = torus(0.28, 0.078, segs=22, rings=10, at=(0, 0, 0.34))
+        | mat("gold", color=(0.96, 0.71, 0.0), metallic=0.2, roughness=0.38, emissive=(0.4, 0.26, 0.0), emissive_strength=0.28)
+      pack = box(0.38, 0.24, 0.36, at=(0, 0.36, 0.04))
+        | bevel(all, 0.08, segs=2)
+        | mat("goldPack", color=(0.96, 0.71, 0.0), metallic=0.18, roughness=0.4, emissive=(0.32, 0.2, 0.0), emissive_strength=0.22)
     `,
   },
 
   buddyHead: {
     scene: true,
     code: `
-      skull = box(0.44, 0.42, 0.42)
-        | bevel(all, 0.14, segs=2)
-        | mat("paper", color=(0.96, 0.93, 0.89), metallic=0.05, roughness=0.48, emissive=(0.2, 0.18, 0.14), emissive_strength=0.2)
-      cap = box(0.47, 0.46, 0.18, at=(0, 0.01, 0.15))
-        | bevel(top_rim, 0.07, segs=2)
-        | mat("capBlaze", color=(1.0, 0.30, 0.10), metallic=0.1, roughness=0.42, emissive=(0.32, 0.08, 0.02), emissive_strength=0.3)
-      visor = box(0.34, 0.20, 0.045, at=(0, -0.21, 0.09))
+      skull = sphere(0.32, segs=22, rings=14)
+        | mat("paper", color=(0.96, 0.93, 0.89), metallic=0.04, roughness=0.5, emissive=(0.2, 0.18, 0.14), emissive_strength=0.2)
+      cap = cyl(0.23, 0.13, segs=18, at=(0, 0.02, 0.28))
+        | bevel(top_rim, 0.045, segs=2)
+        | mat("capBlaze", color=(1.0, 0.30, 0.10), metallic=0.08, roughness=0.45, emissive=(0.3, 0.07, 0.02), emissive_strength=0.25)
+      visor = box(0.26, 0.16, 0.042, at=(0, -0.19, 0.23))
         | bevel(all, 0.014, segs=1)
-        | mat("inkVisor", color=(0.08, 0.10, 0.08), metallic=0.15, roughness=0.55)
-      eyeL = sphere(0.045, segs=10, rings=8, at=(-0.10, -0.20, 0.01))
-        | mat("inkEyeL", color=(0.08, 0.10, 0.08), metallic=0.2, roughness=0.25)
-      eyeR = sphere(0.045, segs=10, rings=8, at=(0.10, -0.20, 0.01))
-        | mat("inkEyeR", color=(0.08, 0.10, 0.08), metallic=0.2, roughness=0.25)
-      earL = cone(0.075, 0.018, 0.19, segs=8, at=(-0.17, 0.02, 0.29))
-        | mat("earBlazeL", color=(1.0, 0.30, 0.10), metallic=0.1, roughness=0.42)
-      earR = cone(0.075, 0.018, 0.19, segs=8, at=(0.17, 0.02, 0.29))
-        | mat("earBlazeR", color=(1.0, 0.30, 0.10), metallic=0.1, roughness=0.42)
+        | mat("inkVisor", color=(0.08, 0.10, 0.08), metallic=0.12, roughness=0.5)
+      earL = sphere(0.11, segs=14, rings=10, at=(-0.24, 0.02, 0.24))
+        | mat("earBlazeL", color=(1.0, 0.30, 0.10), metallic=0.08, roughness=0.45)
+      earR = sphere(0.11, segs=14, rings=10, at=(0.24, 0.02, 0.24))
+        | mat("earBlazeR", color=(1.0, 0.30, 0.10), metallic=0.08, roughness=0.45)
+      eyeL = sphere(0.056, segs=12, rings=10, at=(-0.125, -0.275, 0.02))
+        | mat("inkEyeL", color=(0.08, 0.10, 0.08), metallic=0.25, roughness=0.18)
+      eyeR = sphere(0.056, segs=12, rings=10, at=(0.125, -0.275, 0.02))
+        | mat("inkEyeR", color=(0.08, 0.10, 0.08), metallic=0.25, roughness=0.18)
+      shineL = sphere(0.02, segs=8, rings=6, at=(-0.108, -0.32, 0.044))
+        | mat("shineL", color=(1.0, 1.0, 1.0), metallic=0.0, roughness=0.1, emissive=(1.0, 1.0, 1.0), emissive_strength=0.9)
+      shineR = sphere(0.02, segs=8, rings=6, at=(0.142, -0.32, 0.044))
+        | mat("shineR", color=(1.0, 1.0, 1.0), metallic=0.0, roughness=0.1, emissive=(1.0, 1.0, 1.0), emissive_strength=0.9)
+      nose = sphere(0.032, segs=10, rings=8, at=(0, -0.315, -0.025))
+        | mat("inkNose", color=(0.08, 0.10, 0.08), metallic=0.15, roughness=0.35)
+      cheekL = sphere(0.058, segs=12, rings=8, at=(-0.21, -0.23, -0.055))
+        | mat("blushL", color=(1.0, 0.52, 0.48), metallic=0.0, roughness=0.55, emissive=(0.95, 0.35, 0.32), emissive_strength=0.35)
+      cheekR = sphere(0.058, segs=12, rings=8, at=(0.21, -0.23, -0.055))
+        | mat("blushR", color=(1.0, 0.52, 0.48), metallic=0.0, roughness=0.55, emissive=(0.95, 0.35, 0.32), emissive_strength=0.35)
     `,
   },
 
   buddyArm: {
     scene: true,
     code: `
-      sleeve = box(0.13, 0.13, 0.34, at=(0, 0, -0.17))
-        | bevel(all, 0.042, segs=2)
-        | mat("paperSleeve", color=(0.96, 0.93, 0.89), metallic=0.05, roughness=0.5)
-      glove = sphere(0.078, segs=12, rings=10, at=(0, 0, -0.35))
-        | mat("inkGlove", color=(0.08, 0.10, 0.08), metallic=0.1, roughness=0.5)
+      sleeve = box(0.18, 0.18, 0.28, at=(0, 0, -0.12))
+        | bevel(all, 0.075, segs=2)
+        | mat("paperSleeve", color=(0.96, 0.93, 0.89), metallic=0.04, roughness=0.5)
+      glove = sphere(0.10, segs=12, rings=10, at=(0, 0, -0.26))
+        | mat("inkGlove", color=(0.08, 0.10, 0.08), metallic=0.08, roughness=0.5)
     `,
   },
 
   buddyLeg: {
     scene: true,
     code: `
-      shin = box(0.15, 0.15, 0.36, at=(0, 0, -0.18))
-        | bevel(all, 0.045, segs=2)
-        | mat("inkShin", color=(0.08, 0.10, 0.08), metallic=0.1, roughness=0.55)
-      boot = box(0.18, 0.26, 0.12, at=(0, -0.045, -0.39))
-        | bevel(all, 0.032, segs=2)
-        | mat("blazeBoot", color=(1.0, 0.30, 0.10), metallic=0.1, roughness=0.42)
+      shin = box(0.19, 0.19, 0.24, at=(0, 0, -0.11))
+        | bevel(all, 0.075, segs=2)
+        | mat("inkShin", color=(0.08, 0.10, 0.08), metallic=0.08, roughness=0.55)
+      boot = box(0.22, 0.28, 0.14, at=(0, -0.05, -0.25))
+        | bevel(all, 0.052, segs=2)
+        | mat("blazeBoot", color=(1.0, 0.30, 0.10), metallic=0.08, roughness=0.45)
     `,
   },
 

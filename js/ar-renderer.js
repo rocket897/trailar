@@ -5,7 +5,7 @@
 
 import * as THREE from 'three';
 import { haversineDistance, latLngToLocalENU, offsetLatLng } from './geo.js?v=14';
-import { buildScultaAssets, cloneScultaTemplate, tintObject3D } from './sculta-assets.js?v=14';
+import { buildScultaAssets, cloneScultaTemplate, tintObject3D } from './sculta-assets.js?v=15';
 
 const DEG2RAD = Math.PI / 180;
 const EYE_HEIGHT = 1.65; // meters
@@ -477,7 +477,7 @@ export class ARRenderer {
 
     // Ground contact ring so buddy feels firmly planted on pavement
     const groundRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.36, 0.5, 24).rotateX(-Math.PI / 2),
+      new THREE.RingGeometry(0.46, 0.62, 24).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({
         color: 0xf4b400,
         transparent: true,
@@ -489,99 +489,108 @@ export class ARRenderer {
     groundRing.position.y = 0.04;
     root.add(groundRing);
 
-    // Articulated rig (bounces & hops cleanly above groundRing)
+    // Articulated rig (waddles, squishes & hops cleanly above groundRing)
     const rig = new THREE.Group();
     root.add(rig);
 
-    // Legs (pivoted at hips y = 0.46)
+    const matBlush = new THREE.MeshStandardMaterial({
+      color: 0xff857a,
+      emissive: 0xe6534b,
+      emissiveIntensity: 0.3,
+      roughness: 0.55,
+    });
+
+    // Stubby chubby legs (wider stance, pivoted at y = 0.32)
     const makeLeg = (x) => {
       const pivot = new THREE.Group();
-      pivot.position.set(x, 0.46, 0);
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.075, 0.4, 10), matInk);
-      leg.position.y = -0.2;
-      const boot = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.11, 0.24), matBlaze);
-      boot.position.set(0, -0.4, 0.04);
+      pivot.position.set(x, 0.32, 0);
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.1, 0.22, 12), matInk);
+      leg.position.y = -0.11;
+      const boot = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.28), matBlaze);
+      boot.position.set(0, -0.25, 0.05);
       pivot.add(leg, boot);
       return pivot;
     };
-    const leftLeg = makeLeg(-0.14);
-    const rightLeg = makeLeg(0.14);
+    const leftLeg = makeLeg(-0.2);
+    const rightLeg = makeLeg(0.2);
     rig.add(leftLeg, rightLeg);
 
-    // Torso (vermilion trail tunic + gold backpack)
+    // Plump round chubby belly + cream tummy patch + gold scarf + chunky pack
     const torso = new THREE.Group();
-    torso.position.y = 0.76;
-    const coat = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.54, 12), matBlaze);
-    torso.add(coat);
+    torso.position.y = 0.68;
+    const belly = new THREE.Mesh(new THREE.SphereGeometry(0.42, 18, 14), matBlaze);
+    torso.add(belly);
 
-    const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.065, 8, 16), matGold);
+    const tummy = new THREE.Mesh(new THREE.SphereGeometry(0.31, 16, 12), matPaper);
+    tummy.position.set(0, -0.05, 0.19);
+    torso.add(tummy);
+
+    const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.075, 8, 18), matGold);
     scarf.rotation.x = Math.PI / 2;
-    scarf.position.y = 0.25;
+    scarf.position.y = 0.34;
     torso.add(scarf);
 
-    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.36, 0.18), matGold);
-    pack.position.set(0, 0.04, -0.26);
+    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.36, 0.24), matGold);
+    pack.position.set(0, 0.04, -0.36);
     torso.add(pack);
     rig.add(torso);
 
-    // Arms (pivoted at shoulders y = 0.96)
+    // Stubby cute arms sticking out from the round belly (pivoted at x = ±0.43, y = 0.8)
     const makeArm = (x) => {
       const pivot = new THREE.Group();
-      pivot.position.set(x, 0.96, 0);
-      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.06, 0.36, 10), matPaper);
-      arm.position.y = -0.17;
-      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 10), matInk);
-      hand.position.y = -0.36;
+      pivot.position.set(x, 0.8, 0);
+      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.088, 0.26, 10), matPaper);
+      arm.position.y = -0.12;
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 10), matInk);
+      hand.position.y = -0.26;
       pivot.add(arm, hand);
       return pivot;
     };
-    const leftArm = makeArm(-0.3);
-    const rightArm = makeArm(0.3);
+    const leftArm = makeArm(-0.43);
+    const rightArm = makeArm(0.43);
     rig.add(leftArm, rightArm);
 
-    // Head (stylized explorer head + cap visor + fox-like trail hood ears)
+    // Big cute plush head + rosy cheeks + sparkle eyes + round ears
     const head = new THREE.Group();
     head.position.y = 1.24;
 
-    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.25, 14, 12), matPaper);
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.32, 18, 14), matPaper);
     head.add(skull);
 
-    // Expressive dark-ink eyes on +Z face
-    const eyeGeo = new THREE.SphereGeometry(0.042, 8, 8);
+    const eyeGeo = new THREE.SphereGeometry(0.056, 10, 10);
     const leftEye = new THREE.Mesh(eyeGeo, matInk);
-    leftEye.position.set(-0.09, 0.03, 0.22);
+    leftEye.position.set(-0.125, 0.02, 0.275);
     const rightEye = new THREE.Mesh(eyeGeo, matInk);
-    rightEye.position.set(0.09, 0.03, 0.22);
+    rightEye.position.set(0.125, 0.02, 0.275);
     head.add(leftEye, rightEye);
 
-    // Trail cap dome & forward visor
-    const cap = new THREE.Mesh(
-      new THREE.SphereGeometry(0.265, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52),
-      matBlaze
-    );
-    cap.position.y = 0.02;
+    const cheekGeo = new THREE.SphereGeometry(0.058, 10, 8);
+    const leftCheek = new THREE.Mesh(cheekGeo, matBlush);
+    leftCheek.position.set(-0.21, -0.055, 0.23);
+    const rightCheek = new THREE.Mesh(cheekGeo, matBlush);
+    rightCheek.position.set(0.21, -0.055, 0.23);
+    head.add(leftCheek, rightCheek);
+
+    const earGeo = new THREE.SphereGeometry(0.11, 12, 10);
+    const leftEar = new THREE.Mesh(earGeo, matBlaze);
+    leftEar.position.set(-0.24, 0.24, -0.02);
+    const rightEar = new THREE.Mesh(earGeo, matBlaze);
+    rightEar.position.set(0.24, 0.24, -0.02);
+    head.add(leftEar, rightEar);
+
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.23, 0.13, 16), matBlaze);
+    cap.position.set(0, 0.28, -0.02);
     head.add(cap);
 
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.04, 0.2), matInk);
-    visor.position.set(0, 0.08, 0.24);
-    visor.rotation.x = 0.12;
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.042, 0.16), matInk);
+    visor.position.set(0, 0.23, 0.19);
     head.add(visor);
-
-    // Cute pointed ears poking out of cap
-    const earGeo = new THREE.ConeGeometry(0.07, 0.18, 4);
-    const leftEar = new THREE.Mesh(earGeo, matBlaze);
-    leftEar.position.set(-0.17, 0.25, -0.02);
-    leftEar.rotation.z = 0.35;
-    const rightEar = new THREE.Mesh(earGeo, matBlaze);
-    rightEar.position.set(0.17, 0.25, -0.02);
-    rightEar.rotation.z = -0.35;
-    head.add(leftEar, rightEar);
 
     rig.add(head);
 
-    // Floating sun-gold diamond indicator above head (pulses brightly while waiting for player!)
+    // Floating sun-gold diamond indicator above head
     const marker = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), matGold);
-    marker.position.y = 1.88;
+    marker.position.y = 1.98;
     root.add(marker);
 
     root.userData = { rig, leftLeg, rightLeg, leftArm, rightArm, head, torso, marker, groundRing };
@@ -728,51 +737,61 @@ export class ARRenderer {
     const hopLift = st.hopTimer > 0 ? Math.sin((st.hopTimer / 0.65) * Math.PI) * 0.42 : 0;
 
     if (isMoving) {
-      st.walkCycle += dt * 9.5;
-      const swing = Math.sin(st.walkCycle) * 0.68;
+      // Cute chubby penguin-style waddle + bouncy squish!
+      st.walkCycle += dt * 11.2;
+      const swing = Math.sin(st.walkCycle) * 0.62;
+      const bounce = Math.abs(Math.sin(st.walkCycle));
       leftLeg.rotation.x = swing;
       rightLeg.rotation.x = -swing;
-      leftArm.rotation.x = -swing * 0.85;
-      rightArm.rotation.x = swing * 0.85;
-      leftArm.rotation.z = -0.08;
-      rightArm.rotation.z = 0.08;
-      rig.position.y = Math.abs(Math.sin(st.walkCycle)) * 0.09 + hopLift;
+      leftArm.rotation.x = -swing * 0.7;
+      rightArm.rotation.x = swing * 0.7;
+      leftArm.rotation.z = -0.36;
+      rightArm.rotation.z = 0.36;
+      rig.position.y = bounce * 0.1 + hopLift;
+      rig.rotation.z = Math.sin(st.walkCycle) * 0.14;
+      rig.scale.set(1 + (1 - bounce) * 0.06, 1 - (1 - bounce) * 0.05, 1 + (1 - bounce) * 0.06);
       torso.rotation.z = Math.sin(st.walkCycle) * 0.05;
-      head.rotation.y = Math.sin(st.walkCycle * 0.5) * 0.08;
+      head.rotation.y = Math.sin(st.walkCycle * 0.5) * 0.1;
       head.rotation.x = -0.04;
       marker.scale.setScalar(0.85);
       groundRing.scale.setScalar(1);
     } else if (st.mode === 'wait') {
-      // Idle bounce + friendly raised wave to beckon player forward!
+      // Plump squishy idle bounce + enthusiastic stubby arm wave!
+      const squish = Math.sin(elapsed * 4.2) * 0.045;
       leftLeg.rotation.x *= 0.82;
       rightLeg.rotation.x *= 0.82;
       leftArm.rotation.x *= 0.82;
-      leftArm.rotation.z = -0.14;
-      rightArm.rotation.x = -0.2;
-      rightArm.rotation.z = 2.45 + Math.sin(elapsed * 8.0) * 0.42;
-      rig.position.y = Math.abs(Math.sin(elapsed * 3.4)) * 0.07 + hopLift;
-      torso.rotation.z = Math.sin(elapsed * 4.0) * 0.04;
-      head.rotation.y = Math.sin(elapsed * 2.2) * 0.15;
+      leftArm.rotation.z = -0.34;
+      rightArm.rotation.x = -0.22;
+      rightArm.rotation.z = 2.3 + Math.sin(elapsed * 8.5) * 0.45;
+      rig.position.y = Math.abs(Math.sin(elapsed * 3.8)) * 0.08 + hopLift;
+      rig.rotation.z = Math.sin(elapsed * 3.8) * 0.06;
+      rig.scale.set(1 + squish, 1 - squish, 1 + squish);
+      torso.rotation.z = 0;
+      head.rotation.y = Math.sin(elapsed * 2.4) * 0.16;
       head.rotation.x = 0.06;
       const pulse = 1.05 + Math.sin(elapsed * 5.5) * 0.25;
       marker.scale.setScalar(pulse);
       groundRing.scale.setScalar(1 + Math.sin(elapsed * 4.5) * 0.16);
     } else {
-      // Celebrate mode at trail finish: double-arm cheer & jump!
+      // Celebrate mode: joyful chubby jump & double-arm wave!
+      const bounce = Math.abs(Math.sin(elapsed * 5.5));
       leftLeg.rotation.x = 0;
       rightLeg.rotation.x = 0;
       leftArm.rotation.x = 0;
       rightArm.rotation.x = 0;
-      leftArm.rotation.z = -2.55 - Math.sin(elapsed * 9) * 0.25;
-      rightArm.rotation.z = 2.55 + Math.sin(elapsed * 9) * 0.25;
-      rig.position.y = Math.abs(Math.sin(elapsed * 5.2)) * 0.28 + hopLift;
+      leftArm.rotation.z = -2.45 - Math.sin(elapsed * 9.5) * 0.28;
+      rightArm.rotation.z = 2.45 + Math.sin(elapsed * 9.5) * 0.28;
+      rig.position.y = bounce * 0.3 + hopLift;
+      rig.rotation.z = Math.sin(elapsed * 5.5) * 0.08;
+      rig.scale.set(1 + (1 - bounce) * 0.08, 1 - (1 - bounce) * 0.06, 1 + (1 - bounce) * 0.08);
       torso.rotation.z = 0;
       head.rotation.y = Math.sin(elapsed * 3.5) * 0.2;
       marker.scale.setScalar(1.3);
       groundRing.scale.setScalar(1.15 + Math.sin(elapsed * 6) * 0.15);
     }
 
-    marker.position.y = 1.9 + Math.sin(elapsed * 3.8) * 0.1 + hopLift;
+    marker.position.y = 2.02 + Math.sin(elapsed * 3.8) * 0.1 + hopLift;
     marker.rotation.y = elapsed * 2.6;
   }
 
