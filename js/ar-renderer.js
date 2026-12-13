@@ -4,9 +4,9 @@
 // obstacle hazard rings, and pickup particle bursts in ENU world coordinates.
 
 import * as THREE from 'three';
-import { haversineDistance, latLngToLocalENU, offsetLatLng } from './geo.js?v=23';
-import { buildScultaAssets, cloneScultaTemplate, tintObject3D } from './sculta-assets.js?v=15';
-import { loadBiboSpriteSets } from './bibo-sprites.js?v=23';
+import { haversineDistance, latLngToLocalENU, offsetLatLng } from './geo.js?v=25';
+import { loadBiboSpriteSets } from './bibo-sprites.js?v=25';
+import { createHandInkedPropTextures } from './bibo-props-2d.js?v=25';
 
 const DEG2RAD = Math.PI / 180;
 const EYE_HEIGHT = 1.65; // meters
@@ -70,13 +70,16 @@ export class ARRenderer {
     this.simBackdrop = this._createSimBackdrop();
     this.scene.add(this.simBackdrop);
 
-    // Reusable geometries & materials
-    this.orbGeo = new THREE.OctahedronGeometry(0.55, 0);
-    this.milestoneGeo = new THREE.OctahedronGeometry(0.85, 0);
-    this.ringGeo = new THREE.RingGeometry(0.7, 1.05, 32);
-    this.ringGeo.rotateX(-Math.PI / 2);
+    // Hand-inked 2.5D Paper-Bibo prop textures (generated instantly on 2D canvas, zero download!)
+    this.propTex = createHandInkedPropTextures();
 
-    this.chevronGeo = this._createChevronGeometry();
+    // Reusable 2.5D planes (orbs, inked ground rings, flat inked trail arrows)
+    this.orbPlaneGeo = new THREE.PlaneGeometry(1.5, 1.5);
+    this.ringPlaneGeo = new THREE.PlaneGeometry(2.15, 2.15);
+    this.ringPlaneGeo.rotateX(-Math.PI / 2);
+
+    this.chevronGeo = new THREE.PlaneGeometry(1.75, 1.95);
+    this.chevronGeo.rotateX(-Math.PI / 2);
     this.arrowMesh = this._createGuideArrow();
     this.scene.add(this.arrowMesh);
     this.smoothNudgeDeg = 0;
@@ -143,12 +146,9 @@ export class ARRenderer {
 
     this.clock = new THREE.Clock();
     this.showBackdrop = true;
-    this.sculta = {};
-    this.scultaReady = false;
     this.spriteSets = null;
 
     window.addEventListener('resize', () => this.resize());
-    this._bootSculta();
     this._bootSprites();
   }
 
@@ -172,108 +172,6 @@ export class ARRenderer {
       attach(this.partnerBuddy, sets.partner);
     } catch (err) {
       console.warn('[BiboSprites] Falling back to 3D buddy:', err);
-    }
-  }
-
-  /**
-   * Asynchronously compile Sculta WASM PBR GLB meshes and hot-swap them into the live 3D scene.
-   */
-  async _bootSculta() {
-    try {
-      const { templates, builtCount, totalCount, elapsedMs } = await buildScultaAssets();
-      this.sculta = templates;
-      this.scultaReady = builtCount > 0;
-      if (builtCount > 0) {
-        this._applyScultaMeshes(templates);
-        console.log(`[Sculta] Built ${builtCount}/${totalCount} PBR GLB meshes in ${elapsedMs}ms`);
-      }
-    } catch (err) {
-      console.warn('[Sculta] Falling back to procedural meshes:', err);
-    }
-  }
-
-  _replaceChildren(parent, newObj) {
-    while (parent.children.length > 0) {
-      parent.remove(parent.children[0]);
-    }
-    parent.add(newObj);
-  }
-
-  _recolorBlazeToCobalt(obj) {
-    obj.traverse((child) => {
-      if (!child.isMesh || !child.material || !child.material.color) return;
-      const c = child.material.color;
-      // Recolor vermilion-orange parts (high R, low B) into vivid cobalt blue for partner buddy
-      if (c.r > 0.75 && c.g < 0.5 && c.b < 0.25) {
-        c.setHex(0x2155cd);
-        if (child.material.emissive) {
-          child.material.emissive.setHex(0x102d73);
-        }
-      }
-    });
-    return obj;
-  }
-
-  _applyScultaMeshes(t) {
-    // 1. Upgrade articulated Trail Buddy limbs, torso, and head while keeping all animation pivots!
-    const applyBuddyParts = (buddyObj, isPartner) => {
-      const bd = buddyObj && buddyObj.userData;
-      if (!bd) return;
-      const make = (tpl) => {
-        const clone = cloneScultaTemplate(tpl);
-        return isPartner ? this._recolorBlazeToCobalt(clone) : clone;
-      };
-      if (t.buddyTorso) this._replaceChildren(bd.torso, make(t.buddyTorso));
-      if (t.buddyHead) this._replaceChildren(bd.head, make(t.buddyHead));
-      if (t.buddyArm) {
-        this._replaceChildren(bd.leftArm, make(t.buddyArm));
-        this._replaceChildren(bd.rightArm, make(t.buddyArm));
-      }
-      if (t.buddyLeg) {
-        this._replaceChildren(bd.leftLeg, make(t.buddyLeg));
-        this._replaceChildren(bd.rightLeg, make(t.buddyLeg));
-      }
-    };
-    applyBuddyParts(this.buddy, false);
-    applyBuddyParts(this.partnerBuddy, true);
-
-    // 2. Upgrade floating 3D guide arrow
-    if (t.arrow) {
-      this._replaceChildren(this.arrowMesh, cloneScultaTemplate(t.arrow));
-    }
-
-    // 3. Upgrade final destination summit crown
-    if (t.crown && this.destinationBeacon.userData.crown) {
-      const oldCrown = this.destinationBeacon.userData.crown;
-      const scultaCrown = cloneScultaTemplate(t.crown);
-      scultaCrown.position.copy(oldCrown.position);
-      this.destinationBeacon.remove(oldCrown);
-      this.destinationBeacon.add(scultaCrown);
-      this.destinationBeacon.userData.crown = scultaCrown;
-    }
-
-    // 4. Upgrade any already-instantiated collectible orbs
-    if (t.orb) {
-      for (const holder of this.waypointMeshes) {
-        const oldOrb = holder.userData.orb;
-        const scultaOrb = cloneScultaTemplate(t.orb);
-        scultaOrb.position.copy(oldOrb.position);
-        holder.remove(oldOrb);
-        holder.add(scultaOrb);
-        holder.userData.orb = scultaOrb;
-      }
-    }
-
-    // 5. Upgrade existing obstacle bollards
-    if (t.obstacle) {
-      for (const group of this.obstacleMeshes) {
-        const ring = group.userData.ring;
-        while (group.children.length > 0) {
-          group.remove(group.children[0]);
-        }
-        group.add(cloneScultaTemplate(t.obstacle));
-        if (ring) group.add(ring);
-      }
     }
   }
 
@@ -437,48 +335,40 @@ export class ARRenderer {
   }
 
   /**
-   * Floating 3D guide arrow positioned ~3.2m in front of the player,
-   * smoothly rotating toward the next active waypoint.
+   * Floating hand-inked 2.5D comic pointer dart hovering below eye level ahead of the player,
+   * rotating smoothly toward the next orb (or steering around YOLO obstacles).
    */
   _createGuideArrow() {
     const group = new THREE.Group();
 
-    const shaftMat = new THREE.MeshStandardMaterial({
-      color: 0xff4d1a,
-      emissive: 0xd9380b,
-      emissiveIntensity: 0.55,
-      roughness: 0.25,
-      metalness: 0.2,
+    const mat = new THREE.MeshBasicMaterial({
+      map: this.propTex.guideDartNormal,
+      transparent: true,
+      alphaTest: 0.08,
+      side: THREE.DoubleSide,
     });
+    const dartGeo = new THREE.PlaneGeometry(0.78, 0.92);
+    dartGeo.rotateX(-Math.PI / 2); // Lies flat horizontally pointing along -Z
+    const dart = new THREE.Mesh(dartGeo, mat);
+    group.add(dart);
 
-    const headGeo = new THREE.ConeGeometry(0.24, 0.52, 4);
-    headGeo.rotateX(-Math.PI / 2); // Point along -Z
-    const head = new THREE.Mesh(headGeo, shaftMat);
-    head.position.z = -0.34;
-    group.add(head);
-
-    const bodyGeo = new THREE.BoxGeometry(0.14, 0.1, 0.42);
-    const body = new THREE.Mesh(bodyGeo, shaftMat);
-    body.position.z = 0.08;
-    group.add(body);
-
-    group.userData.material = shaftMat;
+    group.userData.material = mat;
     group.visible = false;
     return group;
   }
 
   /**
-   * Tall Pokémon GO–style glowing beacon beam + rotating diamond for the final destination.
+   * Tall sunlit beacon beam + hand-inked golden summit trophy + inked ground ring.
    */
   _createDestinationBeacon() {
     const group = new THREE.Group();
 
-    // Vertical light beam
+    // Soft warm vertical sunlight pillar
     const beamGeo = new THREE.CylinderGeometry(0.45, 0.9, 55, 20, 1, true);
     const beamMat = new THREE.MeshBasicMaterial({
-      color: 0xffbe0b,
+      color: 0xf4b400,
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.2,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
@@ -486,28 +376,28 @@ export class ARRenderer {
     beam.position.y = 27.5;
     group.add(beam);
 
-    // Ground pulse ring
-    const ringGeo = new THREE.RingGeometry(1.1, 1.85, 36);
+    // Hand-inked golden ground ring
+    const ringGeo = new THREE.PlaneGeometry(3.8, 3.8);
     ringGeo.rotateX(-Math.PI / 2);
     const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xffbe0b,
+      map: this.propTex.groundRingGold,
       transparent: true,
-      opacity: 0.8,
+      alphaTest: 0.06,
       side: THREE.DoubleSide,
+      depthWrite: false,
     });
     const ring = new THREE.Mesh(ringGeo, ringMat);
     ring.position.y = 0.06;
     group.add(ring);
     group.userData.ring = ring;
 
-    // Floating crown crystal
-    const crownGeo = new THREE.OctahedronGeometry(1.35, 0);
-    const crownMat = new THREE.MeshStandardMaterial({
-      color: 0xffd166,
-      emissive: 0xff9f1c,
-      emissiveIntensity: 0.75,
-      roughness: 0.15,
-      metalness: 0.45,
+    // Billboarded hand-inked crowned summit trophy
+    const crownGeo = new THREE.PlaneGeometry(2.9, 2.9);
+    const crownMat = new THREE.MeshBasicMaterial({
+      map: this.propTex.summitTrophy,
+      transparent: true,
+      alphaTest: 0.08,
+      side: THREE.DoubleSide,
     });
     const crown = new THREE.Mesh(crownGeo, crownMat);
     crown.position.y = 3.2;
@@ -549,13 +439,15 @@ export class ARRenderer {
       metalness: 0.25,
     });
 
-    // Ground contact ring so buddy feels firmly planted on pavement
+    // Hand-inked ground contact ring so Paper-Bibo feels firmly planted on pavement
+    const groundRingGeo = new THREE.PlaneGeometry(1.5, 1.5);
+    groundRingGeo.rotateX(-Math.PI / 2);
     const groundRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.46, 0.62, 24).rotateX(-Math.PI / 2),
+      groundRingGeo,
       new THREE.MeshBasicMaterial({
-        color: ringHex,
+        map: ringHex === 0x2155cd ? this.propTex.groundRingCobalt : this.propTex.groundRingGold,
         transparent: true,
-        opacity: 0.72,
+        alphaTest: 0.06,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
@@ -676,8 +568,16 @@ export class ARRenderer {
     spritePivot.add(spriteMesh);
     root.add(spritePivot);
 
-    // Floating sun-gold diamond indicator above head
-    const marker = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), matGold);
+    // Hand-inked floating star diamond above Bibo's head
+    const marker = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.42, 0.42),
+      new THREE.MeshBasicMaterial({
+        map: this.propTex.burstStarGold,
+        transparent: true,
+        alphaTest: 0.08,
+        side: THREE.DoubleSide,
+      })
+    );
     marker.position.y = 1.98;
     root.add(marker);
 
@@ -1168,28 +1068,58 @@ export class ARRenderer {
   }
 
   /**
-   * Spawn a celebratory particle burst when the player collects a waypoint!
+   * Spawn hand-inked comic star bursts + a floating "+1" sticker when collecting an orb!
    */
-  spawnCollectionBurst(east, north, colorHex = 0x00f5d4) {
-    const count = 26;
+  spawnCollectionBurst(east, north) {
+    // 1. Floating "+1" comic badge rising straight up
+    const plusMat = new THREE.MeshBasicMaterial({
+      map: this.propTex.burstPlusOne,
+      transparent: true,
+      opacity: 1,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const plusMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.1), plusMat);
+    plusMesh.position.set(east, 1.7, -north);
+    this.particleGroup.add(plusMesh);
+    this.particles.push({
+      mesh: plusMesh,
+      vx: 0,
+      vy: 2.0,
+      vz: 0,
+      gravity: 0.8,
+      spin: 0,
+      isBillboard: true,
+      life: 0,
+      maxLife: 1.25,
+    });
+
+    // 2. Burst of 16 hand-inked spinning comic stars
+    const count = 16;
     for (let i = 0; i < count; i++) {
       const mat = new THREE.MeshBasicMaterial({
-        color: colorHex,
+        map: i % 2 === 0 ? this.propTex.burstStarGold : this.propTex.burstStarBlaze,
         transparent: true,
         opacity: 1,
+        side: THREE.DoubleSide,
+        depthWrite: false,
       });
-      const mesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), mat);
-      mesh.position.set(east, 1.3, -north);
-      const angle = Math.random() * Math.PI * 2;
-      const speed = 1.8 + Math.random() * 4.2;
+      const size = 0.34 + Math.random() * 0.24;
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
+      mesh.position.set(east, 1.35, -north);
+      const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.35;
+      const speed = 1.6 + Math.random() * 3.8;
       this.particleGroup.add(mesh);
       this.particles.push({
         mesh,
         vx: Math.cos(angle) * speed,
-        vy: 2.2 + Math.random() * 4.0,
+        vy: 2.3 + Math.random() * 3.6,
         vz: Math.sin(angle) * speed,
+        gravity: 7.2,
+        spin: (Math.random() - 0.5) * 9,
+        isBillboard: true,
         life: 0,
-        maxLife: 0.9 + Math.random() * 0.45,
+        maxLife: 0.9 + Math.random() * 0.4,
       });
     }
   }
@@ -1312,11 +1242,12 @@ export class ARRenderer {
       }
     }
 
-    // Update active breadcrumbs, trail chevrons, animated Trail Buddy, guide arrow, obstacles, and bursts
-    this._updateWaypoints(renderOriginPos, waypoints, activeIndex, elapsed);
+    // Update active hand-inked orbs, pavement arrows, Paper-Bibo buddies, guide dart, signs, and comic bursts
+    const activePlayerPos = this.xrLastEffectivePos || playerPos;
+    this._updateWaypoints(activePlayerPos, renderOriginPos, waypoints, activeIndex, elapsed);
     this._updateTrailChevrons(renderOriginPos, waypoints, activeIndex, elapsed);
     this._updateTrailBuddy(
-      this.xrLastEffectivePos || playerPos,
+      activePlayerPos,
       renderOriginPos,
       waypoints,
       activeIndex,
@@ -1324,7 +1255,7 @@ export class ARRenderer {
       elapsed
     );
     this._updatePartnerBuddy(
-      this.xrLastEffectivePos || playerPos,
+      activePlayerPos,
       renderOriginPos,
       duoPartner,
       duoMode,
@@ -1332,7 +1263,7 @@ export class ARRenderer {
       elapsed
     );
     this._updateGuideArrow(
-      this.xrLastEffectivePos || playerPos,
+      activePlayerPos,
       effectiveHeadingDeg,
       waypoints,
       activeIndex,
@@ -1340,8 +1271,8 @@ export class ARRenderer {
       obstacleStatus,
       isXR ? { xrCamPos, xrFwd } : null
     );
-    this._updateObstacles(renderOriginPos, obstacles, elapsed);
-    this._updateParticles(dt);
+    this._updateObstacles(activePlayerPos, renderOriginPos, obstacles, elapsed);
+    this._updateParticles(dt, activePlayerPos, renderOriginPos);
 
     this.renderer.render(this.scene, this.camera);
   }
@@ -1392,23 +1323,30 @@ export class ARRenderer {
     }
   }
 
-  _updateWaypoints(playerPos, waypoints, activeIndex, elapsed) {
-    const hasTrail = playerPos && waypoints && waypoints.length > 0 && activeIndex < waypoints.length;
+  _updateWaypoints(playerPos, renderOriginPos, waypoints, activeIndex, elapsed) {
+    const hasTrail =
+      playerPos && renderOriginPos && waypoints && waypoints.length > 0 && activeIndex < waypoints.length;
     if (!hasTrail) {
       this.waypointMeshes.forEach((m) => (m.visible = false));
       this.destinationBeacon.visible = false;
       return;
     }
 
-    // Render up to 7 upcoming waypoints (excluding final destination which gets the big beacon)
+    const playerLocal = latLngToLocalENU(renderOriginPos, playerPos);
+    const px = playerLocal.east;
+    const pz = -playerLocal.north;
+
+    // Render up to 7 upcoming hand-inked 2.5D diamond orbs
     const lastIdx = waypoints.length - 1;
     const maxVisible = Math.min(lastIdx, activeIndex + 7);
     let poolIdx = 0;
 
     for (let i = activeIndex; i < maxVisible; i++) {
       const wp = waypoints[i];
-      const enu = latLngToLocalENU(playerPos, wp);
-      const dist = Math.hypot(enu.east, enu.north);
+      const enu = latLngToLocalENU(renderOriginPos, wp);
+      const wx = enu.east;
+      const wz = -enu.north;
+      const dist = Math.hypot(wx - px, wz - pz);
       if (dist > 350) continue;
 
       let holder = this.waypointMeshes[poolIdx];
@@ -1421,24 +1359,41 @@ export class ARRenderer {
       const isNext = i === activeIndex;
       const isMilestone = Boolean(wp.isMilestone);
       holder.visible = true;
-      holder.position.set(enu.east, 0, -enu.north);
+      holder.position.set(wx, 0, wz);
 
-      // Gently scale slightly larger at distance (and emphasize custom milestones)
-      const distScale = Math.min(2.6, 1 + dist / 95) * (isMilestone ? 1.28 : 1);
+      const distScale = Math.min(2.4, 1 + dist / 95) * (isNext ? 1.15 : isMilestone ? 1.18 : 0.92);
       holder.scale.setScalar(distScale);
 
       const orb = holder.userData.orb;
       const ring = holder.userData.ring;
 
-      orb.position.y = 1.45 + Math.sin(elapsed * 3.0 + i * 0.9) * 0.22;
-      orb.rotation.y = elapsed * (isNext ? 2.2 : 1.1) + i;
+      // Billboard 2D inked diamond directly toward player + playful cartoon rock & bob!
+      orb.position.y = 1.48 + Math.sin(elapsed * 3.2 + i * 0.9) * 0.22;
+      orb.rotation.y = Math.atan2(px - wx, pz - wz);
+      orb.rotation.z = Math.sin(elapsed * 2.8 + i) * 0.1;
 
-      const color = isNext ? 0xff4d1a : isMilestone ? 0xf4b400 : 0x2155cd;
-      tintObject3D(orb, color, isNext ? 0.65 : 0.35);
-      ring.material.color.setHex(color);
-      ring.material.opacity = isNext ? 0.9 : 0.45;
+      const orbTex = isNext
+        ? this.propTex.orbNext
+        : isMilestone
+          ? this.propTex.orbMilestone
+          : this.propTex.orbUpcoming;
+      if (orb.material.map !== orbTex) {
+        orb.material.map = orbTex;
+        orb.material.needsUpdate = true;
+      }
 
-      const pulse = isNext ? 1 + Math.sin(elapsed * 4.5) * 0.16 : 1;
+      const ringTex = isNext
+        ? this.propTex.groundRingNext
+        : isMilestone
+          ? this.propTex.groundRingGold
+          : this.propTex.groundRingCobalt;
+      if (ring.material.map !== ringTex) {
+        ring.material.map = ringTex;
+        ring.material.needsUpdate = true;
+      }
+      ring.material.opacity = isNext ? 0.95 : 0.6;
+      ring.rotation.y = elapsed * (isNext ? 0.9 : 0.4);
+      const pulse = isNext ? 1 + Math.sin(elapsed * 4.5) * 0.14 : 1;
       ring.scale.setScalar(pulse);
 
       poolIdx++;
@@ -1448,51 +1403,53 @@ export class ARRenderer {
       this.waypointMeshes[k].visible = false;
     }
 
-    // Place the Destination Beacon at the final waypoint (clamped at 220m max render distance so it's always visible on horizon!)
+    // Place the Destination Beacon at the final waypoint with billboarded 2D Summit Trophy
     const dest = waypoints[lastIdx];
-    const destEnu = latLngToLocalENU(playerPos, dest);
+    const destEnu = latLngToLocalENU(renderOriginPos, dest);
     const destDist = Math.hypot(destEnu.east, destEnu.north);
     const renderScale = destDist > 220 ? 220 / destDist : 1;
+    const dx = destEnu.east * renderScale;
+    const dz = -destEnu.north * renderScale;
 
     this.destinationBeacon.visible = true;
-    this.destinationBeacon.position.set(
-      destEnu.east * renderScale,
-      0,
-      -destEnu.north * renderScale
-    );
+    this.destinationBeacon.position.set(dx, 0, dz);
     const beaconScale = Math.min(2.4, 1 + Math.min(destDist, 220) / 110);
     this.destinationBeacon.scale.set(beaconScale, 1, beaconScale);
-    this.destinationBeacon.userData.crown.rotation.y = elapsed * 1.6;
-    this.destinationBeacon.userData.crown.position.y = 3.1 + Math.sin(elapsed * 2.5) * 0.35;
-    const rPulse = 1 + Math.sin(elapsed * 3.8) * 0.18;
+
+    const crown = this.destinationBeacon.userData.crown;
+    crown.rotation.y = Math.atan2(px - dx, pz - dz);
+    crown.rotation.z = Math.sin(elapsed * 2.6) * 0.08;
+    crown.position.y = 3.2 + Math.sin(elapsed * 2.6) * 0.32;
+
+    const rPulse = 1 + Math.sin(elapsed * 3.8) * 0.16;
     this.destinationBeacon.userData.ring.scale.setScalar(rPulse);
+    this.destinationBeacon.userData.ring.rotation.y = -elapsed * 0.5;
   }
 
   _createWaypointObject() {
     const group = new THREE.Group();
-    let orb;
-    if (this.sculta && this.sculta.orb) {
-      orb = cloneScultaTemplate(this.sculta.orb);
-    } else {
-      const orbMat = new THREE.MeshStandardMaterial({
-        color: 0xff4d1a,
-        emissive: 0xff4d1a,
-        emissiveIntensity: 0.65,
-        roughness: 0.2,
-        metalness: 0.35,
-      });
-      orb = new THREE.Mesh(this.orbGeo, orbMat);
-    }
-    orb.position.y = 1.45;
+    const orb = new THREE.Mesh(
+      this.orbPlaneGeo,
+      new THREE.MeshBasicMaterial({
+        map: this.propTex.orbNext,
+        transparent: true,
+        alphaTest: 0.08,
+        side: THREE.DoubleSide,
+      })
+    );
+    orb.position.y = 1.48;
     group.add(orb);
 
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xff4d1a,
-      transparent: true,
-      opacity: 0.7,
-      side: THREE.DoubleSide,
-    });
-    const ring = new THREE.Mesh(this.ringGeo, ringMat);
+    const ring = new THREE.Mesh(
+      this.ringPlaneGeo,
+      new THREE.MeshBasicMaterial({
+        map: this.propTex.groundRingNext,
+        transparent: true,
+        alphaTest: 0.06,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
     ring.position.y = 0.05;
     group.add(ring);
 
@@ -1544,9 +1501,10 @@ export class ARRenderer {
         let mesh = this.chevronMeshes[poolIdx];
         if (!mesh) {
           const mat = new THREE.MeshBasicMaterial({
-            color: 0x00f5d4,
+            map: this.propTex.groundArrowNext,
             transparent: true,
-            opacity: 0.75,
+            alphaTest: 0.06,
+            opacity: 0.9,
             side: THREE.DoubleSide,
             depthWrite: false,
           });
@@ -1559,11 +1517,15 @@ export class ARRenderer {
         mesh.position.set(x, 0.08, z);
         mesh.rotation.y = yaw;
 
-        // Wave brightness traveling outward along trail
-        const wave = 0.55 + 0.45 * Math.sin(elapsed * 5.0 - poolIdx * 0.65);
-        const fade = Math.max(0.12, 1 - distFromPlayer / 95);
-        mesh.material.opacity = wave * fade * 0.85;
-        mesh.material.color.setHex(s === 0 ? 0xff4d1a : 0xf4b400);
+        // Wave brightness & inked arrow color traveling forward along the pavement
+        const wave = 0.65 + 0.35 * Math.sin(elapsed * 5.0 - poolIdx * 0.65);
+        const fade = Math.max(0.15, 1 - distFromPlayer / 95);
+        mesh.material.opacity = wave * fade;
+        const desiredTex = s === 0 ? this.propTex.groundArrowNext : this.propTex.groundArrowFar;
+        if (mesh.material.map !== desiredTex) {
+          mesh.material.map = desiredTex;
+          mesh.material.needsUpdate = true;
+        }
 
         poolIdx++;
       }
@@ -1610,62 +1572,74 @@ export class ARRenderer {
       this.arrowMesh.rotation.set(0, targetYaw, 0);
     }
 
-    if (obstacleStatus === 'stop') {
-      tintObject3D(this.arrowMesh, 0xd92638, 0.75);
-    } else if (obstacleStatus === 'steer-left' || obstacleStatus === 'steer-right') {
-      tintObject3D(this.arrowMesh, 0xf4b400, 0.7);
-    } else {
-      tintObject3D(this.arrowMesh, 0xff4d1a, 0.55);
+    const mat = this.arrowMesh.userData.material;
+    if (mat) {
+      const dartTex =
+        obstacleStatus === 'stop'
+          ? this.propTex.guideDartStop
+          : obstacleStatus === 'steer-left' || obstacleStatus === 'steer-right'
+            ? this.propTex.guideDartSteer
+            : this.propTex.guideDartNormal;
+      if (mat.map !== dartTex) {
+        mat.map = dartTex;
+        mat.needsUpdate = true;
+      }
     }
   }
 
   /**
-   * Render red hazard rings & cones where the player marked "Path Blocked".
+   * Render hand-inked cartoon warning signs where the player tapped "Detour".
    */
-  _updateObstacles(playerPos, obstacles, elapsed) {
-    if (!playerPos || !obstacles || obstacles.length === 0) {
+  _updateObstacles(playerPos, renderOriginPos, obstacles, elapsed) {
+    if (!playerPos || !renderOriginPos || !obstacles || obstacles.length === 0) {
       this.obstacleMeshes.forEach((m) => (m.visible = false));
       return;
     }
 
+    const playerLocal = latLngToLocalENU(renderOriginPos, playerPos);
+    const px = playerLocal.east;
+    const pz = -playerLocal.north;
+
     obstacles.forEach((obs, i) => {
-      const enu = latLngToLocalENU(playerPos, obs);
+      const enu = latLngToLocalENU(renderOriginPos, obs);
+      const ox = enu.east;
+      const oz = -enu.north;
       let group = this.obstacleMeshes[i];
       if (!group) {
         group = new THREE.Group();
-        let body;
-        if (this.sculta && this.sculta.obstacle) {
-          body = cloneScultaTemplate(this.sculta.obstacle);
-        } else {
-          body = new THREE.Mesh(
-            new THREE.ConeGeometry(0.45, 1.1, 16),
-            new THREE.MeshStandardMaterial({
-              color: 0xd92638,
-              emissive: 0x8f121e,
-              emissiveIntensity: 0.7,
-            })
-          );
-          body.position.y = 0.55;
-        }
-        const ring = new THREE.Mesh(
-          new THREE.RingGeometry(0.9, 1.35, 24).rotateX(-Math.PI / 2),
+        const sign = new THREE.Mesh(
+          new THREE.PlaneGeometry(1.5, 1.5),
           new THREE.MeshBasicMaterial({
-            color: 0xd92638,
+            map: this.propTex.hazardSign,
             transparent: true,
-            opacity: 0.75,
+            alphaTest: 0.08,
             side: THREE.DoubleSide,
           })
         );
+        sign.position.y = 0.75;
+
+        const ring = new THREE.Mesh(
+          this.ringPlaneGeo,
+          new THREE.MeshBasicMaterial({
+            map: this.propTex.groundRingDanger,
+            transparent: true,
+            alphaTest: 0.06,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          })
+        );
         ring.position.y = 0.06;
-        group.add(body, ring);
-        group.userData.ring = ring;
+        group.add(sign, ring);
+        group.userData = { sign, ring };
         this.obstacleGroup.add(group);
         this.obstacleMeshes.push(group);
       }
 
       group.visible = true;
-      group.position.set(enu.east, 0, -enu.north);
-      const pulse = 1 + Math.sin(elapsed * 6 + i) * 0.2;
+      group.position.set(ox, 0, oz);
+      group.userData.sign.rotation.y = Math.atan2(px - ox, pz - oz);
+      group.userData.sign.rotation.z = Math.sin(elapsed * 5 + i) * 0.06;
+      const pulse = 1 + Math.sin(elapsed * 6 + i) * 0.16;
       group.userData.ring.scale.setScalar(pulse);
     });
 
@@ -1674,7 +1648,14 @@ export class ARRenderer {
     }
   }
 
-  _updateParticles(dt) {
+  _updateParticles(dt, playerPos, renderOriginPos) {
+    const playerLocal =
+      playerPos && renderOriginPos
+        ? latLngToLocalENU(renderOriginPos, playerPos)
+        : { east: 0, north: 0 };
+    const px = playerLocal.east;
+    const pz = -playerLocal.north;
+
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life += dt;
@@ -1685,13 +1666,15 @@ export class ARRenderer {
         this.particles.splice(i, 1);
         continue;
       }
-      p.vy -= 7.5 * dt;
+      p.vy -= (p.gravity ?? 7.2) * dt;
       p.mesh.position.x += p.vx * dt;
-      p.mesh.position.y = Math.max(0.05, p.mesh.position.y + p.vy * dt);
+      p.mesh.position.y = Math.max(0.08, p.mesh.position.y + p.vy * dt);
       p.mesh.position.z += p.vz * dt;
-      p.mesh.rotation.x += 5 * dt;
-      p.mesh.rotation.y += 6 * dt;
-      p.mesh.material.opacity = 1 - p.life / p.maxLife;
+      if (p.isBillboard) {
+        p.mesh.rotation.y = Math.atan2(px - p.mesh.position.x, pz - p.mesh.position.z);
+        p.mesh.rotation.z += (p.spin || 0) * dt;
+      }
+      p.mesh.material.opacity = Math.max(0, 1 - p.life / p.maxLife);
     }
   }
 }
