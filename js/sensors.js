@@ -24,11 +24,14 @@ export class SensorController {
 
     this.rawHeading = 0;
     this.smoothHeading = 0;
+    this.stabilizedHeading = 0;
     this.headingInitialized = false;
     this.hasCompass = false;
     this.compassOffset = 0; // Manual calibration offset in degrees
 
     this.pitchDeg = -8; // Slight downward default angle to see ground trail well
+    this.stabilizedPitch = -8;
+    this.opticalFlowActive = false;
 
     // Step counter state (band-pass DeviceMotion pedometer + anchored GPS fallback)
     this.steps = 0;
@@ -64,18 +67,18 @@ export class SensorController {
   }
 
   get heading() {
-    const base = this.mode === 'sim' ? this.simHeading : this.smoothHeading;
+    const base = this.mode === 'sim' ? this.simHeading : this.stabilizedHeading;
     return ((base + this.compassOffset) % 360 + 360) % 360;
   }
 
   get pitch() {
-    return this.mode === 'sim' ? this.simPitch : this.pitchDeg;
+    return this.mode === 'sim' ? this.simPitch : this.stabilizedPitch;
   }
 
   /**
-   * Request camera, GPS, and device orientation permissions inside a user gesture.
+   * Request camera, GPS, and device orientation/motion permissions inside a user gesture.
    */
-  async startLiveSensors() {
+  async startLiveSensors({ skipCamera = false } = {}) {
     const results = { camera: false, compass: false, gps: false };
 
     // 1. Request iOS 13+ DeviceOrientation & DeviceMotion permissions synchronously in same user gesture
@@ -104,8 +107,10 @@ export class SensorController {
       this._attachMotionListener();
     }
 
-    // 2. Rear camera stream
-    results.camera = await this.startCamera();
+    // 2. Rear camera stream (skipped if WebXR owns the camera)
+    if (!skipCamera) {
+      results.camera = await this.startCamera();
+    }
 
     // 3. GPS tracking
     results.gps = this.startGPS();
@@ -323,11 +328,19 @@ export class SensorController {
 
       if (!this.headingInitialized) {
         this.smoothHeading = this.rawHeading;
+        this.stabilizedHeading = this.rawHeading;
         this.headingInitialized = true;
       } else {
         // Circular low-pass filter to smoothly wrap across 359° <-> 0°
         let diff = ((this.rawHeading - this.smoothHeading + 540) % 360) - 180;
         this.smoothHeading = ((this.smoothHeading + diff * 0.18) % 360 + 360) % 360;
+
+        // When optical flow isn't stabilizing, track compass directly
+        if (!this.opticalFlowActive) {
+          let sDiff = ((this.smoothHeading - this.stabilizedHeading + 540) % 360) - 180;
+          this.stabilizedHeading =
+            ((this.stabilizedHeading + sDiff * 0.28) % 360 + 360) % 360;
+        }
       }
     }
 
@@ -335,6 +348,45 @@ export class SensorController {
     if (typeof e.beta === 'number' && e.beta !== null) {
       const rawPitch = Math.max(-50, Math.min(45, e.beta - 90));
       this.pitchDeg = this.pitchDeg + (rawPitch - this.pitchDeg) * 0.2;
+      if (!this.opticalFlowActive) {
+        this.stabilizedPitch += (this.pitchDeg - this.stabilizedPitch) * 0.28;
+      }
+    }
+  }
+
+  /**
+   * Complementary filter fusion: integrate fast frame-to-frame optical flow rotation
+   * while gently anchoring drift back to the magnetic compass & tilt sensor.
+   */
+  applyOpticalFlow(deltaYawDeg, deltaPitchDeg, confidence) {
+    if (this.mode === 'sim') return;
+
+    if (confidence > 0.2) {
+      this.opticalFlowActive = true;
+      this.stabilizedHeading =
+        ((this.stabilizedHeading + deltaYawDeg) % 360 + 360) % 360;
+      this.stabilizedPitch = Math.max(
+        -50,
+        Math.min(45, this.stabilizedPitch + deltaPitchDeg)
+      );
+
+      // Slow drift correction back toward true magnetic North & gravity pitch
+      if (this.hasCompass) {
+        let diff = ((this.smoothHeading - this.stabilizedHeading + 540) % 360) - 180;
+        // Pull faster if compass and visual diverge wildly (>35°), gentle otherwise (0.045)
+        const pull = Math.abs(diff) > 35 ? 0.16 : 0.045;
+        this.stabilizedHeading =
+          ((this.stabilizedHeading + diff * pull) % 360 + 360) % 360;
+      }
+      this.stabilizedPitch += (this.pitchDeg - this.stabilizedPitch) * 0.06;
+    } else {
+      this.opticalFlowActive = false;
+      if (this.hasCompass) {
+        let diff = ((this.smoothHeading - this.stabilizedHeading + 540) % 360) - 180;
+        this.stabilizedHeading =
+          ((this.stabilizedHeading + diff * 0.18) % 360 + 360) % 360;
+      }
+      this.stabilizedPitch += (this.pitchDeg - this.stabilizedPitch) * 0.18;
     }
   }
 
@@ -359,7 +411,9 @@ export class SensorController {
       // In live mode without a working compass (e.g. desktop browser), allow manual heading nudge
       if (!this.hasCompass) {
         this.smoothHeading = ((this.smoothHeading + deltaDegX) % 360 + 360) % 360;
+        this.stabilizedHeading = this.smoothHeading;
         this.pitchDeg = Math.max(-45, Math.min(35, this.pitchDeg + deltaDegY));
+        this.stabilizedPitch = this.pitchDeg;
       } else {
         this.compassOffset = ((this.compassOffset + deltaDegX) % 360 + 360) % 360;
       }

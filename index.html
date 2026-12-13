@@ -9,7 +9,7 @@
   <title>TrailAR Go — AR Trail Navigation</title>
 
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css?v=7" />
+  <link rel="stylesheet" href="./styles.css?v=9" />
 
   <script type="importmap">
     {
@@ -28,6 +28,8 @@
     <canvas id="yolo-canvas"></canvas>
   </div>
 
+  <!-- WebXR DOM Overlay Container (renders Game HUD over native ARCore camera) -->
+  <div id="xr-overlay" class="xr-overlay">
   <!-- Simple Game HUD -->
   <header id="top-hud" class="hud-layer hidden">
     <div class="game-stats-row">
@@ -127,6 +129,7 @@
       </div>
     </div>
   </div>
+  </div><!-- /#xr-overlay -->
 
   <!-- Welcome / Launch Splash Screen -->
   <div id="splash-screen" class="splash-screen">
@@ -195,6 +198,6 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js" crossorigin=""></script>
-  <script type="module" src="./js/app.js?v=8"></script>
+  <script type="module" src="./js/app.js?v=9"></script>
 </body>
 </html>

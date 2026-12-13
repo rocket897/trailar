@@ -4,7 +4,7 @@
 // obstacle hazard rings, and pickup particle bursts in ENU world coordinates.
 
 import * as THREE from 'three';
-import { latLngToLocalENU } from './geo.js';
+import { latLngToLocalENU, offsetLatLng } from './geo.js';
 
 const DEG2RAD = Math.PI / 180;
 const EYE_HEIGHT = 1.65; // meters
@@ -29,8 +29,30 @@ export class ARRenderer {
       antialias: true,
       powerPreference: 'high-performance',
     });
+    this.renderer.xr.enabled = true;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
+
+    // WebXR ground-locking & 6DoF state (Android Chrome progressive upgrade)
+    this.xrSession = null;
+    this.xrRefSpace = null;
+    this.xrViewerSpace = null;
+    this.xrHitTestSource = null;
+    this.xrGroundLocked = false;
+    this.xrGroundY = -EYE_HEIGHT;
+    this.xrNorthOffsetRad = null;
+    this.xrAnchorPos = null;
+    this.xrAnchorGps = null;
+    this.xrLastEffectiveHeading = null;
+    this.xrLastEffectivePos = null;
+    this._xrTmpPos = new THREE.Vector3();
+    this._xrTmpQuat = new THREE.Quaternion();
+    this._xrTmpScale = new THREE.Vector3();
+    this._xrTmpFwd = new THREE.Vector3();
+    this._xrTmpHitMat = new THREE.Matrix4();
+    this._xrTmpHitPos = new THREE.Vector3();
+    this._xrTmpHitUp = new THREE.Vector3();
+    this._xrGroundLockTimer = 0;
 
     // Lighting for 3D crystals & arrows
     const hemi = new THREE.HemisphereLight(0x88f7ff, 0x162447, 1.35);
@@ -72,13 +94,138 @@ export class ARRenderer {
     this.destinationBeacon.visible = false;
     this.worldGroup.add(this.destinationBeacon);
 
+    // Subtle ground-lock scan reticle (shown briefly in WebXR when locking onto sidewalk)
+    this.xrReticle = this._createXRReticle();
+    this.xrReticle.visible = false;
+    this.scene.add(this.xrReticle);
+
     this.clock = new THREE.Clock();
     this.showBackdrop = true;
 
     window.addEventListener('resize', () => this.resize());
   }
 
+  get isXRActive() {
+    return Boolean(this.xrSession);
+  }
+
+  startLoop(onFrame) {
+    this.renderer.setAnimationLoop((time, xrFrame) => {
+      onFrame(time || performance.now(), xrFrame || null);
+    });
+  }
+
+  async isWebXRSupported() {
+    if (!navigator.xr || typeof navigator.xr.isSessionSupported !== 'function') {
+      return false;
+    }
+    try {
+      return await navigator.xr.isSessionSupported('immersive-ar');
+    } catch {
+      return false;
+    }
+  }
+
+  async startWebXR(overlayRoot, onEnd) {
+    if (this.xrSession) return true;
+    const supported = await this.isWebXRSupported();
+    if (!supported) return false;
+
+    const sessionInit = {
+      optionalFeatures: ['hit-test', 'local-floor', 'dom-overlay'],
+    };
+    if (overlayRoot) {
+      sessionInit.domOverlay = { root: overlayRoot };
+    }
+
+    try {
+      const session = await navigator.xr.requestSession('immersive-ar', sessionInit);
+      this.xrSession = session;
+      this.xrGroundLocked = false;
+      this.xrGroundY = -EYE_HEIGHT;
+      this.xrNorthOffsetRad = null;
+      this.xrAnchorPos = null;
+      this.xrAnchorGps = null;
+      this.xrLastEffectiveHeading = null;
+      this.xrLastEffectivePos = null;
+      this._xrGroundLockTimer = 0;
+
+      session.addEventListener('end', () => {
+        this._cleanupWebXRState();
+        if (onEnd) onEnd();
+      });
+
+      this.renderer.xr.setReferenceSpaceType('local');
+      await this.renderer.xr.setSession(session);
+
+      this.xrRefSpace = this.renderer.xr.getReferenceSpace();
+      try {
+        this.xrViewerSpace = await session.requestReferenceSpace('viewer');
+        if (typeof session.requestHitTestSource === 'function') {
+          this.xrHitTestSource = await session.requestHitTestSource({
+            space: this.xrViewerSpace,
+          });
+        }
+      } catch {
+        this.xrHitTestSource = null;
+      }
+
+      return true;
+    } catch {
+      this._cleanupWebXRState();
+      return false;
+    }
+  }
+
+  async stopWebXR() {
+    if (!this.xrSession) return;
+    try {
+      await this.xrSession.end();
+    } catch {
+      this._cleanupWebXRState();
+    }
+  }
+
+  _cleanupWebXRState() {
+    if (this.xrHitTestSource) {
+      try {
+        this.xrHitTestSource.cancel();
+      } catch {
+        // ignore
+      }
+    }
+    this.xrSession = null;
+    this.xrRefSpace = null;
+    this.xrViewerSpace = null;
+    this.xrHitTestSource = null;
+    this.xrGroundLocked = false;
+    this.xrNorthOffsetRad = null;
+    this.xrAnchorPos = null;
+    this.xrAnchorGps = null;
+    this.xrLastEffectiveHeading = null;
+    this.xrLastEffectivePos = null;
+    this.xrReticle.visible = false;
+    this.worldGroup.position.set(0, 0, 0);
+    this.worldGroup.rotation.set(0, 0, 0);
+    this.camera.position.set(0, EYE_HEIGHT, 0);
+    this.resize();
+  }
+
+  _createXRReticle() {
+    const geo = new THREE.RingGeometry(0.18, 0.26, 32);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x00f5d4,
+      transparent: true,
+      opacity: 0.75,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    return new THREE.Mesh(geo, mat);
+  }
+
   resize() {
+    if (this.xrSession) return;
     const w = window.innerWidth;
     const h = window.innerHeight;
     this.camera.aspect = w / h;
@@ -227,6 +374,7 @@ export class ARRenderer {
 
   /**
    * Render one frame synced to player position, heading, pitch, trail breadcrumbs, and obstacles.
+   * Supports both standard camera+optical-flow mode and WebXR 6DoF ground-locked mode.
    */
   render({
     playerPos,
@@ -238,6 +386,7 @@ export class ARRenderer {
     cameraFeedActive,
     obstacleNudgeDeg = 0,
     obstacleStatus = 'clear',
+    xrFrame = null,
   }) {
     const dt = Math.min(this.clock.getDelta(), 0.1);
     const elapsed = this.clock.elapsedTime;
@@ -245,32 +394,162 @@ export class ARRenderer {
     // Smoothly interpolate YOLO obstacle steering angle so the 3D arrow glides
     this.smoothNudgeDeg += (obstacleNudgeDeg - this.smoothNudgeDeg) * Math.min(1, dt * 8);
 
-    // Sync camera rotation to compass heading (yaw) and phone tilt (pitch)
-    this.camera.rotation.y = -headingDeg * DEG2RAD;
-    this.camera.rotation.x = pitchDeg * DEG2RAD;
-    this.camera.rotation.z = 0;
+    const isXR = Boolean(this.xrSession && xrFrame);
+    let renderOriginPos = playerPos;
+    let effectiveHeadingDeg = headingDeg;
+    let xrCamPos = null;
+    let xrFwd = null;
 
-    // Show subtle 3D grid only when live camera video is not running
-    this.simBackdrop.visible = !cameraFeedActive;
-    if (this.simBackdrop.visible && playerPos) {
-      // Shift grid seamlessly modulo 4m so walking forward feels alive!
-      const ref = { lat: Math.floor(playerPos.lat * 100) / 100, lng: Math.floor(playerPos.lng * 100) / 100 };
-      const enu = latLngToLocalENU(ref, playerPos);
-      this.simBackdrop.position.set(
-        -(enu.east % 4),
-        0,
-        enu.north % 4
+    if (isXR) {
+      const xrCam = this.renderer.xr.getCamera(this.camera);
+      xrCam.matrixWorld.decompose(this._xrTmpPos, this._xrTmpQuat, this._xrTmpScale);
+      xrCamPos = this._xrTmpPos;
+
+      // Horizontal forward direction in XR world space
+      xrFwd = this._xrTmpFwd.set(0, 0, -1).applyQuaternion(this._xrTmpQuat);
+      xrFwd.y = 0;
+      if (xrFwd.lengthSq() > 1e-5) {
+        xrFwd.normalize();
+      } else {
+        xrFwd.set(0, 0, -1);
+      }
+      const xrYawRad = Math.atan2(xrFwd.x, -xrFwd.z);
+
+      // Align ENU North to XR world once, then gently correct magnetic drift
+      const targetNorthOffset = headingDeg * DEG2RAD - xrYawRad;
+      if (this.xrNorthOffsetRad === null) {
+        this.xrNorthOffsetRad = targetNorthOffset;
+      } else {
+        const diff = Math.atan2(
+          Math.sin(targetNorthOffset - this.xrNorthOffsetRad),
+          Math.cos(targetNorthOffset - this.xrNorthOffsetRad)
+        );
+        this.xrNorthOffsetRad += diff * 0.008;
+      }
+
+      effectiveHeadingDeg = (((xrYawRad + this.xrNorthOffsetRad) / DEG2RAD) % 360 + 360) % 360;
+      this.xrLastEffectiveHeading = effectiveHeadingDeg;
+
+      // Ground-plane hit-testing: pin trail & orbs onto real sidewalk height
+      this._updateXRGroundLock(xrFrame, xrCamPos, dt);
+
+      // Anchor worldGroup in ARCore 6DoF space between GPS updates so orbs never slide as you walk!
+      if (!this.xrAnchorPos || !this.xrAnchorGps) {
+        this.xrAnchorPos = new THREE.Vector3(xrCamPos.x, 0, xrCamPos.z);
+        this.xrAnchorGps = playerPos ? { lat: playerPos.lat, lng: playerPos.lng } : null;
+      } else if (playerPos) {
+        const gpsChanged =
+          Math.abs(playerPos.lat - this.xrAnchorGps.lat) > 1e-7 ||
+          Math.abs(playerPos.lng - this.xrAnchorGps.lng) > 1e-7;
+        if (gpsChanged) {
+          this.xrAnchorGps = { lat: playerPos.lat, lng: playerPos.lng };
+          this.xrAnchorPos.x += (xrCamPos.x - this.xrAnchorPos.x) * 0.45;
+          this.xrAnchorPos.z += (xrCamPos.z - this.xrAnchorPos.z) * 0.45;
+        }
+
+        // Convert local 6DoF XR walking displacement into ENU to refine player position between GPS ticks
+        const dx = xrCamPos.x - this.xrAnchorPos.x;
+        const dz = xrCamPos.z - this.xrAnchorPos.z;
+        const cosN = Math.cos(this.xrNorthOffsetRad);
+        const sinN = Math.sin(this.xrNorthOffsetRad);
+        const localEast = dx * cosN - dz * sinN;
+        const localNorth = -(dx * sinN + dz * cosN);
+        this.xrLastEffectivePos = offsetLatLng(this.xrAnchorGps, localEast, localNorth);
+      }
+
+      this.worldGroup.position.set(
+        this.xrAnchorPos ? this.xrAnchorPos.x : xrCamPos.x,
+        this.xrGroundY,
+        this.xrAnchorPos ? this.xrAnchorPos.z : xrCamPos.z
       );
+      this.worldGroup.rotation.set(0, this.xrNorthOffsetRad, 0);
+      renderOriginPos = this.xrAnchorGps || playerPos;
+      this.simBackdrop.visible = false;
+    } else {
+      // Standard Camera + Optical-Flow Stabilized AR mode
+      this.worldGroup.position.set(0, 0, 0);
+      this.worldGroup.rotation.set(0, 0, 0);
+      this.camera.position.set(0, EYE_HEIGHT, 0);
+      this.camera.rotation.y = -headingDeg * DEG2RAD;
+      this.camera.rotation.x = pitchDeg * DEG2RAD;
+      this.camera.rotation.z = 0;
+      this.xrReticle.visible = false;
+
+      // Show subtle 3D grid only when live camera video is not running
+      this.simBackdrop.visible = !cameraFeedActive;
+      if (this.simBackdrop.visible && playerPos) {
+        const ref = { lat: Math.floor(playerPos.lat * 100) / 100, lng: Math.floor(playerPos.lng * 100) / 100 };
+        const enu = latLngToLocalENU(ref, playerPos);
+        this.simBackdrop.position.set(
+          -(enu.east % 4),
+          0,
+          enu.north % 4
+        );
+      }
     }
 
-    // Clear and update active breadcrumbs + trail chevrons
-    this._updateWaypoints(playerPos, waypoints, activeIndex, elapsed);
-    this._updateTrailChevrons(playerPos, waypoints, activeIndex, elapsed);
-    this._updateGuideArrow(playerPos, headingDeg, waypoints, activeIndex, elapsed, obstacleStatus);
-    this._updateObstacles(playerPos, obstacles, elapsed);
+    // Update active breadcrumbs, trail chevrons, guide arrow, obstacles, and bursts
+    this._updateWaypoints(renderOriginPos, waypoints, activeIndex, elapsed);
+    this._updateTrailChevrons(renderOriginPos, waypoints, activeIndex, elapsed);
+    this._updateGuideArrow(
+      this.xrLastEffectivePos || playerPos,
+      effectiveHeadingDeg,
+      waypoints,
+      activeIndex,
+      elapsed,
+      obstacleStatus,
+      isXR ? { xrCamPos, xrFwd } : null
+    );
+    this._updateObstacles(renderOriginPos, obstacles, elapsed);
     this._updateParticles(dt);
 
     this.renderer.render(this.scene, this.camera);
+  }
+
+  _updateXRGroundLock(xrFrame, xrCamPos, dt) {
+    if (!this.xrHitTestSource || !this.xrRefSpace) {
+      this.xrReticle.visible = false;
+      return;
+    }
+
+    const hits = xrFrame.getHitTestResults(this.xrHitTestSource);
+    let foundGround = false;
+
+    for (let i = 0; i < hits.length; i++) {
+      const pose = hits[i].getPose(this.xrRefSpace);
+      if (!pose) continue;
+
+      this._xrTmpHitMat.fromArray(pose.transform.matrix);
+      this._xrTmpHitPos.setFromMatrixPosition(this._xrTmpHitMat);
+      // Extract surface normal (Y-axis column of hit transform)
+      this._xrTmpHitUp.setFromMatrixColumn(this._xrTmpHitMat, 1).normalize();
+
+      // Accept horizontal ground-like planes below eye level
+      if (this._xrTmpHitUp.y > 0.78 && this._xrTmpHitPos.y < xrCamPos.y - 0.5) {
+        const smooth = this.xrGroundLocked ? 0.1 : 0.45;
+        this.xrGroundY += (this._xrTmpHitPos.y - this.xrGroundY) * smooth;
+        this.xrGroundLocked = true;
+        this._xrGroundLockTimer = Math.min(3, this._xrGroundLockTimer + dt);
+        foundGround = true;
+
+        // Briefly pulse ground-lock ring when first locking, then fade out to keep game view clean
+        if (this._xrGroundLockTimer < 1.8) {
+          this.xrReticle.visible = true;
+          this.xrReticle.position.copy(this._xrTmpHitPos);
+          this.xrReticle.position.y += 0.015;
+          this.xrReticle.material.opacity = Math.max(0, 0.75 * (1 - this._xrGroundLockTimer / 1.8));
+        } else {
+          this.xrReticle.visible = false;
+        }
+        break;
+      }
+    }
+
+    if (!foundGround && !this.xrGroundLocked) {
+      // Gently track default eye-height estimate until a real plane is found
+      this.xrGroundY += (xrCamPos.y - EYE_HEIGHT - this.xrGroundY) * 0.1;
+      this.xrReticle.visible = false;
+    }
   }
 
   _updateWaypoints(playerPos, waypoints, activeIndex, elapsed) {
@@ -456,7 +735,7 @@ export class ARRenderer {
    * Floating 3D guide arrow hovering slightly below eye level ahead of the camera,
    * always pointing directly toward the active waypoint.
    */
-  _updateGuideArrow(playerPos, headingDeg, waypoints, activeIndex, elapsed, obstacleStatus = 'clear') {
+  _updateGuideArrow(playerPos, headingDeg, waypoints, activeIndex, elapsed, obstacleStatus = 'clear', xrCtx = null) {
     if (!playerPos || !waypoints || activeIndex >= waypoints.length) {
       this.arrowMesh.visible = false;
       return;
@@ -464,22 +743,29 @@ export class ARRenderer {
 
     const target = waypoints[activeIndex];
     const enu = latLngToLocalENU(playerPos, target);
-    const hRad = headingDeg * DEG2RAD;
+    const bob = Math.sin(elapsed * 3.2) * 0.06;
 
-    // Position arrow 3.1m in front of camera horizontally, bobbing gently
-    const fwdX = Math.sin(hRad);
-    const fwdZ = -Math.cos(hRad);
     this.arrowMesh.visible = true;
-    this.arrowMesh.position.set(
-      fwdX * 3.1,
-      EYE_HEIGHT - 0.52 + Math.sin(elapsed * 3.2) * 0.06,
-      fwdZ * 3.1
-    );
-
-    // Rotate arrow around Y to point at target ENU + real-time YOLO obstacle avoidance nudge
-    // (negative nudgeDeg = steer left = positive Y rotation)
     const targetYaw = Math.atan2(-enu.east, enu.north) - this.smoothNudgeDeg * DEG2RAD;
-    this.arrowMesh.rotation.set(0, targetYaw, 0);
+
+    if (xrCtx && xrCtx.xrCamPos && xrCtx.xrFwd) {
+      this.arrowMesh.position.set(
+        xrCtx.xrCamPos.x + xrCtx.xrFwd.x * 2.8,
+        xrCtx.xrCamPos.y - 0.45 + bob,
+        xrCtx.xrCamPos.z + xrCtx.xrFwd.z * 2.8
+      );
+      this.arrowMesh.rotation.set(0, targetYaw + (this.xrNorthOffsetRad || 0), 0);
+    } else {
+      const hRad = headingDeg * DEG2RAD;
+      const fwdX = Math.sin(hRad);
+      const fwdZ = -Math.cos(hRad);
+      this.arrowMesh.position.set(
+        fwdX * 3.1,
+        EYE_HEIGHT - 0.52 + bob,
+        fwdZ * 3.1
+      );
+      this.arrowMesh.rotation.set(0, targetYaw, 0);
+    }
 
     const mat = this.arrowMesh.userData.material;
     if (mat) {

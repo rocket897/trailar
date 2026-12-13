@@ -84,6 +84,29 @@ body {
   pointer-events: none;
 }
 
+/* WebXR DOM Overlay & Transparent Native Camera Passthrough */
+.xr-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+}
+
+.xr-overlay .bottom-dock,
+.xr-overlay .modal-backdrop {
+  pointer-events: auto;
+}
+
+html.xr-active,
+body.xr-active {
+  background: transparent !important;
+}
+
+body.xr-active #sim-sky,
+body.xr-active #camera-video {
+  display: none !important;
+}
+
 /* Top Game HUD (minimal & open) */
 #top-hud {
   position: fixed;

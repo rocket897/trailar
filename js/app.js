@@ -19,9 +19,10 @@ import {
   offsetLatLng,
   searchPlace,
 } from './geo.js';
-import { SensorController } from './sensors.js?v=8';
-import { ARRenderer } from './ar-renderer.js';
+import { SensorController } from './sensors.js?v=9';
+import { ARRenderer } from './ar-renderer.js?v=9';
 import { YoloObstacleDetector } from './yolo-detector.js';
+import { OpticalFlowStabilizer } from './optical-flow.js?v=9';
 import {
   playBreadcrumbChime,
   playRerouteChime,
@@ -40,7 +41,16 @@ class TrailApp {
     this.sensors = new SensorController(this.dom.video, () => this._onSensorUpdate());
     this.ar = new ARRenderer(this.dom.canvas);
     this.yolo = new YoloObstacleDetector(this.dom.yoloCanvas);
+    this.opticalFlow = new OpticalFlowStabilizer(64, 48);
     this.yoloGuidance = { status: 'clear', nudgeDeg: 0, message: '' };
+    this.xrSupported = false;
+    this._notifiedGroundLock = false;
+    this._switchingForVision = false;
+
+    // Pre-check WebXR support so Start AR stays inside the user gesture
+    this.ar.isWebXRSupported().then((ok) => {
+      this.xrSupported = ok;
+    });
 
     // Trail & game state
     this.plannerMode = 'route'; // 'route' (auto walking route) | 'custom' (multi-checkpoint trail)
@@ -75,6 +85,7 @@ class TrailApp {
       btnYolo: $('btn-yolo'),
       yoloLabel: $('yolo-label'),
       splash: $('splash-screen'),
+      xrOverlay: $('xr-overlay'),
       topHud: $('top-hud'),
       bottomDock: $('bottom-dock'),
       destModal: $('dest-modal'),
@@ -110,19 +121,32 @@ class TrailApp {
   }
 
   _bindEvents() {
-    // Launch AR Game
+    // Launch AR Game (progressive WebXR Ground-Lock on Android Chrome, else Camera + Optical Flow)
     this.dom.btnLaunchLive.addEventListener('click', async () => {
       unlockAudio();
       const label = this.dom.btnLaunchLive.querySelector('.cta-label');
       if (label) label.textContent = 'Starting…';
       this.dom.btnLaunchLive.disabled = true;
-      const res = await this.sensors.startLiveSensors();
+
+      let xrStarted = false;
+      if (this.xrSupported) {
+        xrStarted = await this.ar.startWebXR(this.dom.xrOverlay, () => this._onWebXREnd());
+      }
+
+      if (xrStarted) {
+        document.documentElement.classList.add('xr-active');
+        document.body.classList.add('xr-active');
+        this._notifiedGroundLock = false;
+        await this.sensors.startLiveSensors({ skipCamera: true });
+      } else {
+        const res = await this.sensors.startLiveSensors();
+        if (res.camera) {
+          this.dom.video.classList.add('active');
+        }
+      }
+
       this.sensors.setMode('live');
       this._enterApp();
-
-      if (res.camera) {
-        this.dom.video.classList.add('active');
-      }
 
       // Auto-spawn a glowing orb quest immediately so the game starts right away!
       if (this.rawCheckpoints.length === 0) {
@@ -245,6 +269,20 @@ class TrailApp {
     setTimeout(() => el.classList.remove('pop'), 220);
   }
 
+  async _onWebXREnd() {
+    document.documentElement.classList.remove('xr-active');
+    document.body.classList.remove('xr-active');
+    this.opticalFlow.reset();
+
+    // Seamlessly fall back to standard camera + optical flow stabilization
+    if (!this._switchingForVision) {
+      const ok = await this.sensors.startCamera();
+      if (ok) {
+        this.dom.video.classList.add('active');
+      }
+    }
+  }
+
   async toggleYoloVision() {
     unlockAudio();
     if (this.yolo.loading) return;
@@ -256,6 +294,13 @@ class TrailApp {
       this.dom.yoloAlert.classList.add('hidden');
       this.showToast('AI Vision paused');
       return;
+    }
+
+    // If WebXR owns the camera, exit XR cleanly so Vision can read live video frames
+    if (this.ar.isXRActive) {
+      this._switchingForVision = true;
+      await this.ar.stopWebXR();
+      this._switchingForVision = false;
     }
 
     if (!this.sensors.cameraActive) {
@@ -458,8 +503,11 @@ class TrailApp {
   }
 
   _updateGameplayAndHUD() {
-    const pos = this.sensors.position;
-    const heading = this.sensors.heading;
+    const pos = (this.ar.isXRActive && this.ar.xrLastEffectivePos) || this.sensors.position;
+    const heading =
+      this.ar.isXRActive && this.ar.xrLastEffectiveHeading !== null
+        ? this.ar.xrLastEffectiveHeading
+        : this.sensors.heading;
 
     // Live step counter with subtle bounce on increment
     const steps = this.sensors.steps;
@@ -495,7 +543,9 @@ class TrailApp {
 
     // Check geofence orb collection!
     if (distToNext <= COLLECT_RADIUS_METERS) {
-      const enu = latLngToLocalENU(pos, nextWp);
+      const burstOrigin =
+        this.ar.isXRActive && this.ar.xrAnchorGps ? this.ar.xrAnchorGps : pos;
+      const enu = latLngToLocalENU(burstOrigin, nextWp);
       const isFinal = this.activeIndex === this.waypoints.length - 1;
       this.ar.spawnCollectionBurst(enu.east, enu.north, isFinal ? 0xffbe0b : 0x00f5d4);
 
@@ -568,34 +618,23 @@ class TrailApp {
   }
 
   _startLoop() {
-    const tick = (now) => {
+    this.ar.startLoop((now, xrFrame) => {
       const dt = Math.min((now - this._lastFrameTime) / 1000, 0.1);
       this._lastFrameTime = now;
 
-      // Advance simulator if active
-      let autoTargetBearing = null;
-      if (this.sensors.autoWalk && this.waypoints[this.activeIndex]) {
-        autoTargetBearing = bearingDeg(
-          this.sensors.position,
-          this.waypoints[this.activeIndex]
-        );
-      }
-      this.sensors.tickSimulator(dt, autoTargetBearing);
-
-      this._updateGameplayAndHUD();
-
-      // Run throttled YOLOv8n obstacle detection (~3.5 FPS) & update alert banner
-      this.yoloGuidance = this.yolo.tick(this.dom.video);
-      if (this.yolo.enabled && !this.yolo.loading) {
-        if (this.yoloGuidance.message) {
-          this.dom.yoloAlert.textContent = this.yoloGuidance.message;
-          this.dom.yoloAlert.classList.remove('hidden');
-          this.dom.yoloAlert.classList.toggle('danger', this.yoloGuidance.status === 'stop');
-        } else {
-          this.dom.yoloAlert.classList.add('hidden');
+      // In standard camera mode, stabilize compass jitter with lightweight optical flow
+      if (!xrFrame && this.sensors.cameraActive) {
+        const flow = this.opticalFlow.sample(this.dom.video, this.ar.camera.fov);
+        if (!flow.skipped) {
+          this.sensors.applyOpticalFlow(
+            flow.deltaYawDeg,
+            flow.deltaPitchDeg,
+            flow.confidence
+          );
         }
       }
 
+      // Render AR scene first so WebXR 6DoF pose & ground-lock are fresh for HUD
       this.ar.render({
         playerPos: this.sensors.position,
         headingDeg: this.sensors.heading,
@@ -606,11 +645,30 @@ class TrailApp {
         cameraFeedActive: this.sensors.cameraActive,
         obstacleNudgeDeg: this.yolo.enabled ? this.yoloGuidance.nudgeDeg : 0,
         obstacleStatus: this.yolo.enabled ? this.yoloGuidance.status : 'clear',
+        xrFrame,
       });
 
-      requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
+      if (this.ar.isXRActive && this.ar.xrGroundLocked && !this._notifiedGroundLock) {
+        this._notifiedGroundLock = true;
+        this.showToast('✨ Ground locked in 3D AR!');
+      }
+
+      this._updateGameplayAndHUD();
+
+      // Run throttled YOLOv8n obstacle detection (~3.5 FPS) & update alert banner
+      if (!xrFrame) {
+        this.yoloGuidance = this.yolo.tick(this.dom.video);
+        if (this.yolo.enabled && !this.yolo.loading) {
+          if (this.yoloGuidance.message) {
+            this.dom.yoloAlert.textContent = this.yoloGuidance.message;
+            this.dom.yoloAlert.classList.remove('hidden');
+            this.dom.yoloAlert.classList.toggle('danger', this.yoloGuidance.status === 'stop');
+          } else {
+            this.dom.yoloAlert.classList.add('hidden');
+          }
+        }
+      }
+    });
   }
 }
 
