@@ -9,7 +9,7 @@ import { haversineDistance } from './geo.js?v=19';
 const SUPABASE_URL = 'https://pqrrgnvjocofeazswerw.supabase.co';
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_tOu0bXrFAercs9IBDlPWuQ_xqGnFw8i';
 
-const LOBBY_CHANNEL = 'trailar-duo-lobby-v1';
+const LOBBY_CHANNEL = 'bibo-duo-lobby-v1';
 const RENDEZVOUS_MIN_M = 40;
 const RENDEZVOUS_MAX_M = 1800;
 
@@ -304,7 +304,7 @@ export class DuoMatchmaker {
     this._setStatus('matched');
     this._trackLobbyPresence();
 
-    const ch = this.client.channel(`trailar-duo-room-${roomId}`, {
+    const ch = this.client.channel(`bibo-duo-room-${roomId}`, {
       config: {
         presence: { key: this.myId },
         broadcast: { self: false },

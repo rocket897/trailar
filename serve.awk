@@ -3,7 +3,7 @@ BEGIN {
   root = (ROOT != "" ? ROOT : "/data/data/com.termux/files/home/ar-trail-go")
   service = "/inet/tcp/" port "/0/0"
 
-  print "TrailAR Go server listening on http://localhost:" port > "/dev/stderr"
+  print "bibo.run server listening on http://localhost:" port > "/dev/stderr"
   fflush("/dev/stderr")
 
   while (1) {

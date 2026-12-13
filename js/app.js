@@ -1,4 +1,4 @@
-// TrailAR Go — Main Application Controller
+// bibo.run — Main Application Controller
 // Connects Sensors, OSRM Pedestrian Routing, Obstacle Detouring, YOLOv8n Vision,
 // Three.js 3D AR Overlay, and HUD / Simulator Mode (AR-only view).
 
@@ -23,7 +23,7 @@ import { SensorController } from './sensors.js?v=19';
 import { ARRenderer } from './ar-renderer.js?v=19';
 import { YoloObstacleDetector } from './yolo-detector.js';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
-import { DuoMatchmaker } from './duo-match.js?v=19';
+import { DuoMatchmaker } from './duo-match.js?v=20';
 import {
   playBreadcrumbChime,
   playMascotBoop,
@@ -300,12 +300,12 @@ class TrailApp {
 
     const quips = [
       'BOOP!',
-      'HEY!!',
+      "I'M BIBO!",
       'TICKLES!',
       "I'M JUST FLUFFY!",
-      'SQUEAK!',
+      'BIBO RUN!!',
       'CHUBBY POWER!',
-      'WALK ME!',
+      'WALK BIBO!',
       'NO TOUCHY!',
       'ORB TIME!',
       'MY NOSE!!',
@@ -927,7 +927,7 @@ window.addEventListener('DOMContentLoaded', () => {
   try {
     window.__trailApp = new TrailApp();
   } catch (err) {
-    console.error('[TrailAR] Startup error:', err);
+    console.error('[bibo.run] Startup error:', err);
     const toast = document.getElementById('toast');
     if (toast) {
       toast.textContent = `Startup error: ${err.message || err}`;

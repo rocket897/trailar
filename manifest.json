@@ -1,7 +1,7 @@
 {
-  "name": "TrailAR Go",
-  "short_name": "TrailAR Go",
-  "description": "Outdoor AR Trail & Orb Hunt Game",
+  "name": "bibo.run",
+  "short_name": "Bibo",
+  "description": "Step outside. Follow Bibo.",
   "start_url": "./index.html",
   "display": "standalone",
   "orientation": "portrait",

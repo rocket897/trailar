@@ -1,4 +1,4 @@
-// Sculta WASM 3D Asset Compiler for TrailAR Go
+// Sculta WASM 3D Asset Compiler for bibo.run
 // Compiles watertight, beveled PBR GLB meshes on-device in the browser using Sculta-Pipe.
 
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -148,7 +148,7 @@ export function tintObject3D(obj, hexColor, emissiveIntensity = 0.5) {
 }
 
 /**
- * Load Sculta WASM and compile all TrailAR Go 3D meshes into Three.js Object3D templates.
+ * Load Sculta WASM and compile all bibo.run 3D meshes into Three.js Object3D templates.
  */
 export async function buildScultaAssets() {
   const t0 = performance.now();
