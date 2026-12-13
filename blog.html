@@ -181,6 +181,7 @@
       color: var(--ink);
     }
     .tag.cities { background: var(--blaze); color: var(--paper); }
+    .tag.stories { background: #ff857a; color: var(--ink); }
     .tag.impact { background: var(--pine); color: var(--paper); }
     .tag.events { background: var(--cobalt); color: var(--paper); }
     .date { color: var(--ink-soft); }
@@ -243,6 +244,7 @@
 
     <div class="filter-row" role="tablist" aria-label="Filter blog posts">
       <button class="filter-btn active" data-filter="all" type="button">ALL</button>
+      <button class="filter-btn" data-filter="stories" type="button">BIBO STORIES</button>
       <button class="filter-btn" data-filter="cities" type="button">CITIES</button>
       <button class="filter-btn" data-filter="impact" type="button">WORLD IMPACT</button>
       <button class="filter-btn" data-filter="events" type="button">CONFERENCES</button>
@@ -250,6 +252,61 @@
     </div>
 
     <main class="grid">
+      <!-- Featured Love Story: Married after meeting on Bibo! -->
+      <article class="post" data-cat="stories">
+        <img class="post-img" src="./assets/art/bibo-duo-meetup.jpg" alt="Two Bibos jumping happily under a golden plaza beacon" loading="eager" />
+        <div class="post-body">
+          <div class="post-meta">
+            <span class="tag stories">BIBO STORIES</span>
+            <span class="date">DEC 2026</span>
+          </div>
+          <h2>They Met Under a Golden Bibo Beacon — And Just Got Married</h2>
+          <p class="excerpt">Maya and Aarav tapped START RUN on the same rainy Sunday afternoon. Their two chubby Bibos led them to the same park bench—and two years later, right down the aisle.</p>
+          <div class="full-copy">
+            <p>Neither of them expected a 15-minute afternoon walk to change their lives. Maya had just moved to a new neighborhood and opened <strong>bibo.run</strong> to explore her block; 900 meters away, Aarav was stretching his legs after a long week of work.</p>
+            <p>Duo Mode matched them automatically—<strong>GOLD FOX</strong> and <strong>PINE OTTER</strong>—and dropped a single glowing Golden Summit Beacon right in the middle of a quiet banyan-tree plaza between them. Both watched a tiny cobalt-blue Bibo waddle closer through their phone camera until they literally looked up and laughed at each other from across the fountain.</p>
+            <p>They grabbed filter coffee at the corner shop, kept doing Sunday morning Bibo runs every single week, and last weekend tied the knot—with two custom chubby vermilion-and-cobalt Bibo cake toppers waving on top of the wedding cake.</p>
+          </div>
+          <button class="read-btn" type="button">READ STORY →</button>
+        </div>
+      </article>
+
+      <!-- Community Story: Grandpa Kenji -->
+      <article class="post" data-cat="stories">
+        <img class="post-img" src="./assets/art/bibo-hero-poster.jpg" alt="Bibo leading a morning walk up a sunlit pine trail" loading="lazy" />
+        <div class="post-body">
+          <div class="post-meta">
+            <span class="tag stories">BIBO STORIES</span>
+            <span class="date">NOV 2026</span>
+          </div>
+          <h2>How 72-Year-Old Kenji Started a 14-Neighbor Sunrise Bibo Club</h2>
+          <p class="excerpt">His granddaughter bookmarked bibo.run on his phone so he'd take short walks. Now half the street meets at 6:30 AM to chase orbs together.</p>
+          <div class="full-copy">
+            <p>Kenji used to say fitness apps felt like homework—charts, timers, and guilt. Then his granddaughter showed him a chubby little bear in a yellow backpack that stops, turns around, and waves politely whenever you slow down.</p>
+            <p>"He never rushes me," Kenji laughed. Within a month, three neighbors joined him to see what the glowing diamond trail on his phone was. Today, 14 neighbors walk a 2.5 km sunrise loop every morning—and celebrate every time Bibo does his little finish-line jump.</p>
+          </div>
+          <button class="read-btn" type="button">READ STORY →</button>
+        </div>
+      </article>
+
+      <!-- Community Story: The Boop Record -->
+      <article class="post" data-cat="stories">
+        <img class="post-img" src="./assets/art/bibo-sticker-sheet.jpg" alt="Bibo sticker poses including Mega Chonk and squished boop face" loading="lazy" />
+        <div class="post-body">
+          <div class="post-meta">
+            <span class="tag stories">BIBO STORIES</span>
+            <span class="date">DEC 2026</span>
+          </div>
+          <h2>Waiting for the Bus, Booping Bibo 500 Times &amp; Discovering Mega Chonk</h2>
+          <p class="excerpt">A commuter in Seoul accidentally tapped Bibo's peeking nose on the home screen—and started an unofficial world record for Mega Chonk combos.</p>
+          <div class="full-copy">
+            <p>While waiting 12 minutes for a delayed bus, Ji-hoon spotted Bibo's chubby head peeking from the edge of the title screen and tapped it out of curiosity. One boop turned into a 720-degree dizzy spin, which turned into a screen-shaking <strong>MAXIMUM CHONK</strong> explosion and flying mini-Bibos rocketing across his phone.</p>
+            <p>By the time the bus arrived, two strangers next to him were laughing and trying to beat his boop streak before tapping <strong>START RUN</strong> to walk home instead of riding.</p>
+          </div>
+          <button class="read-btn" type="button">READ STORY →</button>
+        </div>
+      </article>
+
       <!-- 1. Cities around the world -->
       <article class="post" data-cat="cities">
         <img class="post-img" src="./assets/art/bibo-city-adventure.jpg" alt="Bibo leading a trail along a sunlit city street" loading="eager" />
