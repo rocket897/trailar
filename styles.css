@@ -663,6 +663,53 @@ body.xr-active #camera-video {
   transition: width 0.3s ease;
 }
 
+/* Live 2-Player Duo Match Pill */
+.duo-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(92vw, 350px);
+  padding: 6px 13px;
+  background: var(--paper);
+  color: var(--ink);
+  border: var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-sm);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  transition: transform 0.1s ease, background 0.15s ease;
+}
+
+.duo-pill:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--ink);
+}
+
+.duo-pill.matched {
+  background: var(--cobalt);
+  color: var(--paper);
+}
+
+.duo-pill.pop {
+  transform: scale(1.08);
+}
+
+.duo-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--gold);
+  border: 1.5px solid var(--ink);
+  flex-shrink: 0;
+}
+
+.duo-pill.matched .duo-dot {
+  background: #4ade80;
+}
+
 /* Edge-of-screen Turn Prompt */
 .offscreen-cue {
   position: fixed;

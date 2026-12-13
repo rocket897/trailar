@@ -18,18 +18,19 @@ import {
   latLngToLocalENU,
   offsetLatLng,
   searchPlace,
-} from './geo.js?v=12';
-import { SensorController } from './sensors.js?v=12';
-import { ARRenderer } from './ar-renderer.js?v=15';
+} from './geo.js?v=19';
+import { SensorController } from './sensors.js?v=19';
+import { ARRenderer } from './ar-renderer.js?v=19';
 import { YoloObstacleDetector } from './yolo-detector.js';
-import { OpticalFlowStabilizer } from './optical-flow.js?v=12';
+import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
+import { DuoMatchmaker } from './duo-match.js?v=19';
 import {
   playBreadcrumbChime,
   playMascotBoop,
   playRerouteChime,
   playVictoryFanfare,
   unlockAudio,
-} from './sound.js?v=18';
+} from './sound.js?v=19';
 
 const COLLECT_RADIUS_METERS = 11; // Geofence radius to collect an orb/waypoint
 const OFF_ROUTE_THRESHOLD_METERS = 28; // Auto-reroute distance in walking-route mode
@@ -43,6 +44,14 @@ class TrailApp {
     this.ar = new ARRenderer(this.dom.canvas);
     this.yolo = new YoloObstacleDetector(this.dom.yoloCanvas);
     this.opticalFlow = new OpticalFlowStabilizer(64, 48);
+    this.duo = new DuoMatchmaker({
+      onStatusChange: (status, partner, mode) => this._onDuoStatus(status, partner, mode),
+      onMatched: (match) => this._onDuoMatched(match),
+      onPartnerState: (partner, mode) => this._onDuoPartnerState(partner, mode),
+      onPartnerWave: (wave) => this._onDuoPartnerWave(wave),
+      onPartnerLeft: (name) => this._onDuoPartnerLeft(name),
+    });
+    this.duoMeetupCelebrated = false;
     this.yoloGuidance = { status: 'clear', nudgeDeg: 0, message: '' };
     this.xrSupported = false;
     this._notifiedGroundLock = false;
@@ -97,6 +106,8 @@ class TrailApp {
       orbPill: $('orb-pill'),
       orbCount: $('orb-count'),
       questPill: $('quest-pill'),
+      duoPill: $('duo-pill'),
+      duoText: $('duo-text'),
       cueIcon: $('cue-icon'),
       cueTitle: $('cue-title'),
       nextDist: $('next-dist'),
@@ -155,6 +166,30 @@ class TrailApp {
       // Auto-spawn a glowing orb quest immediately so the game starts right away!
       if (this.rawCheckpoints.length === 0) {
         this.spawnDemoTrail({ auto: true });
+      }
+
+      // Auto-join live 2-player Duo Matchmaking!
+      this.duo.start({
+        lat: this.sensors.position.lat,
+        lng: this.sensors.position.lng,
+        hasGps: this.sensors.hasRealGps,
+        heading: this.sensors.heading,
+        steps: this.sensors.steps,
+        orbs: this.activeIndex,
+        totalOrbs: this.waypoints.length,
+      });
+    });
+
+    // Tap Duo pill to wave at your matched partner!
+    this.dom.duoPill.addEventListener('click', () => {
+      unlockAudio();
+      if (this.duo.status === 'matched') {
+        this.duo.sendWave();
+        playMascotBoop(2);
+        this._popPill(this.dom.duoPill);
+        this.showToast(`Waved at ${this.duo.partner?.name || 'Partner'}!`);
+      } else {
+        this.showToast('Looking for another live Explorer…');
       }
     });
 
@@ -368,6 +403,85 @@ class TrailApp {
         }
       });
     });
+  }
+
+  _onDuoStatus(status, partner, mode) {
+    if (!this.dom.duoPill || !this.dom.duoText) return;
+    if (status === 'offline') {
+      this.dom.duoPill.classList.add('hidden');
+      return;
+    }
+    this.dom.duoPill.classList.remove('hidden');
+    if (status === 'searching') {
+      this.dom.duoPill.classList.remove('matched');
+      this.dom.duoText.textContent = 'DUO · SEARCHING…';
+    } else if (status === 'matched' && partner) {
+      this.dom.duoPill.classList.add('matched');
+      this._refreshDuoLabel(partner, mode);
+    }
+  }
+
+  _onDuoMatched({ mode, midpoint, partner }) {
+    this.duoMeetupCelebrated = false;
+    playBreadcrumbChime();
+    this._popPill(this.dom.duoPill);
+
+    if (mode === 'rendezvous' && midpoint) {
+      this.showToast(`MATCHED WITH ${partner.name}! Meet in the middle!`);
+      this._setDestination({
+        lat: midpoint.lat,
+        lng: midpoint.lng,
+        label: `Meet ${partner.name}`,
+      });
+    } else {
+      this.showToast(`DUO MATCHED: ${partner.name} joined your walk!`);
+    }
+    this._refreshDuoLabel(partner, mode);
+  }
+
+  _onDuoPartnerState(partner, mode) {
+    this._refreshDuoLabel(partner, mode);
+
+    // Celebrate physical meetup in Rendezvous mode when both players arrive within 25m!
+    if (
+      mode === 'rendezvous' &&
+      !this.duoMeetupCelebrated &&
+      this.sensors.hasRealGps &&
+      partner.hasGps &&
+      typeof partner.lat === 'number'
+    ) {
+      const d = haversineDistance(this.sensors.position, partner);
+      if (d <= 25) {
+        this.duoMeetupCelebrated = true;
+        playVictoryFanfare();
+        this.ar.triggerPartnerWave();
+        this.ar.triggerBuddyCelebrate();
+        this.showToast(`DUO MEETUP WITH ${partner.name}!`);
+      }
+    }
+  }
+
+  _onDuoPartnerWave(wave) {
+    playMascotBoop(3);
+    this.ar.triggerPartnerWave();
+    this._popPill(this.dom.duoPill);
+    this.showToast(`${wave.name || 'Partner'} waved at you!`);
+  }
+
+  _onDuoPartnerLeft(name) {
+    this.duoMeetupCelebrated = false;
+    this.showToast(`${name} left — searching for new Duo…`);
+  }
+
+  _refreshDuoLabel(partner, mode) {
+    if (!this.dom.duoText || !partner) return;
+    if (mode === 'rendezvous' && this.sensors.hasRealGps && partner.hasGps && typeof partner.lat === 'number') {
+      const dist = formatDistance(haversineDistance(this.sensors.position, partner));
+      this.dom.duoText.textContent = `DUO · ${partner.name} · ${dist} · WAVE`;
+    } else {
+      const steps = (partner.steps || 0).toLocaleString();
+      this.dom.duoText.textContent = `DUO · ${partner.name} · ${steps} STEPS · WAVE`;
+    }
   }
 
   _enterApp() {
@@ -754,6 +868,21 @@ class TrailApp {
         }
       }
 
+      // Keep Duo Matchmaker synced with latest position, steps, and orbs
+      if (this.duo.status !== 'offline') {
+        const curPos =
+          (this.ar.isXRActive && this.ar.xrLastEffectivePos) || this.sensors.position;
+        this.duo.updateMyState({
+          lat: curPos.lat,
+          lng: curPos.lng,
+          hasGps: this.sensors.hasRealGps,
+          heading: this.sensors.heading,
+          steps: this.sensors.steps,
+          orbs: this.activeIndex,
+          totalOrbs: this.waypoints.length,
+        });
+      }
+
       // Render AR scene first so WebXR 6DoF pose & ground-lock are fresh for HUD
       this.ar.render({
         playerPos: this.sensors.position,
@@ -765,6 +894,8 @@ class TrailApp {
         cameraFeedActive: this.sensors.cameraActive,
         obstacleNudgeDeg: this.yolo.enabled ? this.yoloGuidance.nudgeDeg : 0,
         obstacleStatus: this.yolo.enabled ? this.yoloGuidance.status : 'clear',
+        duoPartner: this.duo.status === 'matched' ? this.duo.partner : null,
+        duoMode: this.duo.mode,
         xrFrame,
       });
 

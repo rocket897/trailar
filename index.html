@@ -13,7 +13,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Space+Mono:wght@700&display=swap" rel="stylesheet" />
 
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css?v=18" />
+  <link rel="stylesheet" href="./styles.css?v=19" />
 
   <script type="importmap">
     {
@@ -63,6 +63,11 @@
           <div id="progress-fill" class="progress-fill"></div>
         </div>
       </div>
+
+      <button id="duo-pill" class="duo-pill hidden" type="button">
+        <span class="duo-dot" aria-hidden="true"></span>
+        <span id="duo-text">DUO · SEARCHING…</span>
+      </button>
     </header>
 
     <!-- Edge-of-Screen Off-Axis Turn Prompt -->
@@ -303,12 +308,12 @@
           <span class="cta-label">PLAY</span>
           <span class="play-arrow" aria-hidden="true">→</span>
         </button>
-        <p class="splash-version-line">v1.4.0</p>
+        <p class="splash-version-line">v1.5.0</p>
       </div>
     </div>
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js" crossorigin=""></script>
-  <script type="module" src="./js/app.js?v=18"></script>
+  <script type="module" src="./js/app.js?v=19"></script>
 </body>
 </html>

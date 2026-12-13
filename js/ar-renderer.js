@@ -96,7 +96,7 @@ export class ARRenderer {
     this.worldGroup.add(this.destinationBeacon);
 
     // Animated 3D Trail Buddy character that walks ahead on the path & waits for you
-    this.buddy = this._createTrailBuddy();
+    this.buddy = this._createTrailBuddy(0xff4d1a, 0xf4b400);
     this.buddy.visible = false;
     this.worldGroup.add(this.buddy);
     this.buddyState = {
@@ -107,6 +107,32 @@ export class ARRenderer {
       walkCycle: 0,
       hopTimer: 0,
       trailSig: '',
+    };
+
+    // Duo Partner's 3D Chubby Buddy (vivid cobalt jacket so you can tell them apart!)
+    this.partnerBuddy = this._createTrailBuddy(0x2155cd, 0x2155cd);
+    this.partnerBuddy.visible = false;
+    this.partnerBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.4, 34, 14, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0x2155cd,
+        transparent: true,
+        opacity: 0.2,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    this.partnerBeam.position.y = 17;
+    this.partnerBeam.visible = false;
+    this.partnerBuddy.add(this.partnerBeam);
+    this.worldGroup.add(this.partnerBuddy);
+    this.partnerState = {
+      pos: null,
+      yaw: 0,
+      walkCycle: 0,
+      lastSteps: 0,
+      strideEnergy: 0,
+      waveTimer: 0,
     };
 
     // Subtle ground-lock scan reticle (shown briefly in WebXR when locking onto sidewalk)
@@ -147,21 +173,43 @@ export class ARRenderer {
     parent.add(newObj);
   }
 
+  _recolorBlazeToCobalt(obj) {
+    obj.traverse((child) => {
+      if (!child.isMesh || !child.material || !child.material.color) return;
+      const c = child.material.color;
+      // Recolor vermilion-orange parts (high R, low B) into vivid cobalt blue for partner buddy
+      if (c.r > 0.75 && c.g < 0.5 && c.b < 0.25) {
+        c.setHex(0x2155cd);
+        if (child.material.emissive) {
+          child.material.emissive.setHex(0x102d73);
+        }
+      }
+    });
+    return obj;
+  }
+
   _applyScultaMeshes(t) {
     // 1. Upgrade articulated Trail Buddy limbs, torso, and head while keeping all animation pivots!
-    const bd = this.buddy.userData;
-    if (bd) {
-      if (t.buddyTorso) this._replaceChildren(bd.torso, cloneScultaTemplate(t.buddyTorso));
-      if (t.buddyHead) this._replaceChildren(bd.head, cloneScultaTemplate(t.buddyHead));
+    const applyBuddyParts = (buddyObj, isPartner) => {
+      const bd = buddyObj && buddyObj.userData;
+      if (!bd) return;
+      const make = (tpl) => {
+        const clone = cloneScultaTemplate(tpl);
+        return isPartner ? this._recolorBlazeToCobalt(clone) : clone;
+      };
+      if (t.buddyTorso) this._replaceChildren(bd.torso, make(t.buddyTorso));
+      if (t.buddyHead) this._replaceChildren(bd.head, make(t.buddyHead));
       if (t.buddyArm) {
-        this._replaceChildren(bd.leftArm, cloneScultaTemplate(t.buddyArm));
-        this._replaceChildren(bd.rightArm, cloneScultaTemplate(t.buddyArm));
+        this._replaceChildren(bd.leftArm, make(t.buddyArm));
+        this._replaceChildren(bd.rightArm, make(t.buddyArm));
       }
       if (t.buddyLeg) {
-        this._replaceChildren(bd.leftLeg, cloneScultaTemplate(t.buddyLeg));
-        this._replaceChildren(bd.rightLeg, cloneScultaTemplate(t.buddyLeg));
+        this._replaceChildren(bd.leftLeg, make(t.buddyLeg));
+        this._replaceChildren(bd.rightLeg, make(t.buddyLeg));
       }
-    }
+    };
+    applyBuddyParts(this.buddy, false);
+    applyBuddyParts(this.partnerBuddy, true);
 
     // 2. Upgrade floating 3D guide arrow
     if (t.arrow) {
@@ -447,13 +495,13 @@ export class ARRenderer {
    * Stylized low-poly 3D Trail Buddy (Scout Fox/Explorer) in sunlit outdoor colors.
    * Built facing +Z so Math.atan2(dx, dz) aims its face directly at any target.
    */
-  _createTrailBuddy() {
+  _createTrailBuddy(accentHex = 0xff4d1a, ringHex = 0xf4b400) {
     const root = new THREE.Group();
 
     const matBlaze = new THREE.MeshStandardMaterial({
-      color: 0xff4d1a,
-      emissive: 0x6b1a04,
-      emissiveIntensity: 0.25,
+      color: accentHex,
+      emissive: accentHex,
+      emissiveIntensity: 0.22,
       roughness: 0.45,
       metalness: 0.08,
     });
@@ -479,7 +527,7 @@ export class ARRenderer {
     const groundRing = new THREE.Mesh(
       new THREE.RingGeometry(0.46, 0.62, 24).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({
-        color: 0xf4b400,
+        color: ringHex,
         transparent: true,
         opacity: 0.72,
         side: THREE.DoubleSide,
@@ -614,6 +662,145 @@ export class ARRenderer {
    */
   triggerBuddyCelebrate() {
     this.buddyState.hopTimer = 0.65;
+  }
+
+  /**
+   * Trigger a friendly wave & hop on your Duo partner's 3D buddy!
+   */
+  triggerPartnerWave() {
+    this.partnerState.waveTimer = 2.4;
+  }
+
+  _updatePartnerBuddy(playerPos, renderOriginPos, partner, duoMode, dt, elapsed) {
+    if (!partner || !playerPos || !renderOriginPos) {
+      this.partnerBuddy.visible = false;
+      this.partnerBeam.visible = false;
+      this.partnerState.pos = null;
+      return;
+    }
+
+    const ps = this.partnerState;
+
+    // Detect live steps taken by partner to drive their chubby waddle animation!
+    if (typeof partner.steps === 'number' && partner.steps > ps.lastSteps) {
+      ps.strideEnergy = Math.min(2.2, ps.strideEnergy + (partner.steps - ps.lastSteps) * 0.75);
+      ps.lastSteps = partner.steps;
+    } else if (typeof partner.steps === 'number' && partner.steps < ps.lastSteps) {
+      ps.lastSteps = partner.steps;
+    }
+    ps.strideEnergy = Math.max(0, ps.strideEnergy - dt * 0.85);
+    if (ps.waveTimer > 0) ps.waveTimer = Math.max(0, ps.waveTimer - dt);
+
+    let bx = 0;
+    let bz = 0;
+    let desiredYaw = ps.yaw;
+    let distFromPlayer = 6;
+    let isMoving = ps.strideEnergy > 0.15;
+
+    if (duoMode === 'rendezvous' && partner.hasGps && typeof partner.lat === 'number') {
+      // Real-world GPS position in Rendezvous mode!
+      if (!ps.pos) {
+        ps.pos = { lat: partner.lat, lng: partner.lng };
+      } else {
+        const dMoved = haversineDistance(ps.pos, partner);
+        if (dMoved > 0.35) isMoving = true;
+        const prevEnu = latLngToLocalENU(ps.pos, partner);
+        if (dMoved > 0.5) {
+          desiredYaw = Math.atan2(prevEnu.east, -prevEnu.north);
+        }
+        const blend = Math.min(1, dt * 3.5);
+        ps.pos.lat += (partner.lat - ps.pos.lat) * blend;
+        ps.pos.lng += (partner.lng - ps.pos.lng) * blend;
+      }
+
+      const enu = latLngToLocalENU(renderOriginPos, ps.pos);
+      distFromPlayer = Math.hypot(enu.east, enu.north);
+      // Clamp visual distance to 180m so partner stays visible on horizon
+      const scaleClamp = distFromPlayer > 180 ? 180 / distFromPlayer : 1;
+      bx = enu.east * scaleClamp;
+      bz = -enu.north * scaleClamp;
+      this.partnerBeam.visible = distFromPlayer > 18;
+    } else {
+      // Co-op mode: partner's chubby buddy walks right beside YOUR buddy (~2.1m to the right!)
+      this.partnerBeam.visible = false;
+      const myVis = this.buddy.visible;
+      const baseX = myVis ? this.buddy.position.x : 0;
+      const baseZ = myVis ? this.buddy.position.z : -4.5;
+      const baseYaw = myVis ? this.buddyState.yaw : 0;
+      const sideX = Math.cos(baseYaw) * 2.05;
+      const sideZ = -Math.sin(baseYaw) * 2.05;
+      bx = baseX + sideX;
+      bz = baseZ + sideZ;
+      desiredYaw = baseYaw;
+      distFromPlayer = Math.hypot(bx, bz);
+      if (this.buddyState.mode === 'walk') isMoving = true;
+    }
+
+    if (ps.waveTimer > 0) {
+      // Turn toward player to wave!
+      desiredYaw = Math.atan2(-bx, -bz);
+    }
+
+    const yawDiff = Math.atan2(
+      Math.sin(desiredYaw - ps.yaw),
+      Math.cos(desiredYaw - ps.yaw)
+    );
+    ps.yaw += yawDiff * Math.min(1, dt * 8);
+
+    this.partnerBuddy.visible = true;
+    this.partnerBuddy.position.set(bx, 0, bz);
+    this.partnerBuddy.rotation.y = ps.yaw;
+
+    const distScale = Math.min(2.1, Math.max(0.95, 0.95 + distFromPlayer / 40));
+    this.partnerBuddy.scale.setScalar(distScale);
+
+    const { rig, leftLeg, rightLeg, leftArm, rightArm, head, marker, groundRing } =
+      this.partnerBuddy.userData;
+
+    if (ps.waveTimer > 0) {
+      const bounce = Math.abs(Math.sin(elapsed * 6.5));
+      leftLeg.rotation.x *= 0.8;
+      rightLeg.rotation.x *= 0.8;
+      leftArm.rotation.z = -2.4 - Math.sin(elapsed * 10) * 0.3;
+      rightArm.rotation.z = 2.4 + Math.sin(elapsed * 10) * 0.3;
+      rig.position.y = bounce * 0.28;
+      rig.rotation.z = Math.sin(elapsed * 6.5) * 0.1;
+      rig.scale.set(1 + (1 - bounce) * 0.08, 1 - (1 - bounce) * 0.06, 1 + (1 - bounce) * 0.08);
+      marker.scale.setScalar(1.35);
+      groundRing.scale.setScalar(1.2);
+    } else if (isMoving) {
+      ps.walkCycle += dt * (ps.strideEnergy > 0.15 ? 12.5 : 10.2);
+      const swing = Math.sin(ps.walkCycle) * 0.62;
+      const bounce = Math.abs(Math.sin(ps.walkCycle));
+      leftLeg.rotation.x = swing;
+      rightLeg.rotation.x = -swing;
+      leftArm.rotation.x = -swing * 0.7;
+      rightArm.rotation.x = swing * 0.7;
+      leftArm.rotation.z = -0.36;
+      rightArm.rotation.z = 0.36;
+      rig.position.y = bounce * 0.1;
+      rig.rotation.z = Math.sin(ps.walkCycle) * 0.14;
+      rig.scale.set(1 + (1 - bounce) * 0.06, 1 - (1 - bounce) * 0.05, 1 + (1 - bounce) * 0.06);
+      head.rotation.y = Math.sin(ps.walkCycle * 0.5) * 0.1;
+      marker.scale.setScalar(0.95);
+      groundRing.scale.setScalar(1);
+    } else {
+      const squish = Math.sin(elapsed * 3.8 + 1.2) * 0.04;
+      leftLeg.rotation.x *= 0.85;
+      rightLeg.rotation.x *= 0.85;
+      leftArm.rotation.x *= 0.85;
+      rightArm.rotation.x *= 0.85;
+      leftArm.rotation.z = -0.34;
+      rightArm.rotation.z = 0.34;
+      rig.position.y = Math.abs(Math.sin(elapsed * 3.2)) * 0.05;
+      rig.rotation.z = 0;
+      rig.scale.set(1 + squish, 1 - squish, 1 + squish);
+      marker.scale.setScalar(0.9);
+      groundRing.scale.setScalar(1);
+    }
+
+    marker.position.y = 2.02 + Math.sin(elapsed * 3.8 + 1) * 0.1;
+    marker.rotation.y = -elapsed * 2.6;
   }
 
   _updateTrailBuddy(playerPos, renderOriginPos, waypoints, activeIndex, dt, elapsed) {
@@ -836,6 +1023,8 @@ export class ARRenderer {
     cameraFeedActive,
     obstacleNudgeDeg = 0,
     obstacleStatus = 'clear',
+    duoPartner = null,
+    duoMode = null,
     xrFrame = null,
   }) {
     const dt = Math.min(this.clock.getDelta(), 0.1);
@@ -946,6 +1135,14 @@ export class ARRenderer {
       renderOriginPos,
       waypoints,
       activeIndex,
+      dt,
+      elapsed
+    );
+    this._updatePartnerBuddy(
+      this.xrLastEffectivePos || playerPos,
+      renderOriginPos,
+      duoPartner,
+      duoMode,
       dt,
       elapsed
     );
