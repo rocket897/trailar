@@ -1,0 +1,10 @@
+{
+  "name": "TrailAR Go",
+  "short_name": "TrailAR Go",
+  "description": "Pokémon GO–style AR Trail Navigation & Scavenger Hunt Web App",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#070b18",
+  "theme_color": "#00f5d4"
+}

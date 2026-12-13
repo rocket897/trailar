@@ -1,0 +1,385 @@
+// Geodesic utilities, pedestrian routing (OSRM), obstacle detouring, and shareable trail encoding.
+
+const EARTH_RADIUS = 6371000; // meters
+const DEG2RAD = Math.PI / 180;
+const RAD2DEG = 180 / Math.PI;
+
+/**
+ * Great-circle distance in meters between two { lat, lng } coordinates.
+ */
+export function haversineDistance(a, b) {
+  const dLat = (b.lat - a.lat) * DEG2RAD;
+  const dLng = (b.lng - a.lng) * DEG2RAD;
+  const lat1 = a.lat * DEG2RAD;
+  const lat2 = b.lat * DEG2RAD;
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
+  return 2 * EARTH_RADIUS * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+/**
+ * Initial compass bearing in degrees [0, 360) from point a to point b.
+ * 0 = North, 90 = East, 180 = South, 270 = West.
+ */
+export function bearingDeg(a, b) {
+  const lat1 = a.lat * DEG2RAD;
+  const lat2 = b.lat * DEG2RAD;
+  const dLng = (b.lng - a.lng) * DEG2RAD;
+  const y = Math.sin(dLng) * Math.cos(lat2);
+  const x =
+    Math.cos(lat1) * Math.sin(lat2) -
+    Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+  return ((Math.atan2(y, x) * RAD2DEG) + 360) % 360;
+}
+
+/**
+ * Convert a target lat/lng into local East-North-Up (ENU) meters relative to origin.
+ * In Three.js: x = east, z = -north.
+ */
+export function latLngToLocalENU(origin, target) {
+  const dLat = (target.lat - origin.lat) * DEG2RAD;
+  const dLng = (target.lng - origin.lng) * DEG2RAD;
+  const meanLat = ((origin.lat + target.lat) / 2) * DEG2RAD;
+  return {
+    east: dLng * EARTH_RADIUS * Math.cos(meanLat),
+    north: dLat * EARTH_RADIUS,
+  };
+}
+
+/**
+ * Offset a coordinate by local meters (east, north).
+ */
+export function offsetLatLng(origin, eastMeters, northMeters) {
+  const dLat = (northMeters / EARTH_RADIUS) * RAD2DEG;
+  const dLng =
+    (eastMeters / (EARTH_RADIUS * Math.cos(origin.lat * DEG2RAD))) * RAD2DEG;
+  return {
+    lat: origin.lat + dLat,
+    lng: origin.lng + dLng,
+  };
+}
+
+/**
+ * Signed shortest angle difference (target - current) in [-180, 180].
+ */
+export function angleDeltaDeg(current, target) {
+  let diff = ((target - current + 540) % 360) - 180;
+  return diff;
+}
+
+/**
+ * Human-readable relative direction cue based on relative angle [-180, 180].
+ */
+export function getTurnCue(relAngle) {
+  const abs = Math.abs(relAngle);
+  if (abs <= 22) return { label: 'Head Straight', icon: '⬆️', side: 'ahead' };
+  if (abs <= 65) {
+    return relAngle > 0
+      ? { label: 'Bear Right', icon: '↗️', side: 'right' }
+      : { label: 'Bear Left', icon: '↖️', side: 'left' };
+  }
+  if (abs <= 130) {
+    return relAngle > 0
+      ? { label: 'Turn Right', icon: '➡️', side: 'right' }
+      : { label: 'Turn Left', icon: '⬅️', side: 'left' };
+  }
+  return { label: 'Turn Around', icon: '🔄', side: 'behind' };
+}
+
+/**
+ * Format distance nicely (e.g. "42 m" or "1.2 km").
+ */
+export function formatDistance(meters) {
+  if (!Number.isFinite(meters)) return '—';
+  if (meters < 1000) return `${Math.round(meters)} m`;
+  return `${(meters / 1000).toFixed(2)} km`;
+}
+
+/**
+ * Resample a polyline into evenly spaced AR breadcrumbs while preserving corners and endpoints.
+ */
+export function densifyRoute(points, spacingMeters = 18) {
+  if (!points || points.length === 0) return [];
+  if (points.length === 1) return [{ ...points[0], isMilestone: true }];
+
+  const result = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const start = points[i];
+    const end = points[i + 1];
+    const segDist = haversineDistance(start, end);
+
+    if (i === 0) {
+      result.push({
+        lat: start.lat,
+        lng: start.lng,
+        label: start.label || null,
+        isMilestone: Boolean(start.isMilestone),
+      });
+    }
+
+    if (segDist <= spacingMeters) {
+      result.push({
+        lat: end.lat,
+        lng: end.lng,
+        label: end.label || null,
+        isMilestone: Boolean(end.isMilestone || i === points.length - 2),
+      });
+      continue;
+    }
+
+    const steps = Math.max(1, Math.round(segDist / spacingMeters));
+    for (let s = 1; s <= steps; s++) {
+      const t = s / steps;
+      const isEnd = s === steps;
+      result.push({
+        lat: start.lat + (end.lat - start.lat) * t,
+        lng: start.lng + (end.lng - start.lng) * t,
+        label: isEnd ? (end.label || null) : null,
+        isMilestone: isEnd && Boolean(end.isMilestone || i === points.length - 2),
+      });
+    }
+  }
+
+  // Filter out points that are way too close to each other (< 4m) unless final destination
+  const cleaned = [];
+  for (let i = 0; i < result.length; i++) {
+    const pt = result[i];
+    const isLast = i === result.length - 1;
+    if (
+      cleaned.length === 0 ||
+      isLast ||
+      pt.isMilestone ||
+      haversineDistance(cleaned[cleaned.length - 1], pt) >= 6
+    ) {
+      cleaned.push(pt);
+    }
+  }
+  return cleaned;
+}
+
+/**
+ * Minimum distance (meters) from a point to a polyline (array of { lat, lng }).
+ */
+export function distanceToPolyline(pos, polyline) {
+  if (!polyline || polyline.length === 0) return Infinity;
+  if (polyline.length === 1) return haversineDistance(pos, polyline[0]);
+
+  let minDist = Infinity;
+  for (let i = 0; i < polyline.length - 1; i++) {
+    const a = latLngToLocalENU(pos, polyline[i]);
+    const b = latLngToLocalENU(pos, polyline[i + 1]);
+    // pos is at (0, 0)
+    const abx = b.east - a.east;
+    const aby = b.north - a.north;
+    const lenSq = abx * abx + aby * aby;
+    let t = 0;
+    if (lenSq > 0.0001) {
+      t = Math.max(0, Math.min(1, -(a.east * abx + a.north * aby) / lenSq));
+    }
+    const cx = a.east + t * abx;
+    const cy = a.north + t * aby;
+    const d = Math.hypot(cx, cy);
+    if (d < minDist) minDist = d;
+  }
+  return minDist;
+}
+
+/**
+ * Fetch a pedestrian walking route through an ordered array of via points using public OSRM.
+ * Automatically avoids buildings, rivers, highways by sticking to OSM walkways.
+ * Falls back gracefully to direct waypoints if offline or OSRM fails.
+ */
+export async function fetchWalkingRoute(viaPoints) {
+  if (!viaPoints || viaPoints.length < 2) {
+    return { coordinates: viaPoints || [], totalDistance: 0, duration: 0, provider: 'direct' };
+  }
+
+  const coordsParam = viaPoints
+    .map((p) => `${p.lng.toFixed(6)},${p.lat.toFixed(6)}`)
+    .join(';');
+
+  // Use OSM walking profile on OSRM demo server (foot profile)
+  const urls = [
+    `https://routing.openstreetmap.de/routed-foot/route/v1/foot/${coordsParam}?overview=full&geometries=geojson&steps=true`,
+    `https://router.project-osrm.org/route/v1/foot/${coordsParam}?overview=full&geometries=geojson&steps=true`,
+  ];
+
+  for (const url of urls) {
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 7000);
+      const res = await fetch(url, { signal: controller.signal });
+      clearTimeout(timeout);
+      if (!res.ok) continue;
+
+      const data = await res.json();
+      if (data.code === 'Ok' && data.routes && data.routes.length > 0) {
+        const route = data.routes[0];
+        const coords = route.geometry.coordinates.map(([lng, lat]) => ({ lat, lng }));
+        const steps = (route.legs || []).flatMap((leg) => leg.steps || []);
+        return {
+          coordinates: coords,
+          totalDistance: route.distance,
+          duration: route.duration,
+          steps,
+          provider: 'osrm-foot',
+        };
+      }
+    } catch {
+      // Try next endpoint
+    }
+  }
+
+  // Fallback to direct line if offline/rate-limited
+  let totalDistance = 0;
+  for (let i = 0; i < viaPoints.length - 1; i++) {
+    totalDistance += haversineDistance(viaPoints[i], viaPoints[i + 1]);
+  }
+  return {
+    coordinates: viaPoints.map((p) => ({ ...p })),
+    totalDistance,
+    duration: totalDistance / 1.35,
+    steps: [],
+    provider: 'direct-fallback',
+  };
+}
+
+/**
+ * Compute an obstacle detour route when the user taps "Path Blocked".
+ * Creates perpendicular bypass candidates (~45m left and right of the blocked spot),
+ * requests walking routes for both, and picks the shortest route that stays clear of the obstacle.
+ */
+export async function fetchDetourRoute(playerPos, destination, obstaclePos, existingObstacles = []) {
+  const allObstacles = [...existingObstacles, obstaclePos];
+  const brg = bearingDeg(playerPos, obstaclePos);
+  const leftBrg = (brg - 90 + 360) % 360;
+  const rightBrg = (brg + 90) % 360;
+
+  const offsets = [45, 85]; // Try 45m detour first, then wider 85m detour
+  const candidates = [];
+
+  for (const dist of offsets) {
+    for (const angle of [leftBrg, rightBrg]) {
+      const rad = angle * DEG2RAD;
+      const via = offsetLatLng(
+        obstaclePos,
+        Math.sin(rad) * dist,
+        Math.cos(rad) * dist
+      );
+      candidates.push(via);
+    }
+  }
+
+  const routes = await Promise.all(
+    candidates.map((via) => fetchWalkingRoute([playerPos, via, destination]))
+  );
+
+  // Score routes: prefer routes that stay > 20m away from all marked obstacles and are shortest
+  let best = null;
+  let bestScore = Infinity;
+
+  for (const r of routes) {
+    if (!r.coordinates || r.coordinates.length < 2) continue;
+    let minObsClearance = Infinity;
+    for (const obs of allObstacles) {
+      const d = distanceToPolyline(obs, r.coordinates);
+      if (d < minObsClearance) minObsClearance = d;
+    }
+    const penalty = minObsClearance < 18 ? (18 - minObsClearance) * 60 : 0;
+    const score = r.totalDistance + penalty;
+    if (score < bestScore) {
+      bestScore = score;
+      best = r;
+    }
+  }
+
+  return best || fetchWalkingRoute([playerPos, destination]);
+}
+
+/**
+ * Geocode a place search query via OpenStreetMap Nominatim.
+ */
+export async function searchPlace(query, nearPos = null) {
+  const params = new URLSearchParams({
+    q: query,
+    format: 'json',
+    limit: '5',
+  });
+  if (nearPos) {
+    const pad = 0.08;
+    params.set(
+      'viewbox',
+      `${nearPos.lng - pad},${nearPos.lat + pad},${nearPos.lng + pad},${nearPos.lat - pad}`
+    );
+  }
+  const res = await fetch(`https://nominatim.openstreetmap.org/search?${params}`, {
+    headers: { Accept: 'application/json' },
+  });
+  if (!res.ok) return [];
+  const items = await res.json();
+  return items.map((item) => ({
+    name: item.display_name,
+    shortName: item.name || item.display_name.split(',')[0],
+    lat: parseFloat(item.lat),
+    lng: parseFloat(item.lon),
+  }));
+}
+
+/**
+ * Generate a fun nearby demo trail loop around a starting point for instant testing.
+ */
+export function buildDemoTrail(origin) {
+  const offsets = [
+    { east: 8, north: 22, label: 'Start Gate' },
+    { east: 26, north: 48, label: 'Orb Cluster' },
+    { east: 58, north: 52, label: 'Turn Beacon' },
+    { east: 72, north: 22, label: 'Hidden Cache' },
+    { east: 48, north: -8, label: 'Final Stretch' },
+    { east: 18, north: -16, label: 'Treasure Goal' },
+  ];
+  return offsets.map((o, idx) => ({
+    ...offsetLatLng(origin, o.east, o.north),
+    label: o.label,
+    isMilestone: true,
+    id: idx + 1,
+  }));
+}
+
+/**
+ * Encode a trail (mode + checkpoints) into a compact URL hash for sharing.
+ */
+export function encodeTrailToHash(mode, checkpoints) {
+  const payload = {
+    m: mode === 'custom' ? 'c' : 'r',
+    p: checkpoints.map((pt) => [
+      Number(pt.lat.toFixed(5)),
+      Number(pt.lng.toFixed(5)),
+      pt.label || '',
+    ]),
+  };
+  return `#trail=${encodeURIComponent(btoa(JSON.stringify(payload)))}`;
+}
+
+/**
+ * Decode a shared trail from window.location.hash, if present.
+ */
+export function decodeTrailFromHash(hash) {
+  if (!hash || !hash.startsWith('#trail=')) return null;
+  try {
+    const raw = atob(decodeURIComponent(hash.slice('#trail='.length)));
+    const data = JSON.parse(raw);
+    if (!Array.isArray(data.p) || data.p.length === 0) return null;
+    return {
+      mode: data.m === 'c' ? 'custom' : 'route',
+      checkpoints: data.p.map(([lat, lng, label]) => ({
+        lat,
+        lng,
+        label: label || null,
+        isMilestone: true,
+      })),
+    };
+  } catch {
+    return null;
+  }
+}
