@@ -4,8 +4,9 @@
 // obstacle hazard rings, and pickup particle bursts in ENU world coordinates.
 
 import * as THREE from 'three';
-import { haversineDistance, latLngToLocalENU, offsetLatLng } from './geo.js?v=14';
+import { haversineDistance, latLngToLocalENU, offsetLatLng } from './geo.js?v=23';
 import { buildScultaAssets, cloneScultaTemplate, tintObject3D } from './sculta-assets.js?v=15';
+import { loadBiboSpriteSets } from './bibo-sprites.js?v=23';
 
 const DEG2RAD = Math.PI / 180;
 const EYE_HEIGHT = 1.65; // meters
@@ -144,9 +145,34 @@ export class ARRenderer {
     this.showBackdrop = true;
     this.sculta = {};
     this.scultaReady = false;
+    this.spriteSets = null;
 
     window.addEventListener('resize', () => this.resize());
     this._bootSculta();
+    this._bootSprites();
+  }
+
+  /**
+   * Load Paper-Mario style 2D Nano Banana illustrated sprite sheets for Bibo & Partner Bibo.
+   */
+  async _bootSprites() {
+    try {
+      const sets = await loadBiboSpriteSets();
+      this.spriteSets = sets;
+      const attach = (buddyObj, set) => {
+        const ud = buddyObj && buddyObj.userData;
+        if (!ud || !ud.spriteMesh || !set) return;
+        ud.spriteFrames = set;
+        ud.spriteMesh.material.map = set.walkA;
+        ud.spriteMesh.material.needsUpdate = true;
+        ud.spritePivot.visible = true;
+        ud.rig.visible = false;
+      };
+      attach(this.buddy, sets.bibo);
+      attach(this.partnerBuddy, sets.partner);
+    } catch (err) {
+      console.warn('[BiboSprites] Falling back to 3D buddy:', err);
+    }
   }
 
   /**
@@ -636,12 +662,39 @@ export class ARRenderer {
 
     rig.add(head);
 
+    // Paper-Mario style 2D illustrated sprite billboard (shown once Nano Banana sheets load!)
+    const spritePivot = new THREE.Group();
+    spritePivot.visible = false;
+    const spriteMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      alphaTest: 0.08,
+      side: THREE.DoubleSide,
+    });
+    const spriteMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 1.75), spriteMat);
+    spriteMesh.position.y = 0.875; // Bottom of boots cleanly rests at y = 0
+    spritePivot.add(spriteMesh);
+    root.add(spritePivot);
+
     // Floating sun-gold diamond indicator above head
     const marker = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), matGold);
     marker.position.y = 1.98;
     root.add(marker);
 
-    root.userData = { rig, leftLeg, rightLeg, leftArm, rightArm, head, torso, marker, groundRing };
+    root.userData = {
+      rig,
+      spritePivot,
+      spriteMesh,
+      spriteFrames: null,
+      leftLeg,
+      rightLeg,
+      leftArm,
+      rightArm,
+      head,
+      torso,
+      marker,
+      groundRing,
+    };
     return root;
   }
 
@@ -749,13 +802,75 @@ export class ARRenderer {
 
     this.partnerBuddy.visible = true;
     this.partnerBuddy.position.set(bx, 0, bz);
-    this.partnerBuddy.rotation.y = ps.yaw;
 
     const distScale = Math.min(2.1, Math.max(0.95, 0.95 + distFromPlayer / 40));
     this.partnerBuddy.scale.setScalar(distScale);
 
-    const { rig, leftLeg, rightLeg, leftArm, rightArm, head, marker, groundRing } =
-      this.partnerBuddy.userData;
+    const {
+      rig,
+      spritePivot,
+      spriteMesh,
+      spriteFrames,
+      leftLeg,
+      rightLeg,
+      leftArm,
+      rightArm,
+      head,
+      marker,
+      groundRing,
+    } = this.partnerBuddy.userData;
+
+    if (spriteFrames && spritePivot.visible) {
+      // Paper-Mario 2D Cobalt Partner Bibo sprite!
+      const playerLocal = latLngToLocalENU(renderOriginPos, playerPos);
+      const facePlayerYaw = Math.atan2(playerLocal.east - bx, -playerLocal.north - bz);
+      this.partnerBuddy.rotation.y = facePlayerYaw;
+
+      let tex = spriteFrames.wait;
+      if (ps.waveTimer > 0) {
+        tex = Math.floor(elapsed * 3.5) % 2 === 0 ? spriteFrames.cheer : spriteFrames.wait;
+        const bounce = Math.abs(Math.sin(elapsed * 6.5));
+        spritePivot.position.y = bounce * 0.28;
+        spritePivot.rotation.z = Math.sin(elapsed * 6.5) * 0.1;
+        spritePivot.scale.set(1 + (1 - bounce) * 0.08, 1 - (1 - bounce) * 0.06, 1);
+        marker.scale.setScalar(1.35);
+        groundRing.scale.setScalar(1.2);
+      } else if (isMoving) {
+        ps.walkCycle += dt * (ps.strideEnergy > 0.15 ? 11.5 : 9.8);
+        tex = Math.floor(elapsed * 1.9 + 0.5) % 2 === 0 ? spriteFrames.walkA : spriteFrames.walkB;
+        const relMoveYaw = Math.atan2(
+          Math.sin(ps.yaw - facePlayerYaw),
+          Math.cos(ps.yaw - facePlayerYaw)
+        );
+        const flipX = relMoveYaw < 0 ? -1 : 1;
+        const bounce = Math.abs(Math.sin(ps.walkCycle));
+        const squish = (1 - bounce) * 0.07;
+        spritePivot.position.y = bounce * 0.13;
+        spritePivot.rotation.z = Math.sin(ps.walkCycle) * 0.11;
+        spritePivot.scale.set(flipX * (1 + squish), 1 - squish, 1);
+        marker.scale.setScalar(0.95);
+        groundRing.scale.setScalar(1);
+      } else {
+        tex = spriteFrames.wait;
+        const squish = Math.sin(elapsed * 3.8 + 1.2) * 0.045;
+        spritePivot.position.y = Math.abs(Math.sin(elapsed * 3.2)) * 0.06;
+        spritePivot.rotation.z = Math.sin(elapsed * 3.8 + 1.2) * 0.06;
+        spritePivot.scale.set(1 + squish, 1 - squish, 1);
+        marker.scale.setScalar(0.9);
+        groundRing.scale.setScalar(1);
+      }
+
+      if (spriteMesh.material.map !== tex) {
+        spriteMesh.material.map = tex;
+        spriteMesh.material.needsUpdate = true;
+      }
+
+      marker.position.y = 2.02 + Math.sin(elapsed * 3.8 + 1) * 0.1;
+      marker.rotation.y = -elapsed * 2.6;
+      return;
+    }
+
+    this.partnerBuddy.rotation.y = ps.yaw;
 
     if (ps.waveTimer > 0) {
       const bounce = Math.abs(Math.sin(elapsed * 6.5));
@@ -906,22 +1021,92 @@ export class ARRenderer {
 
     // Position buddy in worldGroup (pinned to ground y = 0 -> real sidewalk in WebXR!)
     const buddyEnu = latLngToLocalENU(renderOriginPos, st.pos);
+    const bx = buddyEnu.east;
+    const bz = -buddyEnu.north;
     this.buddy.visible = true;
-    this.buddy.position.set(buddyEnu.east, 0, -buddyEnu.north);
-    this.buddy.rotation.y = st.yaw;
+    this.buddy.position.set(bx, 0, bz);
 
     // Gentle distance scaling so buddy stays easy to see from 5–25m away
     const distScale = Math.min(1.65, Math.max(0.95, 0.95 + distToPlayer / 35));
     this.buddy.scale.setScalar(distScale);
 
-    // Limb & body animations
-    const { rig, leftLeg, rightLeg, leftArm, rightArm, head, torso, marker, groundRing } =
-      this.buddy.userData;
+    const {
+      rig,
+      spritePivot,
+      spriteMesh,
+      spriteFrames,
+      leftLeg,
+      rightLeg,
+      leftArm,
+      rightArm,
+      head,
+      torso,
+      marker,
+      groundRing,
+    } = this.buddy.userData;
 
     if (st.hopTimer > 0) {
       st.hopTimer = Math.max(0, st.hopTimer - dt);
     }
     const hopLift = st.hopTimer > 0 ? Math.sin((st.hopTimer / 0.65) * Math.PI) * 0.42 : 0;
+
+    if (spriteFrames && spritePivot.visible) {
+      // Paper-Mario 2D Illustrated Sprite Mode: always face player horizontally on Y!
+      const playerLocal = latLngToLocalENU(renderOriginPos, playerPos);
+      const facePlayerYaw = Math.atan2(playerLocal.east - bx, -playerLocal.north - bz);
+      this.buddy.rotation.y = facePlayerYaw;
+
+      let tex = spriteFrames.wait;
+      let flipX = 1;
+
+      if (st.mode === 'celebrate' || st.hopTimer > 0.12) {
+        tex = spriteFrames.cheer;
+        const bounce = Math.abs(Math.sin(elapsed * 5.8));
+        spritePivot.position.y = bounce * 0.28 + hopLift;
+        spritePivot.rotation.z = Math.sin(elapsed * 6.5) * 0.1;
+        spritePivot.scale.set(1 + (1 - bounce) * 0.08, 1 - (1 - bounce) * 0.06, 1);
+        marker.scale.setScalar(1.3);
+        groundRing.scale.setScalar(1.15 + Math.sin(elapsed * 6) * 0.15);
+      } else if (isMoving) {
+        // Alternate looking-ahead & glancing-back-smiling frames while waddling!
+        st.walkCycle += dt * 10.5;
+        tex = Math.floor(elapsed * 1.9) % 2 === 0 ? spriteFrames.walkA : spriteFrames.walkB;
+        // Flip horizontally based on whether buddy is walking left or right across player's view
+        const relMoveYaw = Math.atan2(
+          Math.sin(st.yaw - facePlayerYaw),
+          Math.cos(st.yaw - facePlayerYaw)
+        );
+        flipX = relMoveYaw < 0 ? -1 : 1;
+        const bounce = Math.abs(Math.sin(st.walkCycle));
+        const squish = (1 - bounce) * 0.07;
+        spritePivot.position.y = bounce * 0.13 + hopLift;
+        spritePivot.rotation.z = Math.sin(st.walkCycle) * 0.11;
+        spritePivot.scale.set(flipX * (1 + squish), 1 - squish, 1);
+        marker.scale.setScalar(0.85);
+        groundRing.scale.setScalar(1);
+      } else {
+        // Waiting for player: front-facing waving Bibo with playful squishy rock!
+        tex = spriteFrames.wait;
+        const squish = Math.sin(elapsed * 4.2) * 0.05;
+        spritePivot.position.y = Math.abs(Math.sin(elapsed * 3.8)) * 0.07 + hopLift;
+        spritePivot.rotation.z = Math.sin(elapsed * 4.2) * 0.08;
+        spritePivot.scale.set(1 + squish, 1 - squish, 1);
+        marker.scale.setScalar(1.05 + Math.sin(elapsed * 5.5) * 0.25);
+        groundRing.scale.setScalar(1 + Math.sin(elapsed * 4.5) * 0.16);
+      }
+
+      if (spriteMesh.material.map !== tex) {
+        spriteMesh.material.map = tex;
+        spriteMesh.material.needsUpdate = true;
+      }
+
+      marker.position.y = 2.02 + Math.sin(elapsed * 3.8) * 0.1 + hopLift;
+      marker.rotation.y = elapsed * 2.6;
+      return;
+    }
+
+    // Fallback 3D articulated animation before sprite sheets finish loading
+    this.buddy.rotation.y = st.yaw;
 
     if (isMoving) {
       // Cute chubby penguin-style waddle + bouncy squish!
