@@ -1,6 +1,6 @@
 // bibo.run — Main Application Controller
-// Connects Sensors, OSRM Pedestrian Routing, Obstacle Detouring, YOLOv8n Vision,
-// Three.js 3D AR Overlay, and HUD / Simulator Mode (AR-only view).
+// Connects Sensors, OSRM Pedestrian Routing, Obstacle Detouring,
+// 2.5D Paper-Bibo AR Overlay, Live Duo Matchmaking, and HUD.
 
 import {
   angleDeltaDeg,
@@ -21,7 +21,6 @@ import {
 } from './geo.js?v=19';
 import { SensorController } from './sensors.js?v=19';
 import { ARRenderer } from './ar-renderer.js?v=25';
-import { YoloObstacleDetector } from './yolo-detector.js';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
 import { DuoMatchmaker } from './duo-match.js?v=20';
 import {
@@ -42,7 +41,6 @@ class TrailApp {
 
     this.sensors = new SensorController(this.dom.video, () => this._onSensorUpdate());
     this.ar = new ARRenderer(this.dom.canvas);
-    this.yolo = new YoloObstacleDetector(this.dom.yoloCanvas);
     this.opticalFlow = new OpticalFlowStabilizer(64, 48);
     this.duo = new DuoMatchmaker({
       onStatusChange: (status, partner, mode) => this._onDuoStatus(status, partner, mode),
@@ -52,10 +50,8 @@ class TrailApp {
       onPartnerLeft: (name) => this._onDuoPartnerLeft(name),
     });
     this.duoMeetupCelebrated = false;
-    this.yoloGuidance = { status: 'clear', nudgeDeg: 0, message: '' };
     this.xrSupported = false;
     this._notifiedGroundLock = false;
-    this._switchingForVision = false;
 
     // Pre-check WebXR support so Start AR stays inside the user gesture
     this.ar.isWebXRSupported().then((ok) => {
@@ -90,10 +86,6 @@ class TrailApp {
       stage: $('ar-stage'),
       video: $('camera-video'),
       canvas: $('ar-canvas'),
-      yoloCanvas: $('yolo-canvas'),
-      yoloAlert: $('yolo-alert'),
-      btnYolo: $('btn-yolo'),
-      yoloLabel: $('yolo-label'),
       splash: $('splash-screen'),
       mascotFxLayer: $('mascot-fx-layer'),
       boopCounter: $('boop-counter'),
@@ -260,7 +252,6 @@ class TrailApp {
     });
 
     // Bottom dock buttons
-    this.dom.btnYolo.addEventListener('click', () => this.toggleYoloVision());
     this.dom.btnObstacle.addEventListener('click', () => this.markPathBlockedAndReroute());
 
     // Victory modal buttons
@@ -504,63 +495,10 @@ class TrailApp {
     this.opticalFlow.reset();
 
     // Seamlessly fall back to standard camera + optical flow stabilization
-    if (!this._switchingForVision) {
-      const ok = await this.sensors.startCamera();
-      if (ok) {
-        this.dom.video.classList.add('active');
-      }
-    }
-  }
-
-  async toggleYoloVision() {
-    unlockAudio();
-    if (this.yolo.loading) return;
-
-    if (this.yolo.enabled) {
-      this.yolo.setEnabled(false);
-      this.dom.btnYolo.classList.remove('active');
-      this.dom.yoloLabel.textContent = 'VISION';
-      this.dom.yoloAlert.classList.add('hidden');
-      this.showToast('Vision paused');
-      return;
-    }
-
-    // If WebXR owns the camera, exit XR cleanly so Vision can read live video frames
-    if (this.ar.isXRActive) {
-      this._switchingForVision = true;
-      await this.ar.stopWebXR();
-      this._switchingForVision = false;
-    }
-
-    if (!this.sensors.cameraActive) {
-      const ok = await this.sensors.startCamera();
-      if (!ok) {
-        this.showToast('Camera permission needed for Vision');
-        return;
-      }
+    const ok = await this.sensors.startCamera();
+    if (ok) {
       this.dom.video.classList.add('active');
     }
-
-    if (!this.yolo.isReady) {
-      this.dom.yoloLabel.textContent = 'LOAD…';
-      try {
-        await this.yolo.load((msg) => {
-          this.dom.yoloAlert.textContent = msg;
-          this.dom.yoloAlert.classList.remove('hidden', 'danger');
-        });
-      } catch (err) {
-        this.dom.yoloLabel.textContent = 'VISION';
-        this.dom.yoloAlert.classList.add('hidden');
-        this.showToast(`Vision failed: ${err.message || 'check connection'}`);
-        return;
-      }
-    }
-
-    this.yolo.setEnabled(true);
-    this.dom.btnYolo.classList.add('active');
-    this.dom.yoloLabel.textContent = 'ON';
-    this.dom.yoloAlert.classList.add('hidden');
-    this.showToast('Vision active');
   }
 
   setDestModalOpen(open) {
@@ -892,8 +830,6 @@ class TrailApp {
         activeIndex: this.activeIndex,
         obstacles: this.obstacles,
         cameraFeedActive: this.sensors.cameraActive,
-        obstacleNudgeDeg: this.yolo.enabled ? this.yoloGuidance.nudgeDeg : 0,
-        obstacleStatus: this.yolo.enabled ? this.yoloGuidance.status : 'clear',
         duoPartner: this.duo.status === 'matched' ? this.duo.partner : null,
         duoMode: this.duo.mode,
         xrFrame,
@@ -905,20 +841,6 @@ class TrailApp {
       }
 
       this._updateGameplayAndHUD();
-
-      // Run throttled YOLOv8n obstacle detection (~3.5 FPS) & update alert banner
-      if (!xrFrame) {
-        this.yoloGuidance = this.yolo.tick(this.dom.video);
-        if (this.yolo.enabled && !this.yolo.loading) {
-          if (this.yoloGuidance.message) {
-            this.dom.yoloAlert.textContent = this.yoloGuidance.message;
-            this.dom.yoloAlert.classList.remove('hidden');
-            this.dom.yoloAlert.classList.toggle('danger', this.yoloGuidance.status === 'stop');
-          } else {
-            this.dom.yoloAlert.classList.add('hidden');
-          }
-        }
-      }
     });
   }
 }

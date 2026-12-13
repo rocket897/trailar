@@ -19,7 +19,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Space+Mono:wght@700&display=swap" rel="stylesheet" />
 
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css?v=24" />
+  <link rel="stylesheet" href="./styles.css?v=26" />
 
   <script type="importmap">
     {
@@ -36,7 +36,6 @@
     <div id="sim-sky"></div>
     <video id="camera-video" autoplay playsinline muted></video>
     <canvas id="ar-canvas"></canvas>
-    <canvas id="yolo-canvas"></canvas>
   </div>
 
   <!-- WebXR DOM Overlay Container (renders Game HUD over native ARCore camera) -->
@@ -81,9 +80,6 @@
       <span id="offscreen-cue-text">← LEFT</span>
     </div>
 
-    <!-- Real-Time Obstacle Steering Banner -->
-    <div id="yolo-alert" class="yolo-alert hidden"></div>
-
     <!-- Compact Arcade Toast -->
     <div id="toast" class="toast hidden"></div>
 
@@ -113,7 +109,7 @@
       </div>
     </div>
 
-    <!-- Tactile 3-Button Game Dock -->
+    <!-- Tactile 2-Button Game Dock -->
     <footer id="bottom-dock" class="bottom-dock hidden">
       <button id="btn-open-route" class="dock-btn" type="button">
         <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -129,13 +125,6 @@
           <circle cx="12" cy="15.8" r="0.6" fill="currentColor" />
         </svg>
         <span>DETOUR</span>
-      </button>
-      <button id="btn-yolo" class="dock-btn" type="button">
-        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M2 12s3.8-6 10-6 10 6 10 6-3.8 6-10 6-10-6-10-6Z" />
-          <circle cx="12" cy="12" r="2.8" />
-        </svg>
-        <span id="yolo-label">VISION</span>
       </button>
     </footer>
 
@@ -323,7 +312,7 @@
           <span class="play-arrow" aria-hidden="true">→</span>
         </button>
         <div class="splash-bottom-meta">
-          <span class="splash-version-line">v2.0.0</span>
+          <span class="splash-version-line">v2.0.1</span>
           <div class="splash-meta-links">
             <a class="art-pack-link blog-link" href="./blog.html">BLOG →</a>
             <a class="art-pack-link" href="./art.html">ART →</a>
@@ -333,7 +322,6 @@
     </div>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js" crossorigin=""></script>
-  <script type="module" src="./js/app.js?v=25"></script>
+  <script type="module" src="./js/app.js?v=26"></script>
 </body>
 </html>
