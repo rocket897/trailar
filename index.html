@@ -13,7 +13,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Space+Mono:wght@700&display=swap" rel="stylesheet" />
 
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css?v=16" />
+  <link rel="stylesheet" href="./styles.css?v=17" />
 
   <script type="importmap">
     {
@@ -189,26 +189,20 @@
       </g>
     </svg>
 
-    <!-- Reusable 2D Cute Chubby Mascot Head SVG Symbol -->
-    <svg class="svg-defs" width="0" height="0" aria-hidden="true">
-      <defs>
-        <g id="mascot-head-art">
-          <!-- Cute round ears -->
+    <!-- Playful 2D Mascot Head Peeking from Screen Edges (inlined for 100% mobile reliability) -->
+    <div class="mascot-stage" aria-hidden="true">
+      <div class="mascot-peek peek-right">
+        <svg viewBox="0 0 120 120" width="132" height="132">
           <circle cx="28" cy="36" r="14" fill="#ff4d1a" stroke="#141914" stroke-width="4.5" />
           <circle cx="29" cy="37" r="6" fill="#f4b400" />
           <circle cx="92" cy="36" r="14" fill="#ff4d1a" stroke="#141914" stroke-width="4.5" />
           <circle cx="91" cy="37" r="6" fill="#f4b400" />
-          <!-- Gold scarf collar peek -->
           <ellipse cx="60" cy="103" rx="30" ry="11" fill="#f4b400" stroke="#141914" stroke-width="4.5" />
-          <!-- Plump chubby cream head -->
           <ellipse cx="60" cy="66" rx="40" ry="37" fill="#f4eee2" stroke="#141914" stroke-width="4.5" />
-          <!-- Trail cap dome & visor -->
           <path d="M27 46 C 32 20, 88 20, 93 46 Z" fill="#ff4d1a" stroke="#141914" stroke-width="4.5" stroke-linejoin="round" />
           <path d="M26 46 Q 60 39 94 46 Q 96 53 60 51 Q 24 53 26 46 Z" fill="#141914" />
-          <!-- Rosy cheeks -->
           <ellipse cx="32" cy="76" rx="8.5" ry="5.5" fill="#ff857a" />
           <ellipse cx="88" cy="76" rx="8.5" ry="5.5" fill="#ff857a" />
-          <!-- Big sparkling eyes -->
           <g class="mascot-eyes">
             <circle cx="43" cy="66" r="7.5" fill="#141914" />
             <circle cx="45.5" cy="63.5" r="2.6" fill="#ffffff" />
@@ -217,23 +211,59 @@
             <circle cx="79.5" cy="63.5" r="2.6" fill="#ffffff" />
             <circle cx="74.5" cy="68.5" r="1.2" fill="#ffffff" />
           </g>
-          <!-- Tiny button nose & happy smile -->
           <ellipse cx="60" cy="73" rx="4.2" ry="3" fill="#141914" />
           <path d="M53 80 Q 60 86 67 80" fill="none" stroke="#141914" stroke-width="3.5" stroke-linecap="round" />
-        </g>
-      </defs>
-    </svg>
+        </svg>
+      </div>
 
-    <!-- Playful Mascot Head Peeking from Screen Edges -->
-    <div class="mascot-stage" aria-hidden="true">
-      <div class="mascot-peek peek-right">
-        <svg viewBox="0 0 120 120" width="118" height="118"><use href="#mascot-head-art" /></svg>
-      </div>
       <div class="mascot-peek peek-left">
-        <svg viewBox="0 0 120 120" width="118" height="118"><use href="#mascot-head-art" /></svg>
+        <svg viewBox="0 0 120 120" width="132" height="132">
+          <circle cx="28" cy="36" r="14" fill="#ff4d1a" stroke="#141914" stroke-width="4.5" />
+          <circle cx="29" cy="37" r="6" fill="#f4b400" />
+          <circle cx="92" cy="36" r="14" fill="#ff4d1a" stroke="#141914" stroke-width="4.5" />
+          <circle cx="91" cy="37" r="6" fill="#f4b400" />
+          <ellipse cx="60" cy="103" rx="30" ry="11" fill="#f4b400" stroke="#141914" stroke-width="4.5" />
+          <ellipse cx="60" cy="66" rx="40" ry="37" fill="#f4eee2" stroke="#141914" stroke-width="4.5" />
+          <path d="M27 46 C 32 20, 88 20, 93 46 Z" fill="#ff4d1a" stroke="#141914" stroke-width="4.5" stroke-linejoin="round" />
+          <path d="M26 46 Q 60 39 94 46 Q 96 53 60 51 Q 24 53 26 46 Z" fill="#141914" />
+          <ellipse cx="32" cy="76" rx="8.5" ry="5.5" fill="#ff857a" />
+          <ellipse cx="88" cy="76" rx="8.5" ry="5.5" fill="#ff857a" />
+          <g class="mascot-eyes">
+            <circle cx="43" cy="66" r="7.5" fill="#141914" />
+            <circle cx="45.5" cy="63.5" r="2.6" fill="#ffffff" />
+            <circle cx="40.5" cy="68.5" r="1.2" fill="#ffffff" />
+            <circle cx="77" cy="66" r="7.5" fill="#141914" />
+            <circle cx="79.5" cy="63.5" r="2.6" fill="#ffffff" />
+            <circle cx="74.5" cy="68.5" r="1.2" fill="#ffffff" />
+          </g>
+          <ellipse cx="60" cy="73" rx="4.2" ry="3" fill="#141914" />
+          <path d="M53 80 Q 60 86 67 80" fill="none" stroke="#141914" stroke-width="3.5" stroke-linecap="round" />
+        </svg>
       </div>
+
       <div class="mascot-peek peek-top">
-        <svg viewBox="0 0 120 120" width="112" height="112"><use href="#mascot-head-art" /></svg>
+        <svg viewBox="0 0 120 120" width="124" height="124">
+          <circle cx="28" cy="36" r="14" fill="#ff4d1a" stroke="#141914" stroke-width="4.5" />
+          <circle cx="29" cy="37" r="6" fill="#f4b400" />
+          <circle cx="92" cy="36" r="14" fill="#ff4d1a" stroke="#141914" stroke-width="4.5" />
+          <circle cx="91" cy="37" r="6" fill="#f4b400" />
+          <ellipse cx="60" cy="103" rx="30" ry="11" fill="#f4b400" stroke="#141914" stroke-width="4.5" />
+          <ellipse cx="60" cy="66" rx="40" ry="37" fill="#f4eee2" stroke="#141914" stroke-width="4.5" />
+          <path d="M27 46 C 32 20, 88 20, 93 46 Z" fill="#ff4d1a" stroke="#141914" stroke-width="4.5" stroke-linejoin="round" />
+          <path d="M26 46 Q 60 39 94 46 Q 96 53 60 51 Q 24 53 26 46 Z" fill="#141914" />
+          <ellipse cx="32" cy="76" rx="8.5" ry="5.5" fill="#ff857a" />
+          <ellipse cx="88" cy="76" rx="8.5" ry="5.5" fill="#ff857a" />
+          <g class="mascot-eyes">
+            <circle cx="43" cy="66" r="7.5" fill="#141914" />
+            <circle cx="45.5" cy="63.5" r="2.6" fill="#ffffff" />
+            <circle cx="40.5" cy="68.5" r="1.2" fill="#ffffff" />
+            <circle cx="77" cy="66" r="7.5" fill="#141914" />
+            <circle cx="79.5" cy="63.5" r="2.6" fill="#ffffff" />
+            <circle cx="74.5" cy="68.5" r="1.2" fill="#ffffff" />
+          </g>
+          <ellipse cx="60" cy="73" rx="4.2" ry="3" fill="#141914" />
+          <path d="M53 80 Q 60 86 67 80" fill="none" stroke="#141914" stroke-width="3.5" stroke-linecap="round" />
+        </svg>
       </div>
     </div>
 
@@ -264,7 +294,7 @@
           <span class="cta-label">PLAY</span>
           <span class="play-arrow" aria-hidden="true">→</span>
         </button>
-        <p class="splash-version-line">v1.3.2</p>
+        <p class="splash-version-line">v1.3.3</p>
       </div>
     </div>
   </div>
