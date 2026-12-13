@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#ff4d1a" />
+  <title>bibo.run — Art Pack</title>
+  <link rel="icon" type="image/jpeg" href="./assets/art/bibo-app-icon.jpg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Space+Mono:wght@700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --paper: #f4eee2;
+      --paper-deep: #e7decb;
+      --ink: #141914;
+      --ink-soft: #434b42;
+      --blaze: #ff4d1a;
+      --gold: #f4b400;
+      --font-display: "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: "Space Mono", ui-monospace, monospace;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--font-display);
+      padding: max(20px, env(safe-area-inset-top)) 18px max(40px, env(safe-area-inset-bottom));
+    }
+    .wrap {
+      max-width: 960px;
+      margin: 0 auto;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      font-size: 30px;
+      font-weight: 800;
+      letter-spacing: -0.04em;
+    }
+    .stamp {
+      font-size: 16px;
+      padding: 3px 8px;
+      background: var(--blaze);
+      color: var(--paper);
+      border: 2.5px solid var(--ink);
+      border-radius: 8px;
+      box-shadow: 0 3px 0 var(--ink);
+      transform: rotate(-4deg);
+    }
+    .back-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 9px 14px;
+      background: var(--gold);
+      color: var(--ink);
+      text-decoration: none;
+      border: 2px solid var(--ink);
+      border-radius: 10px;
+      box-shadow: 0 3px 0 var(--ink);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .back-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--ink); }
+    .sub {
+      color: var(--ink-soft);
+      font-size: 15px;
+      font-weight: 700;
+      margin-bottom: 22px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 18px;
+    }
+    .card {
+      background: #fffdf8;
+      border: 3px solid var(--ink);
+      border-radius: 18px;
+      box-shadow: 0 6px 0 var(--ink);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .card a.img-wrap {
+      display: block;
+      background: var(--paper-deep);
+      border-bottom: 3px solid var(--ink);
+    }
+    .card img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+    .meta {
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .meta h2 {
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+    }
+    .dl {
+      padding: 5px 10px;
+      background: var(--paper);
+      color: var(--ink);
+      text-decoration: none;
+      border: 2px solid var(--ink);
+      border-radius: 8px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">BIBO<span class="stamp">.RUN</span></div>
+      <a class="back-btn" href="./index.html">← BACK TO GAME</a>
+    </header>
+    <p class="sub">Official Bibo Art Pack — tap any artwork to open full size.</p>
+
+    <main class="grid">
+      <article class="card">
+        <a class="img-wrap" href="./assets/art/bibo-hero-poster.jpg" target="_blank" rel="noopener">
+          <img src="./assets/art/bibo-hero-poster.jpg" alt="Bibo Hero Key Art Poster" loading="eager" />
+        </a>
+        <div class="meta">
+          <h2>Hero Trail Poster</h2>
+          <a class="dl" href="./assets/art/bibo-hero-poster.jpg" download>SAVE</a>
+        </div>
+      </article>
+
+      <article class="card">
+        <a class="img-wrap" href="./assets/art/bibo-app-icon.jpg" target="_blank" rel="noopener">
+          <img src="./assets/art/bibo-app-icon.jpg" alt="Bibo App Icon" loading="lazy" />
+        </a>
+        <div class="meta">
+          <h2>App Icon</h2>
+          <a class="dl" href="./assets/art/bibo-app-icon.jpg" download>SAVE</a>
+        </div>
+      </article>
+
+      <article class="card">
+        <a class="img-wrap" href="./assets/art/bibo-sticker-sheet.jpg" target="_blank" rel="noopener">
+          <img src="./assets/art/bibo-sticker-sheet.jpg" alt="Bibo 6-Pose Sticker Sheet" loading="lazy" />
+        </a>
+        <div class="meta">
+          <h2>6-Pose Sticker Sheet</h2>
+          <a class="dl" href="./assets/art/bibo-sticker-sheet.jpg" download>SAVE</a>
+        </div>
+      </article>
+
+      <article class="card">
+        <a class="img-wrap" href="./assets/art/bibo-duo-meetup.jpg" target="_blank" rel="noopener">
+          <img src="./assets/art/bibo-duo-meetup.jpg" alt="Bibo Duo Meetup Plaza" loading="lazy" />
+        </a>
+        <div class="meta">
+          <h2>Duo Meetup</h2>
+          <a class="dl" href="./assets/art/bibo-duo-meetup.jpg" download>SAVE</a>
+        </div>
+      </article>
+
+      <article class="card">
+        <a class="img-wrap" href="./assets/art/bibo-city-adventure.jpg" target="_blank" rel="noopener">
+          <img src="./assets/art/bibo-city-adventure.jpg" alt="Bibo City Street Adventure" loading="lazy" />
+        </a>
+        <div class="meta">
+          <h2>City Adventure Banner</h2>
+          <a class="dl" href="./assets/art/bibo-city-adventure.jpg" download>SAVE</a>
+        </div>
+      </article>
+
+      <article class="card">
+        <a class="img-wrap" href="./assets/art/bibo-victory-badge.jpg" target="_blank" rel="noopener">
+          <img src="./assets/art/bibo-victory-badge.jpg" alt="Bibo Victory Trophy Badge" loading="lazy" />
+        </a>
+        <div class="meta">
+          <h2>Quest Complete Trophy</h2>
+          <a class="dl" href="./assets/art/bibo-victory-badge.jpg" download>SAVE</a>
+        </div>
+      </article>
+    </main>
+  </div>
+</body>
+</html>

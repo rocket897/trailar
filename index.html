@@ -7,13 +7,19 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>bibo.run</title>
+  <meta property="og:title" content="bibo.run — Step outside. Follow Bibo." />
+  <meta property="og:description" content="Follow Bibo along glowing outdoor AR trails and meet other explorers." />
+  <meta property="og:image" content="./assets/art/bibo-city-adventure.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="icon" type="image/jpeg" href="./assets/art/bibo-app-icon.jpg" />
+  <link rel="apple-touch-icon" href="./assets/art/bibo-app-icon.jpg" />
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Space+Mono:wght@700&display=swap" rel="stylesheet" />
 
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css?v=21" />
+  <link rel="stylesheet" href="./styles.css?v=22" />
 
   <script type="importmap">
     {
@@ -136,6 +142,7 @@
     <!-- Quest Complete Modal -->
     <div id="victory-modal" class="modal-backdrop hidden">
       <div class="modal-card paper-card">
+        <img class="victory-art" src="./assets/art/bibo-victory-badge.jpg" alt="Bibo Quest Complete Trophy" />
         <div class="victory-stamp">CLEARED</div>
         <h2>QUEST COMPLETE</h2>
         <p id="victory-summary">Every orb on the trail collected.</p>
@@ -298,12 +305,8 @@
       </div>
 
       <div class="splash-hero">
-        <div class="trail-mark" aria-hidden="true">
-          <svg viewBox="0 0 72 72" width="66" height="66" fill="none">
-            <rect x="6" y="6" width="60" height="60" rx="16" fill="#ff4d1a" stroke="#141914" stroke-width="3.5" />
-            <path d="M36 16L52 50L36 42L20 50L36 16Z" fill="#f4eee2" stroke="#141914" stroke-width="3" stroke-linejoin="round" />
-            <circle cx="54" cy="18" r="6" fill="#f4b400" stroke="#141914" stroke-width="2.5" />
-          </svg>
+        <div class="trail-mark">
+          <img class="hero-icon-art" src="./assets/art/bibo-app-icon.jpg" alt="Bibo" width="76" height="76" />
         </div>
 
         <h1 class="game-title">
@@ -319,7 +322,10 @@
           <span class="cta-label">START RUN</span>
           <span class="play-arrow" aria-hidden="true">→</span>
         </button>
-        <p class="splash-version-line">v1.6.2</p>
+        <div class="splash-bottom-meta">
+          <span class="splash-version-line">v1.7.0</span>
+          <a class="art-pack-link" href="./art.html">ART PACK →</a>
+        </div>
       </div>
     </div>
   </div>

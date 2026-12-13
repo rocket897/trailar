@@ -71,6 +71,8 @@ BEGIN {
       ctype = "image/svg+xml"
     } else if (raw_path ~ /\.png$/) {
       ctype = "image/png"
+    } else if (raw_path ~ /\.jpe?g$/) {
+      ctype = "image/jpeg"
     }
 
     # Read entire file in byte mode (requires gawk -b)

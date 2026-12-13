@@ -6,5 +6,12 @@
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#f4eee2",
-  "theme_color": "#ff4d1a"
+  "theme_color": "#ff4d1a",
+  "icons": [
+    {
+      "src": "./assets/art/bibo-app-icon.jpg",
+      "sizes": "1024x1024",
+      "type": "image/jpeg"
+    }
+  ]
 }
