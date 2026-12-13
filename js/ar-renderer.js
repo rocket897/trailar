@@ -4,7 +4,8 @@
 // obstacle hazard rings, and pickup particle bursts in ENU world coordinates.
 
 import * as THREE from 'three';
-import { haversineDistance, latLngToLocalENU, offsetLatLng } from './geo.js';
+import { haversineDistance, latLngToLocalENU, offsetLatLng } from './geo.js?v=14';
+import { buildScultaAssets, cloneScultaTemplate, tintObject3D } from './sculta-assets.js?v=14';
 
 const DEG2RAD = Math.PI / 180;
 const EYE_HEIGHT = 1.65; // meters
@@ -115,8 +116,91 @@ export class ARRenderer {
 
     this.clock = new THREE.Clock();
     this.showBackdrop = true;
+    this.sculta = {};
+    this.scultaReady = false;
 
     window.addEventListener('resize', () => this.resize());
+    this._bootSculta();
+  }
+
+  /**
+   * Asynchronously compile Sculta WASM PBR GLB meshes and hot-swap them into the live 3D scene.
+   */
+  async _bootSculta() {
+    try {
+      const { templates, builtCount, totalCount, elapsedMs } = await buildScultaAssets();
+      this.sculta = templates;
+      this.scultaReady = builtCount > 0;
+      if (builtCount > 0) {
+        this._applyScultaMeshes(templates);
+        console.log(`[Sculta] Built ${builtCount}/${totalCount} PBR GLB meshes in ${elapsedMs}ms`);
+      }
+    } catch (err) {
+      console.warn('[Sculta] Falling back to procedural meshes:', err);
+    }
+  }
+
+  _replaceChildren(parent, newObj) {
+    while (parent.children.length > 0) {
+      parent.remove(parent.children[0]);
+    }
+    parent.add(newObj);
+  }
+
+  _applyScultaMeshes(t) {
+    // 1. Upgrade articulated Trail Buddy limbs, torso, and head while keeping all animation pivots!
+    const bd = this.buddy.userData;
+    if (bd) {
+      if (t.buddyTorso) this._replaceChildren(bd.torso, cloneScultaTemplate(t.buddyTorso));
+      if (t.buddyHead) this._replaceChildren(bd.head, cloneScultaTemplate(t.buddyHead));
+      if (t.buddyArm) {
+        this._replaceChildren(bd.leftArm, cloneScultaTemplate(t.buddyArm));
+        this._replaceChildren(bd.rightArm, cloneScultaTemplate(t.buddyArm));
+      }
+      if (t.buddyLeg) {
+        this._replaceChildren(bd.leftLeg, cloneScultaTemplate(t.buddyLeg));
+        this._replaceChildren(bd.rightLeg, cloneScultaTemplate(t.buddyLeg));
+      }
+    }
+
+    // 2. Upgrade floating 3D guide arrow
+    if (t.arrow) {
+      this._replaceChildren(this.arrowMesh, cloneScultaTemplate(t.arrow));
+    }
+
+    // 3. Upgrade final destination summit crown
+    if (t.crown && this.destinationBeacon.userData.crown) {
+      const oldCrown = this.destinationBeacon.userData.crown;
+      const scultaCrown = cloneScultaTemplate(t.crown);
+      scultaCrown.position.copy(oldCrown.position);
+      this.destinationBeacon.remove(oldCrown);
+      this.destinationBeacon.add(scultaCrown);
+      this.destinationBeacon.userData.crown = scultaCrown;
+    }
+
+    // 4. Upgrade any already-instantiated collectible orbs
+    if (t.orb) {
+      for (const holder of this.waypointMeshes) {
+        const oldOrb = holder.userData.orb;
+        const scultaOrb = cloneScultaTemplate(t.orb);
+        scultaOrb.position.copy(oldOrb.position);
+        holder.remove(oldOrb);
+        holder.add(scultaOrb);
+        holder.userData.orb = scultaOrb;
+      }
+    }
+
+    // 5. Upgrade existing obstacle bollards
+    if (t.obstacle) {
+      for (const group of this.obstacleMeshes) {
+        const ring = group.userData.ring;
+        while (group.children.length > 0) {
+          group.remove(group.children[0]);
+        }
+        group.add(cloneScultaTemplate(t.obstacle));
+        if (ring) group.add(ring);
+      }
+    }
   }
 
   get isXRActive() {
@@ -949,9 +1033,7 @@ export class ARRenderer {
       orb.rotation.y = elapsed * (isNext ? 2.2 : 1.1) + i;
 
       const color = isNext ? 0xff4d1a : isMilestone ? 0xf4b400 : 0x2155cd;
-      orb.material.color.setHex(color);
-      orb.material.emissive.setHex(color);
-      orb.material.emissiveIntensity = isNext ? 0.72 : 0.42;
+      tintObject3D(orb, color, isNext ? 0.65 : 0.35);
       ring.material.color.setHex(color);
       ring.material.opacity = isNext ? 0.9 : 0.45;
 
@@ -987,19 +1069,24 @@ export class ARRenderer {
 
   _createWaypointObject() {
     const group = new THREE.Group();
-    const orbMat = new THREE.MeshStandardMaterial({
-      color: 0x00f5d4,
-      emissive: 0x00f5d4,
-      emissiveIntensity: 0.7,
-      roughness: 0.2,
-      metalness: 0.35,
-    });
-    const orb = new THREE.Mesh(this.orbGeo, orbMat);
+    let orb;
+    if (this.sculta && this.sculta.orb) {
+      orb = cloneScultaTemplate(this.sculta.orb);
+    } else {
+      const orbMat = new THREE.MeshStandardMaterial({
+        color: 0xff4d1a,
+        emissive: 0xff4d1a,
+        emissiveIntensity: 0.65,
+        roughness: 0.2,
+        metalness: 0.35,
+      });
+      orb = new THREE.Mesh(this.orbGeo, orbMat);
+    }
     orb.position.y = 1.45;
     group.add(orb);
 
     const ringMat = new THREE.MeshBasicMaterial({
-      color: 0x00f5d4,
+      color: 0xff4d1a,
       transparent: true,
       opacity: 0.7,
       side: THREE.DoubleSide,
@@ -1122,18 +1209,12 @@ export class ARRenderer {
       this.arrowMesh.rotation.set(0, targetYaw, 0);
     }
 
-    const mat = this.arrowMesh.userData.material;
-    if (mat) {
-      if (obstacleStatus === 'stop') {
-        mat.color.setHex(0xff4d6d);
-        mat.emissive.setHex(0xc9184a);
-      } else if (obstacleStatus === 'steer-left' || obstacleStatus === 'steer-right') {
-        mat.color.setHex(0xffbe0b);
-        mat.emissive.setHex(0xfb8500);
-      } else {
-        mat.color.setHex(0xff4d1a);
-        mat.emissive.setHex(0xd9380b);
-      }
+    if (obstacleStatus === 'stop') {
+      tintObject3D(this.arrowMesh, 0xd92638, 0.75);
+    } else if (obstacleStatus === 'steer-left' || obstacleStatus === 'steer-right') {
+      tintObject3D(this.arrowMesh, 0xf4b400, 0.7);
+    } else {
+      tintObject3D(this.arrowMesh, 0xff4d1a, 0.55);
     }
   }
 
@@ -1151,26 +1232,31 @@ export class ARRenderer {
       let group = this.obstacleMeshes[i];
       if (!group) {
         group = new THREE.Group();
-        const cone = new THREE.Mesh(
-          new THREE.ConeGeometry(0.45, 1.1, 16),
-          new THREE.MeshStandardMaterial({
-            color: 0xff4d6d,
-            emissive: 0xc9184a,
-            emissiveIntensity: 0.7,
-          })
-        );
-        cone.position.y = 0.55;
+        let body;
+        if (this.sculta && this.sculta.obstacle) {
+          body = cloneScultaTemplate(this.sculta.obstacle);
+        } else {
+          body = new THREE.Mesh(
+            new THREE.ConeGeometry(0.45, 1.1, 16),
+            new THREE.MeshStandardMaterial({
+              color: 0xd92638,
+              emissive: 0x8f121e,
+              emissiveIntensity: 0.7,
+            })
+          );
+          body.position.y = 0.55;
+        }
         const ring = new THREE.Mesh(
           new THREE.RingGeometry(0.9, 1.35, 24).rotateX(-Math.PI / 2),
           new THREE.MeshBasicMaterial({
-            color: 0xff4d6d,
+            color: 0xd92638,
             transparent: true,
             opacity: 0.75,
             side: THREE.DoubleSide,
           })
         );
         ring.position.y = 0.06;
-        group.add(cone, ring);
+        group.add(body, ring);
         group.userData.ring = ring;
         this.obstacleGroup.add(group);
         this.obstacleMeshes.push(group);

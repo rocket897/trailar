@@ -20,7 +20,7 @@ import {
   searchPlace,
 } from './geo.js?v=12';
 import { SensorController } from './sensors.js?v=12';
-import { ARRenderer } from './ar-renderer.js?v=13';
+import { ARRenderer } from './ar-renderer.js?v=14';
 import { YoloObstacleDetector } from './yolo-detector.js';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=12';
 import {
