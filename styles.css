@@ -562,6 +562,12 @@ body.xr-active #camera-video {
   color: var(--ink-soft);
 }
 
+.splash-meta-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .art-pack-link {
   font-family: var(--font-mono);
   font-size: 11px;
@@ -569,11 +575,15 @@ body.xr-active #camera-video {
   letter-spacing: 0.06em;
   color: var(--ink);
   text-decoration: none;
-  padding: 3px 8px;
+  padding: 4px 9px;
   background: var(--paper-deep);
   border: 2px solid var(--ink);
-  border-radius: 6px;
+  border-radius: 7px;
   box-shadow: 0 2px 0 var(--ink);
+}
+
+.art-pack-link.blog-link {
+  background: var(--gold);
 }
 
 /* ==========================================================================
