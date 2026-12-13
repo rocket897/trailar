@@ -13,7 +13,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Space+Mono:wght@700&display=swap" rel="stylesheet" />
 
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css?v=19" />
+  <link rel="stylesheet" href="./styles.css?v=21" />
 
   <script type="importmap">
     {
@@ -174,23 +174,34 @@
         <ellipse cx="78" cy="645" rx="52" ry="30" transform="rotate(16 78 645)" />
       </g>
 
-      <!-- Winding vermilion trail across the map -->
+      <!-- Winding vermilion trail across the map (animated marching dashes + moving orb runner) -->
       <path
+        id="topo-trail-path"
         class="topo-trail-line"
         d="M 55 740 C 115 620, 315 605, 330 475 C 345 360, 95 365, 110 230 C 122 135, 265 130, 340 95"
         fill="none"
         stroke="#ff4d1a"
-        stroke-width="4"
+        stroke-width="4.5"
         stroke-linecap="round"
         stroke-dasharray="10 12"
       />
 
-      <!-- Plotted diamond orb waypoints on the map -->
+      <!-- Plotted diamond orb waypoints + live summit pulse -->
       <g stroke="#141914" stroke-width="2.5">
-        <polygon points="110,217 121,230 110,243 99,230" fill="#f4b400" />
-        <polygon points="330,462 341,475 330,488 319,475" fill="#f4b400" />
+        <polygon class="topo-diamond d1" points="110,217 121,230 110,243 99,230" fill="#f4b400" />
+        <polygon class="topo-diamond d2" points="330,462 341,475 330,488 319,475" fill="#f4b400" />
+        <circle class="topo-summit-ring" cx="340" cy="95" r="14" fill="none" stroke="#ff4d1a" stroke-width="2.5" />
         <circle cx="340" cy="95" r="9" fill="#ff4d1a" />
         <circle cx="340" cy="95" r="3.5" fill="#f4eee2" stroke="none" />
+      </g>
+
+      <!-- Tiny golden Bibo-orb gliding along the dotted trail path -->
+      <g>
+        <circle r="7.5" fill="#f4b400" stroke="#141914" stroke-width="2.5" />
+        <circle r="2.5" fill="#f4eee2" />
+        <animateMotion dur="5.2s" repeatCount="indefinite" rotate="auto">
+          <mpath href="#topo-trail-path" />
+        </animateMotion>
       </g>
     </svg>
 
@@ -308,7 +319,7 @@
           <span class="cta-label">PLAY</span>
           <span class="play-arrow" aria-hidden="true">→</span>
         </button>
-        <p class="splash-version-line">v1.6.0</p>
+        <p class="splash-version-line">v1.6.1</p>
       </div>
     </div>
   </div>

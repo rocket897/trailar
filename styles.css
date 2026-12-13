@@ -129,12 +129,38 @@ body.xr-active #camera-video {
 }
 
 .topo-trail-line {
-  animation: trailMarch 16s linear infinite;
+  animation: trailMarch 1.1s linear infinite;
 }
 
 @keyframes trailMarch {
-  from { stroke-dashoffset: 0; }
-  to { stroke-dashoffset: -220; }
+  from { stroke-dashoffset: 44; }
+  to { stroke-dashoffset: 0; }
+}
+
+.topo-diamond {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: diamondPulse 2.4s ease-in-out infinite;
+}
+
+.topo-diamond.d2 {
+  animation-delay: -1.2s;
+}
+
+@keyframes diamondPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.22); }
+}
+
+.topo-summit-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: summitPing 2.2s ease-out infinite;
+}
+
+@keyframes summitPing {
+  0% { transform: scale(0.7); opacity: 0.9; }
+  100% { transform: scale(1.9); opacity: 0; }
 }
 
 /* 2D Mascot Head Peeking Playfully From Screen Edges */
@@ -1083,8 +1109,4 @@ body.xr-active #camera-video {
   flex: 1;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .topo-trail-line {
-    animation: none;
-  }
-}
+
