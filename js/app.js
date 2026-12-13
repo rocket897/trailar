@@ -19,7 +19,7 @@ import {
   offsetLatLng,
   searchPlace,
 } from './geo.js';
-import { SensorController } from './sensors.js';
+import { SensorController } from './sensors.js?v=8';
 import { ARRenderer } from './ar-renderer.js';
 import { YoloObstacleDetector } from './yolo-detector.js';
 import {

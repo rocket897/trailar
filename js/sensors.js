@@ -30,12 +30,15 @@ export class SensorController {
 
     this.pitchDeg = -8; // Slight downward default angle to see ground trail well
 
-    // Step counter state (DeviceMotion pedometer + GPS distance fallback)
+    // Step counter state (band-pass DeviceMotion pedometer + anchored GPS fallback)
     this.steps = 0;
     this.hasStepMotion = false;
     this._lastMotionStepAt = 0;
-    this._gravityMag = 9.81;
+    this._lpGravity = null;
+    this._lpSignal = null;
     this._stepHigh = false;
+    this._stepValley = 0;
+    this._gpsStepAnchor = null;
     this._gpsStepAccumMeters = 0;
 
     // Fallback position before GPS lock
@@ -75,38 +78,29 @@ export class SensorController {
   async startLiveSensors() {
     const results = { camera: false, compass: false, gps: false };
 
-    // 1. iOS 13+ DeviceOrientation & DeviceMotion permissions (must run in user gesture)
-    if (
+    // 1. Request iOS 13+ DeviceOrientation & DeviceMotion permissions synchronously in same user gesture
+    const orientPermPromise =
       typeof DeviceOrientationEvent !== 'undefined' &&
       typeof DeviceOrientationEvent.requestPermission === 'function'
-    ) {
-      try {
-        const perm = await DeviceOrientationEvent.requestPermission();
-        if (perm === 'granted') {
-          this._attachOrientationListeners();
-          results.compass = true;
-        }
-      } catch {
-        // User denied or non-HTTPS
-      }
-    } else {
+        ? DeviceOrientationEvent.requestPermission().catch(() => 'denied')
+        : Promise.resolve('granted');
+
+    const motionPermPromise =
+      typeof DeviceMotionEvent !== 'undefined' &&
+      typeof DeviceMotionEvent.requestPermission === 'function'
+        ? DeviceMotionEvent.requestPermission().catch(() => 'denied')
+        : Promise.resolve('granted');
+
+    const [orientPerm, motionPerm] = await Promise.all([
+      orientPermPromise,
+      motionPermPromise,
+    ]);
+
+    if (orientPerm === 'granted') {
       this._attachOrientationListeners();
       results.compass = true;
     }
-
-    if (
-      typeof DeviceMotionEvent !== 'undefined' &&
-      typeof DeviceMotionEvent.requestPermission === 'function'
-    ) {
-      try {
-        const perm = await DeviceMotionEvent.requestPermission();
-        if (perm === 'granted') {
-          this._attachMotionListener();
-        }
-      } catch {
-        // User denied or non-HTTPS
-      }
-    } else {
+    if (motionPerm === 'granted') {
       this._attachMotionListener();
     }
 
@@ -177,8 +171,8 @@ export class SensorController {
         if (!this.livePos) {
           this.livePos = { lat: latitude, lng: longitude, accuracy };
           this.simPos = { lat: latitude, lng: longitude, accuracy: 4 };
+          this._gpsStepAnchor = { lat: latitude, lng: longitude };
         } else {
-          const prevPos = this.livePos;
           // Mild exponential smoothing to reduce GPS jitter while staying responsive
           const alpha = accuracy < 12 ? 0.55 : 0.35;
           this.livePos = {
@@ -187,17 +181,26 @@ export class SensorController {
             accuracy,
           };
 
-          // Fallback step counting from GPS walking distance if motion sensor isn't active
-          if (Date.now() - this._lastMotionStepAt > 2500 && accuracy <= 35) {
-            const moved = haversineDistance(prevPos, this.livePos);
-            if (moved >= 1.2 && moved <= 25) {
+          // Anchored GPS step fallback when motion sensor isn't firing steps
+          if (!this._gpsStepAnchor) {
+            this._gpsStepAnchor = { lat: this.livePos.lat, lng: this.livePos.lng };
+          } else if (Date.now() - this._lastMotionStepAt > 2500 && accuracy <= 40) {
+            const moved = haversineDistance(this._gpsStepAnchor, this.livePos);
+            if (moved >= 1.5 && moved <= 30) {
               this._gpsStepAccumMeters += moved;
+              this._gpsStepAnchor = { lat: this.livePos.lat, lng: this.livePos.lng };
               if (this._gpsStepAccumMeters >= 0.75) {
                 const added = Math.floor(this._gpsStepAccumMeters / 0.75);
                 this.steps += added;
                 this._gpsStepAccumMeters -= added * 0.75;
               }
+            } else if (moved > 30) {
+              // Ignore teleport/jump and re-anchor
+              this._gpsStepAnchor = { lat: this.livePos.lat, lng: this.livePos.lng };
             }
+          } else if (Date.now() - this._lastMotionStepAt <= 2500) {
+            // Keep anchor synced while accelerometer pedometer is actively counting
+            this._gpsStepAnchor = { lat: this.livePos.lat, lng: this.livePos.lng };
           }
         }
 
@@ -244,30 +247,51 @@ export class SensorController {
       accG &&
       typeof accG.x === 'number' &&
       typeof accG.y === 'number' &&
-      typeof accG.z === 'number'
+      typeof accG.z === 'number' &&
+      !Number.isNaN(accG.x)
     ) {
       const mag = Math.hypot(accG.x, accG.y, accG.z);
-      this._gravityMag = this._gravityMag * 0.92 + mag * 0.08;
-      dyn = mag - this._gravityMag;
+      if (this._lpGravity === null) {
+        this._lpGravity = mag;
+        this._lpSignal = mag;
+        return;
+      }
+      // Band-pass: slow gravity baseline (0.02) + smoothed walking signal (0.30)
+      this._lpGravity += (mag - this._lpGravity) * 0.02;
+      this._lpSignal += (mag - this._lpSignal) * 0.3;
+      dyn = this._lpSignal - this._lpGravity;
     } else if (
       acc &&
       typeof acc.x === 'number' &&
       typeof acc.y === 'number' &&
-      typeof acc.z === 'number'
+      typeof acc.z === 'number' &&
+      !Number.isNaN(acc.x)
     ) {
-      dyn = Math.hypot(acc.x, acc.y, acc.z);
+      const mag = Math.hypot(acc.x, acc.y, acc.z);
+      if (this._lpSignal === null) {
+        this._lpSignal = mag;
+        return;
+      }
+      this._lpSignal += (mag - this._lpSignal) * 0.3;
+      dyn = this._lpSignal;
     }
 
     if (dyn === null) return;
 
     const now = Date.now();
-    if (!this._stepHigh && dyn > 1.75 && now - this._lastMotionStepAt >= 330) {
-      this._stepHigh = true;
-      this._lastMotionStepAt = now;
-      this.hasStepMotion = true;
-      this.steps += 1;
-      this._emit();
-    } else if (this._stepHigh && dyn < 0.55) {
+    if (!this._stepHigh) {
+      if (dyn < this._stepValley) this._stepValley = dyn;
+      const crossed =
+        (dyn > 0.72 && this._stepValley < -0.22) || dyn > 1.2;
+      if (crossed && now - this._lastMotionStepAt >= 280) {
+        this._stepHigh = true;
+        this._lastMotionStepAt = now;
+        this._stepValley = 0;
+        this.hasStepMotion = true;
+        this.steps += 1;
+        this._emit();
+      }
+    } else if (dyn < 0.25) {
       this._stepHigh = false;
     }
   }
