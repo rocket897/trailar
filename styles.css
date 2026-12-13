@@ -137,6 +137,94 @@ body.xr-active #camera-video {
   to { stroke-dashoffset: -220; }
 }
 
+/* 2D Mascot Head Peeking Playfully From Screen Edges */
+.svg-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+.mascot-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.mascot-peek {
+  position: absolute;
+  will-change: transform;
+  filter: drop-shadow(0 5px 0 rgba(20, 25, 20, 0.22));
+}
+
+.mascot-peek svg {
+  display: block;
+}
+
+.mascot-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mascotBlink 4.2s ease-in-out infinite;
+}
+
+@keyframes mascotBlink {
+  0%, 44%, 48%, 100% { transform: scaleY(1); }
+  46% { transform: scaleY(0.12); }
+}
+
+/* 1) Peeks in from right edge -> curious wiggle -> ducks back out */
+.peek-right {
+  top: 22%;
+  right: 0;
+  transform: translate3d(115%, 0, 0) rotate(-26deg);
+  animation: peekFromRight 11.4s cubic-bezier(0.34, 1.4, 0.64, 1) infinite;
+}
+
+@keyframes peekFromRight {
+  0%, 3% { transform: translate3d(115%, 0, 0) rotate(-24deg); }
+  10% { transform: translate3d(20%, 0, 0) rotate(-32deg); }
+  15% { transform: translate3d(16%, -4px, 0) rotate(-24deg); }
+  20% { transform: translate3d(20%, 2px, 0) rotate(-34deg); }
+  25% { transform: translate3d(18%, 0, 0) rotate(-28deg); }
+  32%, 100% { transform: translate3d(115%, 0, 0) rotate(-22deg); }
+}
+
+/* 2) Peeks in from left edge -> curious wiggle -> ducks back out */
+.peek-left {
+  top: 60%;
+  left: 0;
+  transform: translate3d(-115%, 0, 0) rotate(26deg);
+  animation: peekFromLeft 11.4s cubic-bezier(0.34, 1.4, 0.64, 1) infinite;
+}
+
+@keyframes peekFromLeft {
+  0%, 35% { transform: translate3d(-115%, 0, 0) rotate(24deg); }
+  43% { transform: translate3d(-20%, 0, 0) rotate(32deg); }
+  48% { transform: translate3d(-16%, -4px, 0) rotate(24deg); }
+  53% { transform: translate3d(-20%, 2px, 0) rotate(34deg); }
+  58% { transform: translate3d(-18%, 0, 0) rotate(28deg); }
+  65%, 100% { transform: translate3d(-115%, 0, 0) rotate(22deg); }
+}
+
+/* 3) Peeks upside-down from top-right edge -> playful wiggle -> ducks back up */
+.peek-top {
+  top: 0;
+  right: 12%;
+  transform: translate3d(0, -118%, 0) rotate(172deg);
+  animation: peekFromTop 11.4s cubic-bezier(0.34, 1.4, 0.64, 1) infinite;
+}
+
+@keyframes peekFromTop {
+  0%, 68% { transform: translate3d(0, -118%, 0) rotate(172deg); }
+  76% { transform: translate3d(0, -24%, 0) rotate(164deg); }
+  81% { transform: translate3d(-4px, -20%, 0) rotate(176deg); }
+  86% { transform: translate3d(3px, -24%, 0) rotate(166deg); }
+  91% { transform: translate3d(0, -22%, 0) rotate(172deg); }
+  98%, 100% { transform: translate3d(0, -118%, 0) rotate(172deg); }
+}
+
 .splash-shell {
   position: relative;
   z-index: 2;
@@ -797,7 +885,14 @@ body.xr-active #camera-video {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .topo-trail-line {
+  .topo-trail-line,
+  .mascot-eyes,
+  .peek-right,
+  .peek-left,
+  .peek-top {
     animation: none;
+  }
+  .peek-right {
+    transform: translate3d(20%, 0, 0) rotate(-28deg);
   }
 }
