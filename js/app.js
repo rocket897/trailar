@@ -20,7 +20,7 @@ import {
   searchPlace,
 } from './geo.js?v=12';
 import { SensorController } from './sensors.js?v=12';
-import { ARRenderer } from './ar-renderer.js?v=12';
+import { ARRenderer } from './ar-renderer.js?v=13';
 import { YoloObstacleDetector } from './yolo-detector.js';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=12';
 import {
@@ -384,6 +384,7 @@ class TrailApp {
       }
 
       this.activeIndex = 0;
+      this.ar.resetTrailBuddy();
       this.showToast(`${this.waypoints.length} orbs ahead`);
     } finally {
       this.isRouting = false;
@@ -399,6 +400,7 @@ class TrailApp {
     this.activeIndex = 0;
     this.victoryShown = false;
     this.questStartSteps = this.sensors.steps;
+    this.ar.resetTrailBuddy();
     this.showToast(`${this.waypoints.length} orbs spawned nearby`);
   }
 
@@ -409,6 +411,7 @@ class TrailApp {
     this.activeIndex = 0;
     this.victoryShown = false;
     this.isAutoStarterQuest = false;
+    this.ar.resetTrailBuddy();
     this.showToast('Trail cleared');
   }
 
@@ -499,6 +502,7 @@ class TrailApp {
       this.reanchoredStarterToGps = true;
       this.rawCheckpoints = buildDemoTrail(this.sensors.position);
       this.waypoints = densifyRoute(this.rawCheckpoints, 16);
+      this.ar.resetTrailBuddy();
     }
   }
 
@@ -548,6 +552,7 @@ class TrailApp {
       const enu = latLngToLocalENU(burstOrigin, nextWp);
       const isFinal = this.activeIndex === this.waypoints.length - 1;
       this.ar.spawnCollectionBurst(enu.east, enu.north, isFinal ? 0xf4b400 : 0xff4d1a);
+      this.ar.triggerBuddyCelebrate();
 
       this.activeIndex++;
       this._popPill(this.dom.orbPill);

@@ -4,7 +4,7 @@
 // obstacle hazard rings, and pickup particle bursts in ENU world coordinates.
 
 import * as THREE from 'three';
-import { latLngToLocalENU, offsetLatLng } from './geo.js';
+import { haversineDistance, latLngToLocalENU, offsetLatLng } from './geo.js';
 
 const DEG2RAD = Math.PI / 180;
 const EYE_HEIGHT = 1.65; // meters
@@ -93,6 +93,20 @@ export class ARRenderer {
     this.destinationBeacon = this._createDestinationBeacon();
     this.destinationBeacon.visible = false;
     this.worldGroup.add(this.destinationBeacon);
+
+    // Animated 3D Trail Buddy character that walks ahead on the path & waits for you
+    this.buddy = this._createTrailBuddy();
+    this.buddy.visible = false;
+    this.worldGroup.add(this.buddy);
+    this.buddyState = {
+      pos: null,
+      wpIdx: 0,
+      mode: 'walk', // 'walk' | 'wait' | 'celebrate'
+      yaw: 0,
+      walkCycle: 0,
+      hopTimer: 0,
+      trailSig: '',
+    };
 
     // Subtle ground-lock scan reticle (shown briefly in WebXR when locking onto sidewalk)
     this.xrReticle = this._createXRReticle();
@@ -346,6 +360,339 @@ export class ARRenderer {
   }
 
   /**
+   * Stylized low-poly 3D Trail Buddy (Scout Fox/Explorer) in sunlit outdoor colors.
+   * Built facing +Z so Math.atan2(dx, dz) aims its face directly at any target.
+   */
+  _createTrailBuddy() {
+    const root = new THREE.Group();
+
+    const matBlaze = new THREE.MeshStandardMaterial({
+      color: 0xff4d1a,
+      emissive: 0x6b1a04,
+      emissiveIntensity: 0.25,
+      roughness: 0.45,
+      metalness: 0.08,
+    });
+    const matPaper = new THREE.MeshStandardMaterial({
+      color: 0xf4eee2,
+      emissive: 0x3b352a,
+      emissiveIntensity: 0.18,
+      roughness: 0.5,
+    });
+    const matInk = new THREE.MeshStandardMaterial({
+      color: 0x141914,
+      roughness: 0.6,
+    });
+    const matGold = new THREE.MeshStandardMaterial({
+      color: 0xf4b400,
+      emissive: 0x996d00,
+      emissiveIntensity: 0.35,
+      roughness: 0.3,
+      metalness: 0.25,
+    });
+
+    // Ground contact ring so buddy feels firmly planted on pavement
+    const groundRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.36, 0.5, 24).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({
+        color: 0xf4b400,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    groundRing.position.y = 0.04;
+    root.add(groundRing);
+
+    // Articulated rig (bounces & hops cleanly above groundRing)
+    const rig = new THREE.Group();
+    root.add(rig);
+
+    // Legs (pivoted at hips y = 0.46)
+    const makeLeg = (x) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(x, 0.46, 0);
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.075, 0.4, 10), matInk);
+      leg.position.y = -0.2;
+      const boot = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.11, 0.24), matBlaze);
+      boot.position.set(0, -0.4, 0.04);
+      pivot.add(leg, boot);
+      return pivot;
+    };
+    const leftLeg = makeLeg(-0.14);
+    const rightLeg = makeLeg(0.14);
+    rig.add(leftLeg, rightLeg);
+
+    // Torso (vermilion trail tunic + gold backpack)
+    const torso = new THREE.Group();
+    torso.position.y = 0.76;
+    const coat = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.54, 12), matBlaze);
+    torso.add(coat);
+
+    const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.065, 8, 16), matGold);
+    scarf.rotation.x = Math.PI / 2;
+    scarf.position.y = 0.25;
+    torso.add(scarf);
+
+    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.36, 0.18), matGold);
+    pack.position.set(0, 0.04, -0.26);
+    torso.add(pack);
+    rig.add(torso);
+
+    // Arms (pivoted at shoulders y = 0.96)
+    const makeArm = (x) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(x, 0.96, 0);
+      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.06, 0.36, 10), matPaper);
+      arm.position.y = -0.17;
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 10), matInk);
+      hand.position.y = -0.36;
+      pivot.add(arm, hand);
+      return pivot;
+    };
+    const leftArm = makeArm(-0.3);
+    const rightArm = makeArm(0.3);
+    rig.add(leftArm, rightArm);
+
+    // Head (stylized explorer head + cap visor + fox-like trail hood ears)
+    const head = new THREE.Group();
+    head.position.y = 1.24;
+
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.25, 14, 12), matPaper);
+    head.add(skull);
+
+    // Expressive dark-ink eyes on +Z face
+    const eyeGeo = new THREE.SphereGeometry(0.042, 8, 8);
+    const leftEye = new THREE.Mesh(eyeGeo, matInk);
+    leftEye.position.set(-0.09, 0.03, 0.22);
+    const rightEye = new THREE.Mesh(eyeGeo, matInk);
+    rightEye.position.set(0.09, 0.03, 0.22);
+    head.add(leftEye, rightEye);
+
+    // Trail cap dome & forward visor
+    const cap = new THREE.Mesh(
+      new THREE.SphereGeometry(0.265, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52),
+      matBlaze
+    );
+    cap.position.y = 0.02;
+    head.add(cap);
+
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.04, 0.2), matInk);
+    visor.position.set(0, 0.08, 0.24);
+    visor.rotation.x = 0.12;
+    head.add(visor);
+
+    // Cute pointed ears poking out of cap
+    const earGeo = new THREE.ConeGeometry(0.07, 0.18, 4);
+    const leftEar = new THREE.Mesh(earGeo, matBlaze);
+    leftEar.position.set(-0.17, 0.25, -0.02);
+    leftEar.rotation.z = 0.35;
+    const rightEar = new THREE.Mesh(earGeo, matBlaze);
+    rightEar.position.set(0.17, 0.25, -0.02);
+    rightEar.rotation.z = -0.35;
+    head.add(leftEar, rightEar);
+
+    rig.add(head);
+
+    // Floating sun-gold diamond indicator above head (pulses brightly while waiting for player!)
+    const marker = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), matGold);
+    marker.position.y = 1.88;
+    root.add(marker);
+
+    root.userData = { rig, leftLeg, rightLeg, leftArm, rightArm, head, torso, marker, groundRing };
+    return root;
+  }
+
+  /**
+   * Reset Trail Buddy position (called when a new trail starts or is cleared).
+   */
+  resetTrailBuddy() {
+    this.buddyState.pos = null;
+    this.buddyState.wpIdx = 0;
+    this.buddyState.mode = 'walk';
+    this.buddyState.hopTimer = 0;
+    this.buddyState.trailSig = '';
+    this.buddy.visible = false;
+  }
+
+  /**
+   * Trigger a celebratory jump/spin when the player collects an orb!
+   */
+  triggerBuddyCelebrate() {
+    this.buddyState.hopTimer = 0.65;
+  }
+
+  _updateTrailBuddy(playerPos, renderOriginPos, waypoints, activeIndex, dt, elapsed) {
+    const hasTrail =
+      playerPos && renderOriginPos && waypoints && waypoints.length > 0;
+    if (!hasTrail) {
+      this.buddy.visible = false;
+      this.buddyState.pos = null;
+      return;
+    }
+
+    const st = this.buddyState;
+    const lastIdx = waypoints.length - 1;
+    const trailSig = `${waypoints.length}:${waypoints[lastIdx].lat.toFixed(5)},${waypoints[lastIdx].lng.toFixed(5)}`;
+    const trailFinished = activeIndex >= waypoints.length;
+
+    // Spawn buddy ~4.5m ahead of player along the path on a new trail (or if very far away)
+    if (
+      !st.pos ||
+      st.trailSig !== trailSig ||
+      haversineDistance(playerPos, st.pos) > 45
+    ) {
+      st.trailSig = trailSig;
+      st.wpIdx = Math.min(activeIndex, lastIdx);
+      const firstTarget = waypoints[st.wpIdx];
+      const enu = latLngToLocalENU(playerPos, firstTarget);
+      const dist = Math.hypot(enu.east, enu.north);
+      const lead = Math.min(4.5, Math.max(2.0, dist * 0.45));
+      if (dist > 0.5) {
+        st.pos = offsetLatLng(
+          playerPos,
+          (enu.east / dist) * lead,
+          (enu.north / dist) * lead
+        );
+        st.yaw = Math.atan2(enu.east, -enu.north);
+      } else {
+        st.pos = offsetLatLng(playerPos, 0, 3.5);
+        st.yaw = Math.PI;
+      }
+      st.mode = 'walk';
+    }
+
+    if (st.wpIdx < activeIndex && activeIndex <= lastIdx) {
+      st.wpIdx = activeIndex;
+    }
+
+    const distToPlayer = haversineDistance(playerPos, st.pos);
+    const targetWp = waypoints[Math.min(st.wpIdx, lastIdx)];
+    const distToTarget = haversineDistance(st.pos, targetWp);
+
+    // Advance buddy to subsequent waypoint as it walks along the path
+    if (!trailFinished && distToTarget < 1.8 && st.wpIdx < lastIdx) {
+      st.wpIdx++;
+    }
+
+    const currentTarget = waypoints[Math.min(st.wpIdx, lastIdx)];
+    const atFinalGoal = st.wpIdx >= lastIdx && haversineDistance(st.pos, currentTarget) < 2.2;
+
+    // State transitions with clean hysteresis (walk ahead -> wait for player -> catch up -> resume!)
+    if (trailFinished) {
+      st.mode = 'celebrate';
+    } else if (atFinalGoal) {
+      st.mode = 'wait';
+    } else if (st.mode === 'walk' && distToPlayer > 11.0) {
+      st.mode = 'wait';
+    } else if (st.mode === 'wait' && distToPlayer < 7.2) {
+      st.mode = 'walk';
+      st.hopTimer = 0.42; // Happy hop when you catch up!
+    }
+
+    let desiredYaw = st.yaw;
+    let isMoving = false;
+
+    if (st.mode === 'walk') {
+      const toWp = latLngToLocalENU(st.pos, currentTarget);
+      const segDist = Math.hypot(toWp.east, toWp.north);
+      if (segDist > 0.3) {
+        // Pace comfortably ahead: brisk jog when player is close, relaxed stroll when further ahead
+        const speed = distToPlayer < 5.5 ? 2.4 : 1.55;
+        const step = Math.min(segDist, speed * dt);
+        st.pos = offsetLatLng(
+          st.pos,
+          (toWp.east / segDist) * step,
+          (toWp.north / segDist) * step
+        );
+        desiredYaw = Math.atan2(toWp.east, -toWp.north);
+        isMoving = true;
+      }
+    } else {
+      // Turn around to face the player while waiting or celebrating!
+      const toPlayer = latLngToLocalENU(st.pos, playerPos);
+      if (Math.hypot(toPlayer.east, toPlayer.north) > 0.2) {
+        desiredYaw = Math.atan2(toPlayer.east, -toPlayer.north);
+      }
+    }
+
+    // Smooth yaw turn
+    let yawDiff = Math.atan2(
+      Math.sin(desiredYaw - st.yaw),
+      Math.cos(desiredYaw - st.yaw)
+    );
+    st.yaw += yawDiff * Math.min(1, dt * 8.5);
+
+    // Position buddy in worldGroup (pinned to ground y = 0 -> real sidewalk in WebXR!)
+    const buddyEnu = latLngToLocalENU(renderOriginPos, st.pos);
+    this.buddy.visible = true;
+    this.buddy.position.set(buddyEnu.east, 0, -buddyEnu.north);
+    this.buddy.rotation.y = st.yaw;
+
+    // Gentle distance scaling so buddy stays easy to see from 5–25m away
+    const distScale = Math.min(1.65, Math.max(0.95, 0.95 + distToPlayer / 35));
+    this.buddy.scale.setScalar(distScale);
+
+    // Limb & body animations
+    const { rig, leftLeg, rightLeg, leftArm, rightArm, head, torso, marker, groundRing } =
+      this.buddy.userData;
+
+    if (st.hopTimer > 0) {
+      st.hopTimer = Math.max(0, st.hopTimer - dt);
+    }
+    const hopLift = st.hopTimer > 0 ? Math.sin((st.hopTimer / 0.65) * Math.PI) * 0.42 : 0;
+
+    if (isMoving) {
+      st.walkCycle += dt * 9.5;
+      const swing = Math.sin(st.walkCycle) * 0.68;
+      leftLeg.rotation.x = swing;
+      rightLeg.rotation.x = -swing;
+      leftArm.rotation.x = -swing * 0.85;
+      rightArm.rotation.x = swing * 0.85;
+      leftArm.rotation.z = -0.08;
+      rightArm.rotation.z = 0.08;
+      rig.position.y = Math.abs(Math.sin(st.walkCycle)) * 0.09 + hopLift;
+      torso.rotation.z = Math.sin(st.walkCycle) * 0.05;
+      head.rotation.y = Math.sin(st.walkCycle * 0.5) * 0.08;
+      head.rotation.x = -0.04;
+      marker.scale.setScalar(0.85);
+      groundRing.scale.setScalar(1);
+    } else if (st.mode === 'wait') {
+      // Idle bounce + friendly raised wave to beckon player forward!
+      leftLeg.rotation.x *= 0.82;
+      rightLeg.rotation.x *= 0.82;
+      leftArm.rotation.x *= 0.82;
+      leftArm.rotation.z = -0.14;
+      rightArm.rotation.x = -0.2;
+      rightArm.rotation.z = 2.45 + Math.sin(elapsed * 8.0) * 0.42;
+      rig.position.y = Math.abs(Math.sin(elapsed * 3.4)) * 0.07 + hopLift;
+      torso.rotation.z = Math.sin(elapsed * 4.0) * 0.04;
+      head.rotation.y = Math.sin(elapsed * 2.2) * 0.15;
+      head.rotation.x = 0.06;
+      const pulse = 1.05 + Math.sin(elapsed * 5.5) * 0.25;
+      marker.scale.setScalar(pulse);
+      groundRing.scale.setScalar(1 + Math.sin(elapsed * 4.5) * 0.16);
+    } else {
+      // Celebrate mode at trail finish: double-arm cheer & jump!
+      leftLeg.rotation.x = 0;
+      rightLeg.rotation.x = 0;
+      leftArm.rotation.x = 0;
+      rightArm.rotation.x = 0;
+      leftArm.rotation.z = -2.55 - Math.sin(elapsed * 9) * 0.25;
+      rightArm.rotation.z = 2.55 + Math.sin(elapsed * 9) * 0.25;
+      rig.position.y = Math.abs(Math.sin(elapsed * 5.2)) * 0.28 + hopLift;
+      torso.rotation.z = 0;
+      head.rotation.y = Math.sin(elapsed * 3.5) * 0.2;
+      marker.scale.setScalar(1.3);
+      groundRing.scale.setScalar(1.15 + Math.sin(elapsed * 6) * 0.15);
+    }
+
+    marker.position.y = 1.9 + Math.sin(elapsed * 3.8) * 0.1 + hopLift;
+    marker.rotation.y = elapsed * 2.6;
+  }
+
+  /**
    * Spawn a celebratory particle burst when the player collects a waypoint!
    */
   spawnCollectionBurst(east, north, colorHex = 0x00f5d4) {
@@ -488,9 +835,17 @@ export class ARRenderer {
       }
     }
 
-    // Update active breadcrumbs, trail chevrons, guide arrow, obstacles, and bursts
+    // Update active breadcrumbs, trail chevrons, animated Trail Buddy, guide arrow, obstacles, and bursts
     this._updateWaypoints(renderOriginPos, waypoints, activeIndex, elapsed);
     this._updateTrailChevrons(renderOriginPos, waypoints, activeIndex, elapsed);
+    this._updateTrailBuddy(
+      this.xrLastEffectivePos || playerPos,
+      renderOriginPos,
+      waypoints,
+      activeIndex,
+      dt,
+      elapsed
+    );
     this._updateGuideArrow(
       this.xrLastEffectivePos || playerPos,
       effectiveHeadingDeg,
