@@ -20,9 +20,9 @@ import {
   searchPlace,
 } from './geo.js?v=19';
 import { SensorController } from './sensors.js?v=19';
-import { ARRenderer } from './ar-renderer.js?v=34';
+import { ARRenderer } from './ar-renderer.js?v=39';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
-import { DuoMatchmaker } from './duo-match.js?v=27';
+import { DuoMatchmaker, SQUAD_COLORS } from './duo-match.js?v=39';
 import {
   addProgress,
   countClaimable,
@@ -30,14 +30,24 @@ import {
   getNanoBananaSprite,
   loadMarketArtwork,
   loadProfile,
-} from './wardrobe.js?v=34';
+} from './wardrobe.js?v=38';
 import {
+  playBeaconChord,
   playBreadcrumbChime,
   playMascotBoop,
+  playPetSqueak,
   playRerouteChime,
   playVictoryFanfare,
   unlockAudio,
-} from './sound.js?v=19';
+} from './sound.js?v=38';
+import {
+  discoverEgg,
+  hasClaimedBeaconToday,
+  initGlobalEasterEggs,
+  launchBiboParade,
+  markBeaconClaimedToday,
+  openSecretFieldTape,
+} from './easter-eggs.js?v=38';
 
 const COLLECT_RADIUS_METERS = 11; // Geofence radius to collect an orb/waypoint
 const OFF_ROUTE_THRESHOLD_METERS = 28; // Auto-reroute distance in walking-route mode
@@ -68,7 +78,8 @@ class TrailApp {
     this.ar = new ARRenderer(this.dom.canvas);
     this.ar.onPartnerFound = (partner) => {
       playBreadcrumbChime();
-      this.showToast(`Orange Bibo found ${partner?.name || 'Blue Bibo'} ahead!`);
+      const targetNum = partner?.targetNumber || this.duo.nextBiboNumber;
+      this.showToast(`Bibo spotted Bibo #${targetNum} (${partner?.name || 'Explorer'}) ahead!`);
     };
     this.opticalFlow = new OpticalFlowStabilizer(64, 48);
     this.duo = new DuoMatchmaker({
@@ -76,8 +87,15 @@ class TrailApp {
       onMatched: (match) => this._onDuoMatched(match),
       onPartnerState: (partner, mode) => this._onDuoPartnerState(partner, mode),
       onPartnerWave: (wave) => this._onDuoPartnerWave(wave),
-      onPartnerLeft: (name) => this._onDuoPartnerLeft(name),
+      onPartnerLeft: (name, info) => this._onDuoPartnerLeft(name, info),
+      onSquadChange: () => this._onDuoStatus(this.duo.status, this.duo.partner, this.duo.mode),
+      onSquadMeetup: ({ member, squadSize, nextBiboNumber }) => {
+        if (!this.duoMeetupCelebrated) {
+          this._playSquadJoinCelebration(member, squadSize, nextBiboNumber);
+        }
+      },
     });
+    this.demoSquadFollowers = [];
     this.duoMeetupCelebrated = false;
     this.duoRouteTarget = null;
     this._lastDuoRouteAt = 0;
@@ -106,8 +124,19 @@ class TrailApp {
 
     this._lastFrameTime = performance.now();
     this._toastTimer = null;
+    this._arBoopCount = 0;
 
     this._bindEvents();
+    this._bindTitleEasterEggs();
+    initGlobalEasterEggs({
+      page: 'home',
+      isMegaChonk: () => Boolean(this.ar && this.ar.easterState.megaChonk),
+      onMegaChonkToggle: () => {
+        const next = this.ar.setMegaChonkMode(!this.ar.easterState.megaChonk);
+        this.showToast(next ? 'MEGA CHONK AR MODE ON!' : 'Bibo back to regular chonk!');
+        return next;
+      },
+    });
     this._initPcNotice();
     this._refreshMarketBadge();
     this._syncTitleScreenBibo();
@@ -179,6 +208,12 @@ class TrailApp {
       marketBadge: $('market-badge'),
       pcMobileNotice: $('pc-mobile-notice'),
       btnCopyMobileLink: $('btn-copy-mobile-link'),
+      topoSummitBeacon: $('topo-summit-beacon'),
+      splashFieldTag: $('splash-field-tag'),
+      splashVersionLine: $('splash-version-line'),
+      heroTrailMark: $('hero-trail-mark'),
+      secretBluePeek: $('secret-blue-peek'),
+      secretBlueCanvas: $('secret-blue-canvas'),
     };
   }
 
@@ -280,16 +315,20 @@ class TrailApp {
       });
     });
 
-    // Tap Duo pill to wave at your matched partner!
+    // Tap Duo/Squad pill to wave at your matched Bibo or squad!
     this.dom.duoPill.addEventListener('click', () => {
       unlockAudio();
-      if (this.duo.status === 'matched') {
+      if (this.duo.status === 'matched' || this.duo.squadSize > 1) {
         this.duo.sendWave();
         playMascotBoop(2);
         this._popPill(this.dom.duoPill);
-        this.showToast(`Waved at ${this.duo.partner?.name || 'Partner'}!`);
+        if (this.duo.status === 'matched' && this.duo.partner) {
+          this.showToast(`Waved at Bibo #${this.duo.nextBiboNumber} (${this.duo.partner.name})!`);
+        } else {
+          this.showToast(`Squad ×${this.duo.squadSize} waved! Looking for Bibo #${this.duo.nextBiboNumber}…`);
+        }
       } else {
-        this.showToast('Looking for another live Explorer…');
+        this.showToast(`Looking for Bibo #${this.duo.nextBiboNumber} to meet up with…`);
       }
     });
 
@@ -300,11 +339,14 @@ class TrailApp {
       if (e.target === this.dom.destModal) this.setDestModalOpen(false);
     });
 
-    // Place search
+    // Place search (also intercepts secret lore coordinates!)
     this.dom.searchForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const q = this.dom.searchInput.value.trim();
       if (!q) return;
+      if (this._trySecretSearchCode(q)) {
+        return;
+      }
       this.dom.searchResults.innerHTML = '<div class="search-result-item">Searching…</div>';
       this.dom.searchResults.classList.remove('hidden');
       try {
@@ -365,20 +407,38 @@ class TrailApp {
     // Victory modal buttons
     this.dom.btnVictoryNew.addEventListener('click', () => {
       this.dom.victoryModal.classList.add('hidden');
-      this.spawnDemoTrail();
+      this.duoMeetupCelebrated = false;
+      this.ar.clearDuoMeetup();
+      if (this.duo.status !== 'offline') {
+        this.duo.searchForNextBibo();
+      }
+      if (this.duo.status === 'matched' && this.duo.partner) {
+        this._routeToPartner(this.duo.partner, { force: true });
+      } else {
+        this.spawnDemoTrail();
+      }
     });
     this.dom.btnVictoryClose.addEventListener('click', () => {
       this.dom.victoryModal.classList.add('hidden');
+      this.ar.clearDuoMeetup();
     });
 
-    // Touch/mouse drag on AR stage to calibrate heading or look around without compass
+    // Touch/mouse drag on AR stage to calibrate heading + short tap to boop Bibo or Pet in AR!
     let dragging = false;
     let lastX = 0;
     let lastY = 0;
+    let downX = 0;
+    let downY = 0;
+    let downAt = 0;
+    let movedDist = 0;
     this.dom.stage.addEventListener('pointerdown', (e) => {
       dragging = true;
       lastX = e.clientX;
       lastY = e.clientY;
+      downX = e.clientX;
+      downY = e.clientY;
+      downAt = performance.now();
+      movedDist = 0;
     });
     window.addEventListener('pointermove', (e) => {
       if (!dragging) return;
@@ -386,10 +446,22 @@ class TrailApp {
       const dy = e.clientY - lastY;
       lastX = e.clientX;
       lastY = e.clientY;
+      movedDist += Math.hypot(dx, dy);
       this.sensors.adjustHeadingByDrag(-dx * 0.35, dy * 0.2);
     });
-    window.addEventListener('pointerup', () => {
+    window.addEventListener('pointerup', (e) => {
+      if (!dragging) return;
       dragging = false;
+      const tapElapsed = performance.now() - downAt;
+      const netDist = Math.hypot(e.clientX - downX, e.clientY - downY);
+      if (
+        movedDist < 12 &&
+        netDist < 12 &&
+        tapElapsed < 340 &&
+        this.dom.splash.classList.contains('hidden')
+      ) {
+        this._handleArStageTap(e.clientX, e.clientY);
+      }
     });
   }
 
@@ -433,14 +505,396 @@ class TrailApp {
     loadMarketArtwork().then(() => {
       const heroCanvas = document.getElementById('hero-bibo-canvas');
       if (heroCanvas) this._drawTitleBiboToCanvas(heroCanvas, { cheer: false });
-      document.querySelectorAll('.mascot-art').forEach((c) => {
+      document.querySelectorAll('.mascot-peek:not(#secret-blue-peek) .mascot-art').forEach((c) => {
         this._drawTitleBiboToCanvas(c, { cheer: false });
       });
     });
   }
 
+  _drawSecretBlueBibo(canvas) {
+    if (!canvas || canvas.dataset.drawn === '1') return;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const cellW = Math.floor(img.naturalWidth / 2);
+      const cellH = Math.floor(img.naturalHeight / 2);
+      const tmp = document.createElement('canvas');
+      tmp.width = cellW;
+      tmp.height = cellH;
+      const tctx = tmp.getContext('2d', { willReadFrequently: true });
+      // Bottom-left quadrant = waving Blue Bibo!
+      tctx.drawImage(img, 0, cellH, cellW, cellH, 0, 0, cellW, cellH);
+      const id = tctx.getImageData(0, 0, cellW, cellH);
+      const d = id.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const r = d[i];
+        const g = d[i + 1];
+        const b = d[i + 2];
+        const rbMax = r > b ? r : b;
+        const greenExcess = g - rbMax;
+        if (greenExcess > 55 && g > 110) {
+          d[i + 3] = 0;
+        } else if (greenExcess > 18 && g > 75) {
+          const t = (greenExcess - 18) / 37;
+          d[i + 3] = Math.round(255 * (1 - t));
+          d[i + 1] = Math.min(g, rbMax + 6);
+        }
+      }
+      tctx.putImageData(id, 0, 0);
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(tmp, 8, 8, canvas.width - 16, canvas.height - 16);
+      canvas.dataset.drawn = '1';
+    };
+    img.src = './assets/art/bibo-partner-sprites.jpg';
+  }
+
+  _spawnTitleBubble(x, y, text, mega = false) {
+    if (!this.dom.mascotFxLayer) return;
+    const bx = Math.max(82, Math.min(window.innerWidth - 82, x));
+    const by = Math.max(76, Math.min(window.innerHeight - 90, y));
+    const bubble = document.createElement('div');
+    bubble.className = `boop-bubble${mega ? ' mega' : ''}`;
+    bubble.style.left = `${bx}px`;
+    bubble.style.top = `${by}px`;
+    bubble.textContent = text;
+    this.dom.mascotFxLayer.appendChild(bubble);
+    setTimeout(() => bubble.remove(), 1100);
+  }
+
+  _spawnTitleConfetti(x, y, count = 16) {
+    if (!this.dom.mascotFxLayer) return;
+    const colors = ['#ff4d1a', '#f4b400', '#f4eee2', '#1f6e43', '#2155cd'];
+    for (let i = 0; i < count; i++) {
+      const piece = document.createElement('div');
+      piece.className = 'boop-confetti';
+      const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+      const dist = 65 + Math.random() * 95;
+      piece.style.left = `${x}px`;
+      piece.style.top = `${y}px`;
+      piece.style.background = colors[i % colors.length];
+      piece.style.setProperty('--dx', `${Math.round(Math.cos(angle) * dist)}px`);
+      piece.style.setProperty('--dy', `${Math.round(Math.sin(angle) * dist)}px`);
+      piece.style.setProperty('--rot', `${Math.round((Math.random() - 0.5) * 540)}deg`);
+      this.dom.mascotFxLayer.appendChild(piece);
+      setTimeout(() => piece.remove(), 880);
+    }
+  }
+
+  _bindTitleEasterEggs() {
+    // 1) Hero Bibo Badge 5-tap -> Golden Beacon Overdrive + Secret Blue Bibo Cameo!
+    if (this.dom.heroTrailMark) {
+      let heroTaps = 0;
+      let heroReset = null;
+      const heroQuips = ['HEY!', 'READY TO WALK?', "THAT'S MY SCARF!", 'ONE MORE…', 'GOLDEN OVERDRIVE!!'];
+      this.dom.heroTrailMark.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        unlockAudio();
+        heroTaps += 1;
+        clearTimeout(heroReset);
+        heroReset = setTimeout(() => {
+          heroTaps = 0;
+        }, 2200);
+
+        playMascotBoop(heroTaps);
+        this.dom.heroTrailMark.classList.remove('hero-hop');
+        void this.dom.heroTrailMark.offsetWidth;
+        this.dom.heroTrailMark.classList.add('hero-hop');
+
+        const heroCanvas = document.getElementById('hero-bibo-canvas');
+        if (heroCanvas) {
+          this._drawTitleBiboToCanvas(heroCanvas, { cheer: true });
+          clearTimeout(heroCanvas._cheerTimer);
+          heroCanvas._cheerTimer = setTimeout(() => {
+            this._drawTitleBiboToCanvas(heroCanvas, { cheer: false });
+          }, 720);
+        }
+
+        const rect = this.dom.heroTrailMark.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const idx = Math.min(heroQuips.length - 1, heroTaps - 1);
+        this._spawnTitleBubble(cx, cy - 28, heroQuips[idx], heroTaps >= 5);
+        this._spawnTitleConfetti(cx, cy, heroTaps >= 5 ? 26 : 8);
+
+        if (heroTaps >= 5) {
+          heroTaps = 0;
+          this.dom.splash.classList.add('golden-overdrive');
+          if (this.dom.secretBluePeek && this.dom.secretBlueCanvas) {
+            this._drawSecretBlueBibo(this.dom.secretBlueCanvas);
+            this.dom.secretBluePeek.classList.remove('hidden', 'active');
+            void this.dom.secretBluePeek.offsetWidth;
+            this.dom.secretBluePeek.classList.add('active');
+            setTimeout(() => {
+              this._spawnTitleBubble(window.innerWidth * 0.5, window.innerHeight - 135, 'BLUE BIBO: YOU FOUND ME!!', true);
+            }, 650);
+            setTimeout(() => {
+              this.dom.secretBluePeek.classList.add('hidden');
+              this.dom.secretBluePeek.classList.remove('active');
+            }, 5700);
+          }
+          discoverEgg('hero-overdrive', {
+            message: 'GOLDEN BEACON OVERDRIVE! Blue Bibo waved from the bay!',
+          });
+        }
+      });
+    }
+
+    // Clicking the secret Blue Bibo while it's peeking gives an extra High Five!
+    if (this.dom.secretBluePeek) {
+      this.dom.secretBluePeek.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        unlockAudio();
+        playVictoryFanfare();
+        this._spawnTitleBubble(e.clientX, e.clientY - 24, 'HIGH FIVE!! 💙', true);
+        this._spawnTitleConfetti(e.clientX, e.clientY, 24);
+      });
+    }
+
+    // 2) Pulsing Summit Beacon on the Topo Map -> Golden Shockwave + 1 Bonus Orb per day!
+    if (this.dom.topoSummitBeacon) {
+      this.dom.topoSummitBeacon.addEventListener('click', (e) => {
+        e.stopPropagation();
+        unlockAudio();
+        playBeaconChord();
+
+        const wave = document.createElement('div');
+        wave.className = 'summit-shockwave';
+        wave.style.left = `${e.clientX}px`;
+        wave.style.top = `${e.clientY}px`;
+        document.body.appendChild(wave);
+        setTimeout(() => wave.remove(), 900);
+
+        this._spawnTitleConfetti(e.clientX, e.clientY, 20);
+
+        if (!hasClaimedBeaconToday()) {
+          markBeaconClaimedToday();
+          addProgress({ orbs: 1 });
+          this._refreshMarketBadge();
+          this._spawnTitleBubble(e.clientX, e.clientY + 18, 'BEACON +1 ORB!!', true);
+          discoverEgg('summit-beacon', {
+            message: 'Summit Beacon Signal locked! +1 bonus Orb added to your Market!',
+            playSound: false,
+          });
+        } else {
+          this._spawnTitleBubble(e.clientX, e.clientY + 18, 'BEACON 1/6 ACTIVE!', false);
+          discoverEgg('summit-beacon', {
+            message: 'Summit Beacon Signal humming across the bay! (Daily orb already claimed)',
+            playSound: false,
+          });
+        }
+      });
+    }
+
+    // 3) Top-left BIBO.RUN tag 5-tap -> Mobile-friendly Bibo Parade trigger!
+    if (this.dom.splashFieldTag) {
+      let tagTaps = 0;
+      let tagTimer = null;
+      this.dom.splashFieldTag.addEventListener('click', (e) => {
+        unlockAudio();
+        tagTaps += 1;
+        clearTimeout(tagTimer);
+        tagTimer = setTimeout(() => {
+          tagTaps = 0;
+        }, 1600);
+        this._popPill(this.dom.splashFieldTag);
+        playMascotBoop(tagTaps);
+        if (tagTaps >= 5) {
+          tagTaps = 0;
+          launchBiboParade();
+          discoverEgg('bibo-parade', {
+            message: 'The 432M Bibo Parade marches across your screen!',
+            playSound: false,
+          });
+        } else if (tagTaps >= 3) {
+          this._spawnTitleBubble(e.clientX + 40, e.clientY + 26, `${5 - tagTaps} MORE FOR PARADE…`, false);
+        }
+      });
+    }
+
+    // 4) Version line 7-tap (Android Dev style!) -> Opens Secret Field Tape!
+    if (this.dom.splashVersionLine) {
+      let verTaps = 0;
+      let verTimer = null;
+      this.dom.splashVersionLine.addEventListener('click', (e) => {
+        unlockAudio();
+        verTaps += 1;
+        clearTimeout(verTimer);
+        verTimer = setTimeout(() => {
+          verTaps = 0;
+        }, 2000);
+        if (verTaps >= 7) {
+          verTaps = 0;
+          discoverEgg('secret-field-tape', {
+            message: 'Unlocked the Secret Field Tape & Pocket Soundboard!',
+          });
+          openSecretFieldTape();
+        } else if (verTaps >= 4) {
+          playBreadcrumbChime();
+          this._spawnTitleBubble(
+            e.clientX + 35,
+            e.clientY - 26,
+            `${7 - verTaps} TAPS TO FIELD TAPE…`,
+            false
+          );
+        }
+      });
+    }
+  }
+
+  _trySecretSearchCode(rawQuery) {
+    const q = rawQuery.trim().toLowerCase();
+    const finish = (toastMsg, eggMsg) => {
+      this.dom.searchInput.value = '';
+      this.dom.searchResults.classList.add('hidden');
+      this.setDestModalOpen(false);
+      this.showToast(toastMsg);
+      discoverEgg('secret-coords', { message: eggMsg, playSound: false });
+    };
+
+    if (/^(mega\s*chonk|chonk|chonky|bibo)$/.test(q)) {
+      const next = this.ar.setMegaChonkMode(!this.ar.easterState.megaChonk);
+      playMascotBoop(5);
+      finish(
+        next ? 'MEGA CHONK AR MODE! Bibo grew 1.8× fluffier!' : 'Bibo returned to normal size!',
+        next ? 'Secret code "chonk" activated Mega Chonk AR Mode!' : 'Mega Chonk toggled off!'
+      );
+      return true;
+    }
+
+    if (/^(beacon|phantom beacon|six beacons|shrine|harbor)$/.test(q)) {
+      playBeaconChord();
+      this.spawnDemoTrail();
+      this._spawnMeetupHudConfetti();
+      finish(
+        'PHANTOM BEACON TRAIL · 1/6 SIGNAL LOCKED!',
+        'Secret code "beacon" spawned a Phantom Beacon Trail!'
+      );
+      return true;
+    }
+
+    if (/^(kenji|grandpa kenji|sunrise|6:30)$/.test(q)) {
+      const next = !this.ar.easterState.sunrisePace;
+      this.ar.setSunrisePace(next);
+      playBeaconChord();
+      finish(
+        next
+          ? "Grandpa Kenji's 6:30 AM Club! Bibo will wait extra patiently."
+          : 'Back to normal explorer pace!',
+        'Secret code "kenji" activated Cozy 6:30 AM Sunrise Pace!'
+      );
+      return true;
+    }
+
+    if (/^(432|432m|party|confetti|world tour)$/.test(q)) {
+      playVictoryFanfare();
+      this.ar.triggerPartyBurst();
+      this._spawnMeetupHudConfetti();
+      finish(
+        '432M WORLD TOUR PARTY! Thanks for walking with Bibo!',
+        'Secret code "432" triggered the 432M World Tour Party!'
+      );
+      return true;
+    }
+
+    if (/^(blue bibo|maya|aarav|high five|duo)$/.test(q)) {
+      playVictoryFanfare();
+      this.ar.triggerBuddyCelebrate();
+      this._spawnMeetupHudConfetti();
+      finish(
+        'Maya & Aarav met under a Golden Beacon — Blue Bibo sends a High Five!',
+        'Secret code "blue bibo" sent a Duo High Five across the map!'
+      );
+      return true;
+    }
+
+    if (/^(squad|conga|chain|trio|more bibos)$/.test(q)) {
+      const nextNum = this._getTotalSquadSize() + 1;
+      const colorHex = SQUAD_COLORS[(nextNum - 1) % SQUAD_COLORS.length];
+      this.demoSquadFollowers.push({
+        id: `demo-bibo-${nextNum}`,
+        name: `BIBO #${nextNum}`,
+        order: nextNum,
+        colorHex,
+      });
+      playVictoryFanfare();
+      this.ar.triggerBuddyCelebrate();
+      this._spawnMeetupHudConfetti();
+      this._onDuoStatus(this.duo.status, this.duo.partner, this.duo.mode);
+      finish(
+        `SQUAD ×${nextNum}! Bibo #${nextNum} joined your marching AR squad!`,
+        `Secret code "squad" added Bibo #${nextNum} to your marching formation!`
+      );
+      return true;
+    }
+
+    return false;
+  }
+
+  _spawnHudBubble(x, y, text, mega = false) {
+    if (!this.dom.hudFxLayer) return;
+    const bx = Math.max(82, Math.min(window.innerWidth - 82, x));
+    const by = Math.max(92, Math.min(window.innerHeight - 100, y));
+    const bubble = document.createElement('div');
+    bubble.className = `boop-bubble${mega ? ' mega' : ''}`;
+    bubble.style.left = `${bx}px`;
+    bubble.style.top = `${by}px`;
+    bubble.textContent = text;
+    this.dom.hudFxLayer.appendChild(bubble);
+    setTimeout(() => bubble.remove(), 1100);
+  }
+
+  _handleArStageTap(clientX, clientY) {
+    const hit = this.ar.hitTestBuddyTap(clientX, clientY);
+    if (!hit) return;
+
+    unlockAudio();
+    if (hit.target === 'buddy') {
+      this._arBoopCount += 1;
+      addProgress({ boops: 1 });
+      const isMega = this._arBoopCount % 5 === 0;
+      playMascotBoop(this._arBoopCount);
+      this.ar.triggerBuddyArBoop(isMega);
+      const quips = ['FIELD BOOP!', 'FOLLOW ME!', 'ORB AHEAD!', 'TICKLES!!', 'AR MEGA CHONK!!'];
+      const msg = isMega ? 'AR MEGA CHONK!!' : quips[(this._arBoopCount - 1) % 4];
+      this._spawnHudBubble(hit.sx, hit.sy - 36, msg, isMega);
+      if (this._arBoopCount === 1 || isMega) {
+        discoverEgg('ar-boop', {
+          message: isMega
+            ? `AR MEGA CHONK ×${this._arBoopCount}! Bibo ballooned right on your trail!`
+            : 'Field Boop! You poked Bibo right inside AR!',
+          playSound: false,
+        });
+      }
+    } else if (hit.target === 'pet') {
+      playPetSqueak();
+      this.ar.triggerPetArBoop();
+      const petSounds = {
+        'pet-duck': 'QUACK!! 🦆',
+        'pet-shiba': 'BORK!! 🐕',
+        'pet-kitsune': 'YIP YIP!! 🦊',
+        'pet-wisp': '✨ SHINE!! ✨',
+        'pet-tanuki': 'PONPOKO!! 🍃',
+      };
+      this._spawnHudBubble(hit.sx, hit.sy - 28, petSounds[hit.petId] || 'BOOP!!', false);
+      discoverEgg('ar-boop', {
+        message: 'You booped your Following Pet right on the trail!',
+        playSound: false,
+      });
+    } else if (hit.target === 'partner') {
+      playMascotBoop(3);
+      this.ar.triggerPartnerWave();
+      this._spawnHudBubble(hit.sx, hit.sy - 36, 'BLUE BIBO WAVE!! 💙', true);
+      discoverEgg('ar-boop', {
+        message: 'You waved directly at Blue Bibo in AR!',
+        playSound: false,
+      });
+    }
+  }
+
   _bindMascotBoops() {
-    const peekers = document.querySelectorAll('.mascot-peek');
+    const peekers = document.querySelectorAll('.mascot-peek:not(#secret-blue-peek)');
     if (!peekers.length || !this.dom.mascotFxLayer) return;
 
     const quips = [
@@ -560,6 +1014,14 @@ class TrailApp {
     });
   }
 
+  _getAllSquadFollowers() {
+    return [...this.duo.getSquadFollowers(), ...this.demoSquadFollowers];
+  }
+
+  _getTotalSquadSize() {
+    return this.duo.squadSize + this.demoSquadFollowers.length;
+  }
+
   _onDuoStatus(status, partner, mode) {
     if (!this.dom.duoPill || !this.dom.duoText) return;
     if (status === 'offline') {
@@ -567,16 +1029,21 @@ class TrailApp {
       return;
     }
     this.dom.duoPill.classList.remove('hidden');
+    const squadSize = this._getTotalSquadSize();
+    const nextNum = squadSize + 1;
     if (status === 'searching') {
-      this.dom.duoPill.classList.remove('matched');
-      this.dom.duoText.textContent = 'DUO · SEARCHING…';
+      this.dom.duoPill.classList.toggle('matched', squadSize > 1);
+      this.dom.duoText.textContent =
+        squadSize > 1
+          ? `SQUAD ×${squadSize} · FINDING BIBO #${nextNum}…`
+          : 'BIBO #1 · FINDING BIBO #2…';
     } else if (status === 'matched' && partner) {
       this.dom.duoPill.classList.add('matched');
       this._refreshDuoLabel(partner, mode);
     }
   }
 
-  _onDuoMatched({ mode, partner }) {
+  _onDuoMatched({ mode, partner, targetNumber }) {
     this.duoMeetupCelebrated = false;
     this.duoRouteTarget = null;
     this._lastDuoRouteAt = 0;
@@ -584,7 +1051,19 @@ class TrailApp {
     playBreadcrumbChime();
     this._popPill(this.dom.duoPill);
 
-    this.showToast(`MATCHED WITH ${partner.name}! Follow Orange Bibo to Blue Bibo!`);
+    const squadSize = this._getTotalSquadSize();
+    const nextNum = targetNumber || squadSize + 1;
+    if (squadSize > 1) {
+      this.showToast(
+        `SQUAD ×${squadSize} → BIBO #${nextNum} (${partner.name})! Follow your Bibos together!`
+      );
+    } else if (partner.squadSize > 1) {
+      this.showToast(
+        `SQUAD OF ${partner.squadSize} AHEAD (${partner.name})! Walk to join as Bibo #${partner.squadSize + 1}!`
+      );
+    } else {
+      this.showToast(`MATCHED WITH ${partner.name}! Follow Orange Bibo to meet Bibo #2!`);
+    }
     this._routeToPartner(partner, { force: true });
     this._refreshDuoLabel(partner, mode);
   }
@@ -654,15 +1133,27 @@ class TrailApp {
 
   _celebrateDuoMeetup(partner) {
     if (this.duoMeetupCelebrated) return;
+    const partnerSnapshot = partner ? { ...partner } : null;
+    // Promote the newly met Bibo into our growing Squad and start finding Bibo #(N+1)!
+    this.duo.confirmMeetup({ broadcast: true, joinedMember: partnerSnapshot });
+    const squadSize = this._getTotalSquadSize();
+    const nextBiboNumber = squadSize + 1;
+    this._playSquadJoinCelebration(partnerSnapshot, squadSize, nextBiboNumber);
+  }
+
+  _playSquadJoinCelebration(partner, squadSize, nextBiboNumber) {
+    if (this.duoMeetupCelebrated) return;
     this.duoMeetupCelebrated = true;
-    const partnerName = partner?.name || 'Partner';
+    const partnerName = partner?.name || `BIBO #${squadSize}`;
     addProgress({ duos: 1 });
     this._refreshMarketBadge();
 
     playVictoryFanfare();
-    this.ar.triggerDuoMeetup();
+    this.ar.triggerDuoMeetup(partner);
     this._spawnMeetupHudConfetti();
-    this.showToast(`HIGH FIVE! Orange & Blue Bibo hugged — you found ${partnerName}!`);
+    this.showToast(
+      `SQUAD ×${squadSize}! ${partnerName} joined — now find Bibo #${nextBiboNumber} together!`
+    );
 
     // Give the player ~2.8s to watch the AR hug, high-five & confetti explosion before showing the card!
     setTimeout(() => {
@@ -670,6 +1161,8 @@ class TrailApp {
         this._showVictoryCard({
           isDuo: true,
           partnerName,
+          squadSize,
+          nextBiboNumber,
           orbs: Math.max(this.activeIndex, this.waypoints.length),
         });
       }
@@ -712,7 +1205,14 @@ class TrailApp {
     }
   }
 
-  _showVictoryCard({ isDuo = false, partnerName = '', orbs = 0, label = '' } = {}) {
+  _showVictoryCard({
+    isDuo = false,
+    partnerName = '',
+    squadSize = 2,
+    nextBiboNumber = 3,
+    orbs = 0,
+    label = '',
+  } = {}) {
     this.victoryShown = true;
     const questSteps = Math.max(0, this.sensors.steps - this.questStartSteps);
     this.dom.victoryOrbs.textContent = String(orbs);
@@ -721,11 +1221,18 @@ class TrailApp {
     if (isDuo) {
       if (this.dom.victoryArt) this.dom.victoryArt.src = './assets/art/bibo-duo-meetup.jpg';
       if (this.dom.victoryStamp) {
-        this.dom.victoryStamp.textContent = 'DUO MEETUP!';
+        this.dom.victoryStamp.textContent = `SQUAD ×${squadSize}!`;
         this.dom.victoryStamp.classList.add('duo');
       }
-      if (this.dom.victoryTitle) this.dom.victoryTitle.textContent = 'HIGH FIVE!';
-      this.dom.victorySummary.textContent = `Orange Bibo & Blue Bibo hugged! You found ${partnerName}.`;
+      if (this.dom.victoryTitle) {
+        this.dom.victoryTitle.textContent =
+          squadSize === 2 ? '2 BIBOS MET!' : `BIBO #${squadSize} FOUND!`;
+      }
+      this.dom.victorySummary.textContent =
+        `${partnerName} teamed up with your Bibo! Walk together to find Bibo #${nextBiboNumber} next.`;
+      if (this.dom.btnVictoryNew) {
+        this.dom.btnVictoryNew.textContent = `Find Bibo #${nextBiboNumber} →`;
+      }
     } else {
       if (this.dom.victoryArt) this.dom.victoryArt.src = './assets/art/bibo-victory-badge.jpg';
       if (this.dom.victoryStamp) {
@@ -736,6 +1243,9 @@ class TrailApp {
       this.dom.victorySummary.textContent = label
         ? `Reached ${label}.`
         : 'Every orb on the trail collected.';
+      if (this.dom.btnVictoryNew) {
+        this.dom.btnVictoryNew.textContent = 'New Quest';
+      }
     }
     this.dom.victoryModal.classList.remove('hidden');
   }
@@ -747,25 +1257,33 @@ class TrailApp {
     this.showToast(`${wave.name || 'Partner'} waved at you!`);
   }
 
-  _onDuoPartnerLeft(name) {
+  _onDuoPartnerLeft(name, { wasSquadmate = false } = {}) {
     this.duoMeetupCelebrated = false;
     this.duoRouteTarget = null;
     this._lastDuoRouteAt = 0;
     this.ar.clearDuoMeetup();
-    this.showToast(`${name} left — searching for new Duo…`);
+    if (wasSquadmate) {
+      this.showToast(`${name} stepped away (Squad ×${this._getTotalSquadSize()})`);
+    } else {
+      this.showToast(`${name} left — searching for Bibo #${this._getTotalSquadSize() + 1}…`);
+    }
   }
 
   _refreshDuoLabel(partner) {
     if (!this.dom.duoText || !partner) return;
+    const squadSize = this._getTotalSquadSize();
+    const targetNum = partner.targetNumber || squadSize + 1;
+    const prefix = squadSize > 1 ? `SQUAD ×${squadSize} → #${targetNum}` : `BIBO #1 → #${targetNum}`;
     if (this.sensors.hasRealGps && partner.hasGps && typeof partner.lat === 'number') {
       const dist = formatDistance(haversineDistance(this.sensors.position, partner));
-      this.dom.duoText.textContent = `DUO · ${partner.name} · ${dist} · WAVE`;
+      this.dom.duoText.textContent = `${prefix} ${partner.name} · ${dist} · WAVE`;
     } else {
-      this.dom.duoText.textContent = `DUO · ${partner.name} · FOLLOW BIBO · WAVE`;
+      this.dom.duoText.textContent = `${prefix} ${partner.name} · FOLLOW · WAVE`;
     }
   }
 
   _enterApp() {
+    document.body.classList.add('bibo-ar-running');
     this.dom.splash.classList.add('hidden');
     this.dom.topHud.classList.remove('hidden');
     this.dom.bottomDock.classList.remove('hidden');
@@ -1136,6 +1654,7 @@ class TrailApp {
         cameraFeedActive: this.sensors.cameraActive,
         duoPartner: this.duo.status === 'matched' ? this.duo.partner : null,
         duoMode: this.duo.mode,
+        squadFollowers: this._getAllSquadFollowers(),
         xrFrame,
       });
 

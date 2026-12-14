@@ -19,7 +19,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Space+Mono:wght@700&display=swap" rel="stylesheet" />
 
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css?v=36" />
+  <link rel="stylesheet" href="./styles.css?v=38" />
 
   <script type="importmap">
     {
@@ -71,7 +71,7 @@
 
       <button id="duo-pill" class="duo-pill hidden" type="button">
         <span class="duo-dot" aria-hidden="true"></span>
-        <span id="duo-text">DUO · SEARCHING…</span>
+        <span id="duo-text">BIBO #1 · FINDING BIBO #2…</span>
       </button>
     </header>
 
@@ -189,9 +189,12 @@
       <g stroke="#141914" stroke-width="2.5">
         <polygon class="topo-diamond d1" points="110,217 121,230 110,243 99,230" fill="#f4b400" />
         <polygon class="topo-diamond d2" points="330,462 341,475 330,488 319,475" fill="#f4b400" />
-        <circle class="topo-summit-ring" cx="340" cy="95" r="14" fill="none" stroke="#ff4d1a" stroke-width="2.5" />
-        <circle cx="340" cy="95" r="9" fill="#ff4d1a" />
-        <circle cx="340" cy="95" r="3.5" fill="#f4eee2" stroke="none" />
+        <g id="topo-summit-beacon" class="topo-summit-hotspot" role="button" aria-label="Hidden Summit Beacon">
+          <circle cx="340" cy="95" r="28" fill="transparent" stroke="none" />
+          <circle class="topo-summit-ring" cx="340" cy="95" r="14" fill="none" stroke="#ff4d1a" stroke-width="2.5" />
+          <circle cx="340" cy="95" r="9" fill="#ff4d1a" />
+          <circle cx="340" cy="95" r="3.5" fill="#f4eee2" stroke="none" />
+        </g>
       </g>
 
       <!-- Tiny golden Bibo-orb gliding along the dotted trail path -->
@@ -223,18 +226,25 @@
           <canvas class="mascot-art" width="256" height="256"></canvas>
         </div>
       </div>
+
+      <!-- Secret Blue Bibo cameo summoned by Golden Beacon Overdrive! -->
+      <div id="secret-blue-peek" class="mascot-peek peek-bottom-secret hidden" role="button" aria-label="Wave at Blue Bibo">
+        <div class="mascot-inner">
+          <canvas id="secret-blue-canvas" class="mascot-art" width="256" height="256"></canvas>
+        </div>
+      </div>
     </div>
 
     <div id="mascot-fx-layer" class="mascot-fx-layer" aria-hidden="true"></div>
 
     <div class="splash-shell">
       <div class="splash-top">
-        <span class="field-tag">BIBO.RUN</span>
+        <span id="splash-field-tag" class="field-tag">BIBO.RUN</span>
         <span id="boop-counter" class="boop-counter hidden">BOOPS ×0</span>
       </div>
 
       <div class="splash-hero">
-        <div class="trail-mark">
+        <div id="hero-trail-mark" class="trail-mark" role="button" aria-label="Tickle Bibo">
           <canvas id="hero-bibo-canvas" class="hero-icon-art" width="160" height="160" aria-label="Bibo"></canvas>
         </div>
 
@@ -267,7 +277,7 @@
           <span class="play-arrow" aria-hidden="true">→</span>
         </button>
         <div class="splash-bottom-meta">
-          <span class="splash-version-line">v2.0.14</span>
+          <span id="splash-version-line" class="splash-version-line">v2.0.15</span>
           <div class="splash-meta-links">
             <a class="art-pack-link market-link" href="./market.html">MARKET <span id="market-badge" class="market-badge hidden">0</span></a>
             <a class="art-pack-link comics-link" href="./comics.html">COMICS</a>
@@ -279,6 +289,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=36"></script>
+  <script type="module" src="./js/app.js?v=39"></script>
 </body>
 </html>

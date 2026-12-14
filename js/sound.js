@@ -106,3 +106,56 @@ export function playMascotBoop(combo = 1) {
     vibrate(30);
   }
 }
+
+/**
+ * Sparkly classic indie discovery jingle when an Easter egg is found!
+ */
+export function playSecretChime() {
+  const notes = [
+    { f: 783.99, t: 0.0, d: 0.11, type: 'triangle', g: 0.13 },   // G5
+    { f: 739.99, t: 0.09, d: 0.11, type: 'triangle', g: 0.13 },  // F#5
+    { f: 622.25, t: 0.18, d: 0.11, type: 'triangle', g: 0.13 },  // D#5
+    { f: 440.0, t: 0.27, d: 0.11, type: 'triangle', g: 0.12 },   // A4
+    { f: 415.3, t: 0.36, d: 0.11, type: 'triangle', g: 0.12 },   // G#4
+    { f: 659.25, t: 0.45, d: 0.13, type: 'sine', g: 0.14 },      // E5
+    { f: 830.61, t: 0.56, d: 0.14, type: 'sine', g: 0.14 },      // G#5
+    { f: 1046.5, t: 0.68, d: 0.36, type: 'triangle', g: 0.16 },  // C6
+  ];
+  notes.forEach((n) => playTone(n.f, n.t, n.d, n.type, n.g));
+  vibrate([30, 35, 30, 35, 95]);
+}
+
+/**
+ * Warm harmonic beacon chord inspired by the Six Hidden Beacons!
+ */
+export function playBeaconChord() {
+  playTone(392.0, 0.0, 0.45, 'sine', 0.11);     // G4
+  playTone(493.88, 0.06, 0.45, 'sine', 0.11);   // B4
+  playTone(587.33, 0.12, 0.48, 'triangle', 0.11); // D5
+  playTone(783.99, 0.18, 0.56, 'sine', 0.13);   // G5
+  playTone(1174.66, 0.26, 0.6, 'sine', 0.09);   // D6 shimmer
+  vibrate([45, 40, 80]);
+}
+
+/**
+ * Cute bouncy pet squeak for AR & Fitting Room pet boops!
+ */
+export function playPetSqueak() {
+  const ctx = ensureContext();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(620, now);
+  osc.frequency.exponentialRampToValueAtTime(1280, now + 0.07);
+  osc.frequency.exponentialRampToValueAtTime(840, now + 0.15);
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.exponentialRampToValueAtTime(0.14, now + 0.015);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.2);
+  vibrate(25);
+}

@@ -13,7 +13,7 @@ import {
   getItemById,
   loadMarketArtwork,
   loadProfile,
-} from './wardrobe.js?v=34';
+} from './wardrobe.js?v=38';
 
 const DEG2RAD = Math.PI / 180;
 const EYE_HEIGHT = 1.65; // meters
@@ -170,6 +170,12 @@ export class ARRenderer {
       equippedPetId: 'pet-none',
     };
 
+    // Growing Bibo Squad Followers (Bibo #2, #3, #4... who already met up and march WITH you!)
+    this.squadGroup = new THREE.Group();
+    this.worldGroup.add(this.squadGroup);
+    this.squadFollowersPool = [];
+    this.squadHopTimer = 0;
+
     // Subtle ground-lock scan reticle (shown briefly in WebXR when locking onto sidewalk)
     this.xrReticle = this._createXRReticle();
     this.xrReticle.visible = false;
@@ -179,6 +185,12 @@ export class ARRenderer {
     this.showBackdrop = true;
     this.spriteSets = null;
     this._currentEquipped = loadProfile().equipped;
+    this.easterState = {
+      megaChonk: false,
+      arBoopChonkTimer: 0,
+      sunrisePace: false,
+      partyMode: false,
+    };
 
     window.addEventListener('resize', () => this.resize());
     this.applyWardrobe(this._currentEquipped);
@@ -889,6 +901,91 @@ export class ARRenderer {
   triggerBuddyCelebrate() {
     this.buddyState.hopTimer = 0.65;
     this.petState.hopTimer = 0.65;
+    this.squadHopTimer = 0.75;
+  }
+
+  /**
+   * Easter Egg Controls: Mega Chonk AR Mode, Cozy Sunrise Pace, Party Mode & AR Tap Boops!
+   */
+  setMegaChonkMode(enabled) {
+    this.easterState.megaChonk = Boolean(enabled);
+    if (this.easterState.megaChonk && this.buddy.visible) {
+      this.buddyState.hopTimer = 0.85;
+      this.spawnMeetupConfettiBurst(this.buddy.position.x, -this.buddy.position.z, false);
+    }
+    return this.easterState.megaChonk;
+  }
+
+  setSunrisePace(enabled) {
+    this.easterState.sunrisePace = Boolean(enabled);
+    if (enabled && this.buddy.visible) {
+      this.buddyState.hopTimer = 0.7;
+      this.spawnCollectionBurst(this.buddy.position.x, -this.buddy.position.z);
+    }
+  }
+
+  triggerPartyBurst() {
+    this.easterState.partyMode = true;
+    if (this.buddy.visible) {
+      this.buddyState.hopTimer = 0.9;
+      this.petState.hopTimer = 0.9;
+      this.spawnMeetupConfettiBurst(this.buddy.position.x, -this.buddy.position.z, true);
+    }
+  }
+
+  triggerBuddyArBoop(isMega = false) {
+    this.buddyState.hopTimer = isMega ? 0.95 : 0.65;
+    if (isMega) {
+      this.easterState.arBoopChonkTimer = 2.4;
+    }
+    if (this.buddy.visible) {
+      if (isMega) {
+        this.spawnMeetupConfettiBurst(this.buddy.position.x, -this.buddy.position.z, false);
+      } else {
+        this.spawnCollectionBurst(this.buddy.position.x, -this.buddy.position.z);
+      }
+    }
+  }
+
+  triggerPetArBoop() {
+    this.petState.hopTimer = 0.85;
+    if (this.petBuddy.visible) {
+      this.spawnCollectionBurst(this.petBuddy.position.x, -this.petBuddy.position.z);
+    }
+  }
+
+  /**
+   * Screen-space hit test so tapping directly on Orange Bibo, your Pet, or Blue Bibo in AR
+   * triggers playful field boops & reactions!
+   */
+  hitTestBuddyTap(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+
+    const testObj = (obj, yOffset, hitRadiusPx) => {
+      if (!obj || !obj.visible) return null;
+      const worldPos = new THREE.Vector3();
+      obj.getWorldPosition(worldPos);
+      worldPos.y += yOffset * (obj.scale ? obj.scale.y : 1);
+      worldPos.project(this.camera);
+      if (worldPos.z < -1 || worldPos.z > 1) return null;
+      const sx = rect.left + (worldPos.x * 0.5 + 0.5) * rect.width;
+      const sy = rect.top + (-worldPos.y * 0.5 + 0.5) * rect.height;
+      const d = Math.hypot(clientX - sx, clientY - sy);
+      return d <= hitRadiusPx ? { dist: d, sx, sy } : null;
+    };
+
+    const hits = [];
+    const petHit = testObj(this.petBuddy, 0.45, 68);
+    if (petHit) hits.push({ target: 'pet', petId: this.petState.equippedPetId, ...petHit });
+    const buddyHit = testObj(this.buddy, 0.95, 92);
+    if (buddyHit) hits.push({ target: 'buddy', ...buddyHit });
+    const partnerHit = testObj(this.partnerBuddy, 0.95, 92);
+    if (partnerHit) hits.push({ target: 'partner', ...partnerHit });
+
+    if (!hits.length) return null;
+    hits.sort((a, b) => a.dist - b.dist);
+    return hits[0];
   }
 
   /**
@@ -899,20 +996,22 @@ export class ARRenderer {
   }
 
   /**
-   * Launch the choreographed Duo Meetup: Orange Bibo & Blue Bibo run together,
+   * Launch the choreographed Duo/Squad Meetup: Orange Bibo & next Bibo run together,
    * squish-hug, jump into a high-five, and explode with hand-inked hearts & confetti!
    */
-  triggerDuoMeetup() {
+  triggerDuoMeetup(partnerSnapshot = null) {
     if (this.duoMeetup.active) return;
     this.duoMeetup.active = true;
     this.duoMeetup.timer = 0;
     this.duoMeetup.impactFired = false;
     this.duoMeetup.burstCooldown = 0;
     this.duoMeetup.spot = null;
+    this.duoMeetup.partnerSnapshot = partnerSnapshot ? { ...partnerSnapshot } : null;
     this.partnerState.revealed = true;
     this.partnerState.revealAnim = 1;
     this.partnerState.waveTimer = 4.0;
     this.buddyState.mode = 'celebrate';
+    this.squadHopTimer = 2.6;
   }
 
   clearDuoMeetup() {
@@ -921,6 +1020,176 @@ export class ARRenderer {
     this.duoMeetup.impactFired = false;
     this.duoMeetup.burstCooldown = 0;
     this.duoMeetup.spot = null;
+    this.duoMeetup.partnerSnapshot = null;
+  }
+
+  _getSquadFollowerFrames(slotIdx) {
+    // Bibo #2 (slotIdx 0) is always iconic Blue Bibo; #3+ showcase Matcha, Gold, Sakura, Manga!
+    if (slotIdx === 0 && this.spriteSets && this.spriteSets.partner) {
+      const p = this.spriteSets.partner;
+      return { walk: [p.walkA, p.walkB], idle: [p.wait], cheer: [p.cheer] };
+    }
+    const skinOrder = ['skin-matcha', 'skin-gold', 'skin-sakura', 'skin-manga'];
+    const skinId = skinOrder[(slotIdx - 1) % skinOrder.length];
+    const animSet = getAnimatedSpriteSet(skinId);
+    if (animSet) {
+      const key = `squad-frames-${skinId}`;
+      if (!this._wardrobeTexCache.has(key)) {
+        const makeTex = (canvas) => {
+          const t = new THREE.CanvasTexture(canvas);
+          t.colorSpace = THREE.SRGBColorSpace;
+          t.needsUpdate = true;
+          return t;
+        };
+        const walk = (animSet.walk || [animSet.walkA, animSet.walkB]).filter(Boolean).map(makeTex);
+        const idle = (animSet.idle || [animSet.wait]).filter(Boolean).map(makeTex);
+        const cheer = (Array.isArray(animSet.cheer) ? animSet.cheer : [animSet.cheer])
+          .filter(Boolean)
+          .map(makeTex);
+        this._wardrobeTexCache.set(key, { walk, idle, cheer });
+      }
+      return this._wardrobeTexCache.get(key);
+    }
+    if (this.spriteSets && this.spriteSets.partner) {
+      const p = this.spriteSets.partner;
+      return { walk: [p.walkA, p.walkB], idle: [p.wait], cheer: [p.cheer] };
+    }
+    return null;
+  }
+
+  _ensureSquadFollowerMesh(slotIdx) {
+    while (this.squadFollowersPool.length <= slotIdx) {
+      const idx = this.squadFollowersPool.length;
+      const g = new THREE.Group();
+      g.visible = false;
+
+      const ringColors = [0x2155cd, 0x1f6e43, 0xf4b400, 0xff6b9d, 0x7c3aed, 0x0ea5a4, 0xff4d1a];
+      const ringColor = ringColors[idx % ringColors.length];
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.32, 0.44, 20),
+        new THREE.MeshBasicMaterial({
+          color: ringColor,
+          transparent: true,
+          opacity: 0.55,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.03;
+      g.add(ring);
+
+      const pivot = new THREE.Group();
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        alphaTest: 0.05,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.42, 1.42), mat);
+      mesh.position.y = 0.71;
+      pivot.add(mesh);
+      g.add(pivot);
+
+      g.userData = { pivot, mesh, ring, pos: null, walkCycle: idx * 1.1 };
+      this.squadGroup.add(g);
+      this.squadFollowersPool.push(g);
+    }
+    return this.squadFollowersPool[slotIdx];
+  }
+
+  _updateSquadFollowers(playerPos, renderOriginPos, squadFollowers, dt, elapsed) {
+    const list = Array.isArray(squadFollowers) ? squadFollowers.slice(0, 8) : [];
+    if (this.squadHopTimer > 0) {
+      this.squadHopTimer = Math.max(0, this.squadHopTimer - dt);
+    }
+
+    if (!list.length || !this.buddy.visible || !playerPos || !renderOriginPos) {
+      for (const m of this.squadFollowersPool) m.visible = false;
+      return;
+    }
+
+    const buddyX = this.buddy.position.x;
+    const buddyZ = this.buddy.position.z;
+    const trailAngle = this.buddyState.yaw || 0;
+    const playerLocal = latLngToLocalENU(renderOriginPos, playerPos);
+
+    for (let i = 0; i < this.squadFollowersPool.length; i++) {
+      if (i >= list.length) {
+        this.squadFollowersPool[i].visible = false;
+      }
+    }
+
+    for (let i = 0; i < list.length; i++) {
+      const follower = this._ensureSquadFollowerMesh(i);
+      const ud = follower.userData;
+      const member = list[i];
+
+      // Cute V-formation / conga trail behind Orange Bibo!
+      const row = Math.floor(i / 2) + 1;
+      const side = i % 2 === 0 ? 1 : -1;
+      const backDist = 1.45 * row;
+      const sideDist = (0.95 + (row - 1) * 0.35) * side;
+
+      const desiredX = buddyX - Math.sin(trailAngle) * backDist + Math.cos(trailAngle) * sideDist;
+      const desiredZ = buddyZ - Math.cos(trailAngle) * backDist - Math.sin(trailAngle) * sideDist;
+
+      if (!ud.pos) {
+        ud.pos = { x: desiredX, z: desiredZ };
+      } else {
+        const dx = desiredX - ud.pos.x;
+        const dz = desiredZ - ud.pos.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 28) {
+          ud.pos.x = desiredX;
+          ud.pos.z = desiredZ;
+        } else if (dist > 0.14) {
+          const rate = Math.min(1, dt * (3.2 - Math.min(0.9, i * 0.1)));
+          ud.pos.x += dx * rate;
+          ud.pos.z += dz * rate;
+          ud.walkCycle += dt * 10.5;
+        }
+      }
+
+      const frames = this._getSquadFollowerFrames(i);
+      if (frames) {
+        const pick = (arr, rate) => arr[Math.floor((elapsed + i * 0.25) * rate) % arr.length];
+        const tex =
+          this.squadHopTimer > 0.1 || this.duoMeetup.active
+            ? pick(frames.cheer, 4.8)
+            : this.buddyState.mode === 'walk'
+              ? pick(frames.walk, frames.walk.length > 2 ? 6.8 : 2.6)
+              : pick(frames.idle, 2.2);
+        if (ud.mesh.material.map !== tex) {
+          ud.mesh.material.map = tex;
+          ud.mesh.material.needsUpdate = true;
+        }
+      }
+
+      if (member && typeof member.colorHex === 'number') {
+        ud.ring.material.color.setHex(member.colorHex);
+      }
+
+      const facePlayerYaw = Math.atan2(playerLocal.east - ud.pos.x, -playerLocal.north - ud.pos.z);
+      follower.visible = true;
+      follower.position.set(ud.pos.x, 0, ud.pos.z);
+      follower.rotation.y = facePlayerYaw;
+
+      const distFromPlayer = Math.hypot(playerLocal.east - ud.pos.x, -playerLocal.north - ud.pos.z);
+      const scale = Math.min(1.55, Math.max(0.88, 0.88 + distFromPlayer / 38));
+      follower.scale.setScalar(scale);
+
+      const hopLift =
+        this.squadHopTimer > 0
+          ? Math.abs(Math.sin((this.squadHopTimer / 0.65) * Math.PI + i * 0.4)) * 0.36
+          : 0;
+      const bounce = Math.abs(Math.sin(elapsed * 4.8 + i * 0.9)) * 0.11;
+      const squish = Math.sin(elapsed * 4.8 + i * 0.9) * 0.045;
+      ud.pivot.position.y = bounce + hopLift;
+      ud.pivot.rotation.z = Math.sin(elapsed * 4.4 + i) * 0.08;
+      ud.pivot.scale.set(1 + squish, 1 - squish, 1);
+    }
   }
 
   /**
@@ -1300,6 +1569,9 @@ export class ARRenderer {
       ps.revealAnim = Math.min(1, ps.revealAnim + dt * 2.4);
     }
     this.partnerBeam.visible = distFromPlayer > 12;
+    if (typeof partner.colorHex === 'number' && this.partnerBeam.material) {
+      this.partnerBeam.material.color.setHex(partner.colorHex);
+    }
 
     // Face toward the player when waiting or waving!
     if (ps.waveTimer > 0 || !isMoving) {
@@ -1490,13 +1762,15 @@ export class ARRenderer {
     const atFinalGoal = st.wpIdx >= lastIdx && haversineDistance(st.pos, currentTarget) < 2.2;
 
     // State transitions with clean hysteresis (walk ahead -> wait for player -> catch up -> resume!)
+    const waitDist = this.easterState.sunrisePace ? 6.5 : 11.0;
+    const resumeDist = this.easterState.sunrisePace ? 4.4 : 7.2;
     if (trailFinished) {
       st.mode = 'celebrate';
     } else if (atFinalGoal) {
       st.mode = 'wait';
-    } else if (st.mode === 'walk' && distToPlayer > 11.0) {
+    } else if (st.mode === 'walk' && distToPlayer > waitDist) {
       st.mode = 'wait';
-    } else if (st.mode === 'wait' && distToPlayer < 7.2) {
+    } else if (st.mode === 'wait' && distToPlayer < resumeDist) {
       st.mode = 'walk';
       st.hopTimer = 0.42; // Happy hop when you catch up!
     }
@@ -1509,7 +1783,11 @@ export class ARRenderer {
       const segDist = Math.hypot(toWp.east, toWp.north);
       if (segDist > 0.3) {
         // Pace comfortably ahead: brisk jog when player is close, relaxed stroll when further ahead
-        const speed = distToPlayer < 5.5 ? 2.4 : 1.55;
+        const speed = this.easterState.sunrisePace
+          ? 1.15
+          : distToPlayer < 5.5
+            ? 2.4
+            : 1.55;
         const step = Math.min(segDist, speed * dt);
         st.pos = offsetLatLng(
           st.pos,
@@ -1542,7 +1820,15 @@ export class ARRenderer {
     this.buddy.position.set(bx, 0, bz);
 
     // Gentle distance scaling so buddy stays easy to see from 5–25m away
-    const distScale = Math.min(1.65, Math.max(0.95, 0.95 + distToPlayer / 35));
+    if (this.easterState.arBoopChonkTimer > 0) {
+      this.easterState.arBoopChonkTimer = Math.max(0, this.easterState.arBoopChonkTimer - dt);
+    }
+    const chonkPulse =
+      this.easterState.arBoopChonkTimer > 0
+        ? 1 + 0.8 * Math.sin(Math.min(1, this.easterState.arBoopChonkTimer / 0.4) * (Math.PI / 2))
+        : 1;
+    const chonkMult = (this.easterState.megaChonk ? 1.82 : 1) * chonkPulse;
+    const distScale = Math.min(1.65, Math.max(0.95, 0.95 + distToPlayer / 35)) * chonkMult;
     this.buddy.scale.setScalar(distScale);
 
     const {
@@ -1770,6 +2056,7 @@ export class ARRenderer {
     obstacleStatus = 'clear',
     duoPartner = null,
     duoMode = null,
+    squadFollowers = [],
     xrFrame = null,
   }) {
     const dt = Math.min(this.clock.getDelta(), 0.1);
@@ -1876,11 +2163,12 @@ export class ARRenderer {
     const activePlayerPos = this.xrLastEffectivePos || playerPos;
     this._updateWaypoints(activePlayerPos, renderOriginPos, waypoints, activeIndex, elapsed);
     this._updateTrailChevrons(renderOriginPos, waypoints, activeIndex, elapsed);
-    if (this.duoMeetup.active && duoPartner) {
+    const meetupPartner = duoPartner || this.duoMeetup.partnerSnapshot;
+    if (this.duoMeetup.active && meetupPartner) {
       this._updateDuoMeetupAnimation(
         activePlayerPos,
         renderOriginPos,
-        duoPartner,
+        meetupPartner,
         dt,
         elapsed
       );
@@ -1903,6 +2191,7 @@ export class ARRenderer {
         elapsed
       );
     }
+    this._updateSquadFollowers(activePlayerPos, renderOriginPos, squadFollowers, dt, elapsed);
     this._updatePetBuddy(activePlayerPos, renderOriginPos, dt, elapsed);
     this._updateGuideArrow(
       activePlayerPos,

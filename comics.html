@@ -536,5 +536,26 @@
     });
     lightbox.addEventListener('click', () => lightbox.classList.remove('open'));
   </script>
+  <script type="module">
+    import { discoverEgg, initGlobalEasterEggs } from './js/easter-eggs.js?v=38';
+    import { playBeaconChord, unlockAudio } from './js/sound.js?v=38';
+
+    initGlobalEasterEggs({ page: 'comics' });
+
+    const lockedChip = document.querySelector('.issue-chip.locked');
+    const issueBadge = document.querySelector('.issue-badge');
+    [lockedChip, issueBadge].forEach((el) => {
+      if (!el) return;
+      el.style.cursor = 'pointer';
+      el.addEventListener('click', () => {
+        unlockAudio();
+        playBeaconChord();
+        discoverEgg('summit-beacon', {
+          message: 'SIGNAL INTERCEPTED · BEACON #2/6: Harbor Mist Lighthouse Pier — Pebble Duck spotted!',
+          playSound: false,
+        });
+      });
+    });
+  </script>
 </body>
 </html>

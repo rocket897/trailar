@@ -538,6 +538,7 @@
     import {
       CATALOG,
       CATEGORIES,
+      addProgress,
       claimItem,
       drawAccessoryArtwork,
       drawBiboFittingRoom,
@@ -548,8 +549,14 @@
       getProgressForItem,
       loadMarketArtwork,
       loadProfile,
-    } from './js/wardrobe.js?v=34';
-    import { playBreadcrumbChime, playVictoryFanfare, unlockAudio } from './js/sound.js?v=19';
+    } from './js/wardrobe.js?v=38';
+    import {
+      playBreadcrumbChime,
+      playMascotBoop,
+      playVictoryFanfare,
+      unlockAudio,
+    } from './js/sound.js?v=38';
+    import { discoverEgg, initGlobalEasterEggs } from './js/easter-eggs.js?v=38';
 
     const fittingHero = document.querySelector('.fitting-hero');
     const previewCanvas = document.getElementById('bibo-preview');
@@ -904,6 +911,36 @@
       renderGrid();
     });
     requestAnimationFrame(tickPreview);
+
+    // Site-wide Easter Eggs + Fitting Room Bibo Tickle!
+    initGlobalEasterEggs({ page: 'market' });
+    if (previewCanvas) {
+      previewCanvas.style.cursor = 'pointer';
+      let fittingBoops = 0;
+      const fittingQuips = [
+        'LOOKING SHARP!',
+        'DOES THIS HAT FIT?',
+        'HEHE TICKLES!',
+        'ONE MORE BOOP…',
+        'FITTING ROOM MEGA CHONK!!',
+      ];
+      previewCanvas.addEventListener('pointerdown', (e) => {
+        unlockAudio();
+        fittingBoops += 1;
+        profile = addProgress({ boops: 1 });
+        playMascotBoop(fittingBoops);
+        burstConfetti(e.clientX, e.clientY);
+        renderHeaderStats();
+        renderGrid();
+        showToast(fittingQuips[(fittingBoops - 1) % fittingQuips.length]);
+        if (fittingBoops % 5 === 0) {
+          discoverEgg('ar-boop', {
+            message: `Fitting Room Tickle ×${fittingBoops}! Bibo added your boops to Market stats!`,
+            playSound: false,
+          });
+        }
+      });
+    }
   </script>
 </body>
 </html>

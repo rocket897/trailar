@@ -463,5 +463,30 @@
       });
     });
   </script>
+  <script type="module">
+    import { discoverEgg, initGlobalEasterEggs, launchBiboParade } from './js/easter-eggs.js?v=38';
+    initGlobalEasterEggs({ page: 'blog' });
+
+    // Clicking the featured 432M headline 3x launches the 432M Bibo Parade!
+    const featuredTitle = document.querySelector('.post h2');
+    if (featuredTitle) {
+      let clicks = 0;
+      let timer = null;
+      featuredTitle.style.cursor = 'pointer';
+      featuredTitle.addEventListener('click', () => {
+        clicks += 1;
+        clearTimeout(timer);
+        timer = setTimeout(() => { clicks = 0; }, 1200);
+        if (clicks >= 3) {
+          clicks = 0;
+          launchBiboParade();
+          discoverEgg('bibo-parade', {
+            message: '432 MILLION PLAYERS! Here comes the Bibo Parade!',
+            playSound: false,
+          });
+        }
+      });
+    }
+  </script>
 </body>
 </html>
