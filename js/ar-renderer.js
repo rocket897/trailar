@@ -624,7 +624,7 @@ export class ARRenderer {
     this.partnerState.waveTimer = 2.4;
   }
 
-  _updatePartnerBuddy(playerPos, renderOriginPos, partner, duoMode, dt, elapsed) {
+  _updatePartnerBuddy(playerPos, renderOriginPos, partner, waypoints, dt, elapsed) {
     if (!partner || !playerPos || !renderOriginPos) {
       this.partnerBuddy.visible = false;
       this.partnerBeam.visible = false;
@@ -644,54 +644,65 @@ export class ARRenderer {
     ps.strideEnergy = Math.max(0, ps.strideEnergy - dt * 0.85);
     if (ps.waveTimer > 0) ps.waveTimer = Math.max(0, ps.waveTimer - dt);
 
-    let bx = 0;
-    let bz = 0;
-    let desiredYaw = ps.yaw;
-    let distFromPlayer = 6;
-    let isMoving = ps.strideEnergy > 0.15;
-
-    if (duoMode === 'rendezvous' && partner.hasGps && typeof partner.lat === 'number') {
-      // Real-world GPS position in Rendezvous mode!
-      if (!ps.pos) {
-        ps.pos = { lat: partner.lat, lng: partner.lng };
-      } else {
-        const dMoved = haversineDistance(ps.pos, partner);
-        if (dMoved > 0.35) isMoving = true;
-        const prevEnu = latLngToLocalENU(ps.pos, partner);
-        if (dMoved > 0.5) {
-          desiredYaw = Math.atan2(prevEnu.east, -prevEnu.north);
-        }
-        const blend = Math.min(1, dt * 3.5);
-        ps.pos.lat += (partner.lat - ps.pos.lat) * blend;
-        ps.pos.lng += (partner.lng - ps.pos.lng) * blend;
-      }
-
-      const enu = latLngToLocalENU(renderOriginPos, ps.pos);
-      distFromPlayer = Math.hypot(enu.east, enu.north);
-      // Clamp visual distance to 180m so partner stays visible on horizon
-      const scaleClamp = distFromPlayer > 180 ? 180 / distFromPlayer : 1;
-      bx = enu.east * scaleClamp;
-      bz = -enu.north * scaleClamp;
-      this.partnerBeam.visible = distFromPlayer > 18;
-    } else {
-      // Co-op mode: partner's chubby buddy walks right beside YOUR buddy (~2.1m to the right!)
-      this.partnerBeam.visible = false;
-      const myVis = this.buddy.visible;
-      const baseX = myVis ? this.buddy.position.x : 0;
-      const baseZ = myVis ? this.buddy.position.z : -4.5;
-      const baseYaw = myVis ? this.buddyState.yaw : 0;
-      const sideX = Math.cos(baseYaw) * 2.05;
-      const sideZ = -Math.sin(baseYaw) * 2.05;
-      bx = baseX + sideX;
-      bz = baseZ + sideZ;
-      desiredYaw = baseYaw;
-      distFromPlayer = Math.hypot(bx, bz);
-      if (this.buddyState.mode === 'walk') isMoving = true;
+    // Blue Bibo ALWAYS stands at the partner's real GPS location (or at the end of the trail
+    // while waiting for GPS) — NEVER beside Orange Bibo! Orange Bibo leads you to Blue Bibo.
+    let targetGps = null;
+    if (partner.hasGps && typeof partner.lat === 'number' && typeof partner.lng === 'number') {
+      targetGps = { lat: partner.lat, lng: partner.lng };
+    } else if (waypoints && waypoints.length > 0) {
+      const endWp = waypoints[waypoints.length - 1];
+      targetGps = { lat: endWp.lat, lng: endWp.lng };
     }
 
-    if (ps.waveTimer > 0) {
-      // Turn toward player to wave!
-      desiredYaw = Math.atan2(-bx, -bz);
+    if (!targetGps) {
+      this.partnerBuddy.visible = false;
+      this.partnerBeam.visible = false;
+      ps.pos = null;
+      return;
+    }
+
+    let desiredYaw = ps.yaw;
+    let isMoving = ps.strideEnergy > 0.15;
+
+    if (!ps.pos) {
+      ps.pos = { lat: targetGps.lat, lng: targetGps.lng };
+    } else {
+      const dMoved = haversineDistance(ps.pos, targetGps);
+      if (dMoved > 0.35 && partner.hasGps) isMoving = true;
+      const prevEnu = latLngToLocalENU(ps.pos, targetGps);
+      if (dMoved > 0.5 && partner.hasGps) {
+        desiredYaw = Math.atan2(prevEnu.east, -prevEnu.north);
+      }
+      const blend = Math.min(1, dt * 3.5);
+      ps.pos.lat += (targetGps.lat - ps.pos.lat) * blend;
+      ps.pos.lng += (targetGps.lng - ps.pos.lng) * blend;
+    }
+
+    const enu = latLngToLocalENU(renderOriginPos, ps.pos);
+    const playerLocal = latLngToLocalENU(renderOriginPos, playerPos);
+    const relE = enu.east - playerLocal.east;
+    const relN = enu.north - playerLocal.north;
+    let distFromPlayer = Math.hypot(relE, relN);
+    let bx = enu.east;
+    let bz = -enu.north;
+
+    if (distFromPlayer < 2.2) {
+      // Avoid clipping inside the camera if two devices share identical indoor GPS
+      const ang = ((partner.heading || 0) * Math.PI) / 180;
+      bx = playerLocal.east + Math.sin(ang) * 2.6;
+      bz = -playerLocal.north - Math.cos(ang) * 2.6;
+      distFromPlayer = 2.6;
+    } else if (distFromPlayer > 180) {
+      // Clamp visual distance to 180m so Blue Bibo + cobalt beacon stay visible on the horizon
+      const scaleClamp = 180 / distFromPlayer;
+      bx = playerLocal.east + relE * scaleClamp;
+      bz = -playerLocal.north - relN * scaleClamp;
+    }
+    this.partnerBeam.visible = distFromPlayer > 16;
+
+    // Face toward the player when waiting or waving!
+    if (ps.waveTimer > 0 || !isMoving) {
+      desiredYaw = Math.atan2(playerLocal.east - bx, -playerLocal.north - bz);
     }
 
     const yawDiff = Math.atan2(
@@ -722,7 +733,6 @@ export class ARRenderer {
 
     if (spriteFrames && spritePivot.visible) {
       // Paper-Mario 2D Cobalt Partner Bibo sprite!
-      const playerLocal = latLngToLocalENU(renderOriginPos, playerPos);
       const facePlayerYaw = Math.atan2(playerLocal.east - bx, -playerLocal.north - bz);
       this.partnerBuddy.rotation.y = facePlayerYaw;
 
@@ -1258,7 +1268,7 @@ export class ARRenderer {
       activePlayerPos,
       renderOriginPos,
       duoPartner,
-      duoMode,
+      waypoints,
       dt,
       elapsed
     );

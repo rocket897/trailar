@@ -20,9 +20,9 @@ import {
   searchPlace,
 } from './geo.js?v=19';
 import { SensorController } from './sensors.js?v=19';
-import { ARRenderer } from './ar-renderer.js?v=25';
+import { ARRenderer } from './ar-renderer.js?v=27';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
-import { DuoMatchmaker } from './duo-match.js?v=20';
+import { DuoMatchmaker } from './duo-match.js?v=27';
 import {
   playBreadcrumbChime,
   playMascotBoop,
@@ -50,6 +50,8 @@ class TrailApp {
       onPartnerLeft: (name) => this._onDuoPartnerLeft(name),
     });
     this.duoMeetupCelebrated = false;
+    this.duoRouteTarget = null;
+    this._lastDuoRouteAt = 0;
     this.xrSupported = false;
     this._notifiedGroundLock = false;
 
@@ -412,42 +414,81 @@ class TrailApp {
     }
   }
 
-  _onDuoMatched({ mode, midpoint, partner }) {
+  _onDuoMatched({ mode, partner }) {
     this.duoMeetupCelebrated = false;
+    this.duoRouteTarget = null;
+    this._lastDuoRouteAt = 0;
     playBreadcrumbChime();
     this._popPill(this.dom.duoPill);
 
-    if (mode === 'rendezvous' && midpoint) {
-      this.showToast(`MATCHED WITH ${partner.name}! Meet in the middle!`);
-      this._setDestination({
-        lat: midpoint.lat,
-        lng: midpoint.lng,
-        label: `Meet ${partner.name}`,
-      });
-    } else {
-      this.showToast(`DUO MATCHED: ${partner.name} joined your walk!`);
-    }
+    this.showToast(`MATCHED WITH ${partner.name}! Follow Orange Bibo to Blue Bibo!`);
+    this._routeToPartner(partner, { force: true });
     this._refreshDuoLabel(partner, mode);
+  }
+
+  _routeToPartner(partner, { force = false } = {}) {
+    if (
+      !partner ||
+      !this.sensors.hasRealGps ||
+      !partner.hasGps ||
+      typeof partner.lat !== 'number' ||
+      typeof partner.lng !== 'number'
+    ) {
+      return;
+    }
+    if (this.isRouting) return;
+
+    const now = Date.now();
+    if (!force && this.duoRouteTarget) {
+      const moved = haversineDistance(this.duoRouteTarget, partner);
+      if (moved < 30 || now - this._lastDuoRouteAt < 12000) {
+        return;
+      }
+    }
+
+    this.duoRouteTarget = { lat: partner.lat, lng: partner.lng };
+    this._lastDuoRouteAt = now;
+
+    const dist = haversineDistance(this.sensors.position, partner);
+    if (dist < 15) {
+      // Very close already — point Orange Bibo straight to Blue Bibo without a street detour
+      this.plannerMode = 'custom';
+      this.isAutoStarterQuest = false;
+      this.obstacles = [];
+      this.rawCheckpoints = [{ lat: partner.lat, lng: partner.lng, label: partner.name, isMilestone: true }];
+      this.waypoints = [{ lat: partner.lat, lng: partner.lng, label: partner.name, isMilestone: true }];
+      this.activeIndex = 0;
+      this.victoryShown = false;
+      this.questStartSteps = this.sensors.steps;
+      this.ar.resetTrailBuddy();
+      return;
+    }
+
+    this._setDestination({
+      lat: partner.lat,
+      lng: partner.lng,
+      label: partner.name,
+    });
   }
 
   _onDuoPartnerState(partner, mode) {
     this._refreshDuoLabel(partner, mode);
+    this._routeToPartner(partner);
 
-    // Celebrate physical meetup in Rendezvous mode when both players arrive within 25m!
+    // Celebrate physical meetup when you arrive within 20m of Blue Bibo!
     if (
-      mode === 'rendezvous' &&
       !this.duoMeetupCelebrated &&
       this.sensors.hasRealGps &&
       partner.hasGps &&
       typeof partner.lat === 'number'
     ) {
       const d = haversineDistance(this.sensors.position, partner);
-      if (d <= 25) {
+      if (d <= 20) {
         this.duoMeetupCelebrated = true;
         playVictoryFanfare();
         this.ar.triggerPartnerWave();
         this.ar.triggerBuddyCelebrate();
-        this.showToast(`DUO MEETUP WITH ${partner.name}!`);
+        this.showToast(`YOU FOUND ${partner.name}!`);
       }
     }
   }
@@ -461,17 +502,18 @@ class TrailApp {
 
   _onDuoPartnerLeft(name) {
     this.duoMeetupCelebrated = false;
+    this.duoRouteTarget = null;
+    this._lastDuoRouteAt = 0;
     this.showToast(`${name} left — searching for new Duo…`);
   }
 
-  _refreshDuoLabel(partner, mode) {
+  _refreshDuoLabel(partner) {
     if (!this.dom.duoText || !partner) return;
-    if (mode === 'rendezvous' && this.sensors.hasRealGps && partner.hasGps && typeof partner.lat === 'number') {
+    if (this.sensors.hasRealGps && partner.hasGps && typeof partner.lat === 'number') {
       const dist = formatDistance(haversineDistance(this.sensors.position, partner));
       this.dom.duoText.textContent = `DUO · ${partner.name} · ${dist} · WAVE`;
     } else {
-      const steps = (partner.steps || 0).toLocaleString();
-      this.dom.duoText.textContent = `DUO · ${partner.name} · ${steps} STEPS · WAVE`;
+      this.dom.duoText.textContent = `DUO · ${partner.name} · FOLLOW BIBO · WAVE`;
     }
   }
 
@@ -659,12 +701,18 @@ class TrailApp {
   }
 
   _onSensorUpdate() {
+    // If matched in Duo mode and our GPS just locked, route Orange Bibo straight to Blue Bibo!
+    if (this.sensors.hasRealGps && this.duo.status === 'matched' && this.duo.partner) {
+      this._routeToPartner(this.duo.partner);
+    }
+
     // Re-anchor the initial auto-spawned quest onto the player's real GPS location on first fix
     if (
       this.sensors.hasRealGps &&
       this.isAutoStarterQuest &&
       !this.reanchoredStarterToGps &&
-      this.activeIndex === 0
+      this.activeIndex === 0 &&
+      !this.duoRouteTarget
     ) {
       this.reanchoredStarterToGps = true;
       this.rawCheckpoints = buildDemoTrail(this.sensors.position);

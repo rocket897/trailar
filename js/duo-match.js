@@ -1,7 +1,6 @@
 // Live 2-Player Stranger Duo Matchmaking via Supabase Realtime (Presence + Broadcast)
 // Zero links, zero login — open the game and automatically pair with another live Explorer!
-// - Nearby (40m..1800m): Rendezvous mode — both players walk toward a shared midpoint beacon.
-// - Same room (<40m) or across the city (>1800m): Co-op mode — partner's 3D chubby buddy walks beside yours!
+// Orange Bibo always leads you along the trail directly to Blue Bibo (your matched partner).
 
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { haversineDistance } from './geo.js?v=19';
@@ -10,8 +9,6 @@ const SUPABASE_URL = 'https://pqrrgnvjocofeazswerw.supabase.co';
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_tOu0bXrFAercs9IBDlPWuQ_xqGnFw8i';
 
 const LOBBY_CHANNEL = 'bibo-duo-lobby-v1';
-const RENDEZVOUS_MIN_M = 40;
-const RENDEZVOUS_MAX_M = 1800;
 
 const ADJECTIVES = ['RED', 'GOLD', 'PINE', 'SUN', 'SWIFT', 'BOLD', 'WILD', 'MINT'];
 const ANIMALS = ['FOX', 'BEAR', 'OTTER', 'HAWK', 'PANDA', 'LYNX', 'DEER', 'OWL'];
@@ -206,20 +203,7 @@ export class DuoMatchmaker {
       this._pendingInviteTo = target.id;
       this._pendingInviteAt = now;
 
-      let mode = 'coop';
-      let midpoint = null;
-      if (myPos.hasGps && target.hasGps) {
-        const dist = haversineDistance(myPos, target);
-        if (dist >= RENDEZVOUS_MIN_M && dist <= RENDEZVOUS_MAX_M) {
-          mode = 'rendezvous';
-          midpoint = {
-            lat: (myPos.lat + target.lat) / 2,
-            lng: (myPos.lng + target.lng) / 2,
-            label: 'Duo Meetup Spot',
-          };
-        }
-      }
-
+      const mode = 'meetup';
       const roomId = `${this.myId.slice(0, 5)}-${target.id.slice(0, 5)}-${now.toString(36).slice(-4)}`;
       this.lobby.send({
         type: 'broadcast',
@@ -228,9 +212,11 @@ export class DuoMatchmaker {
           to: target.id,
           from: this.myId,
           fromName: this.myName,
+          fromLat: myPos.hasGps ? myPos.lat : null,
+          fromLng: myPos.hasGps ? myPos.lng : null,
+          fromHasGps: Boolean(myPos.hasGps),
           roomId,
           mode,
-          midpoint,
         },
       });
     }
@@ -239,6 +225,7 @@ export class DuoMatchmaker {
   async _handleInvite(payload) {
     if (!payload || payload.to !== this.myId || this.status !== 'searching') return;
 
+    const myPos = this._mySnapshot;
     // Accept invite and enter the shared Duo room
     this.lobby.send({
       type: 'broadcast',
@@ -247,18 +234,22 @@ export class DuoMatchmaker {
         to: payload.from,
         from: this.myId,
         fromName: this.myName,
+        fromLat: myPos.hasGps ? myPos.lat : null,
+        fromLng: myPos.hasGps ? myPos.lng : null,
+        fromHasGps: Boolean(myPos.hasGps),
         roomId: payload.roomId,
-        mode: payload.mode,
-        midpoint: payload.midpoint,
+        mode: 'meetup',
       },
     });
 
     await this._enterDuoRoom({
       roomId: payload.roomId,
-      mode: payload.mode,
-      midpoint: payload.midpoint,
+      mode: 'meetup',
       partnerId: payload.from,
       partnerName: payload.fromName || 'EXPLORER',
+      partnerLat: typeof payload.fromLat === 'number' ? payload.fromLat : null,
+      partnerLng: typeof payload.fromLng === 'number' ? payload.fromLng : null,
+      partnerHasGps: Boolean(payload.fromHasGps),
     });
   }
 
@@ -268,14 +259,24 @@ export class DuoMatchmaker {
 
     await this._enterDuoRoom({
       roomId: payload.roomId,
-      mode: payload.mode,
-      midpoint: payload.midpoint,
+      mode: 'meetup',
       partnerId: payload.from,
       partnerName: payload.fromName || 'EXPLORER',
+      partnerLat: typeof payload.fromLat === 'number' ? payload.fromLat : null,
+      partnerLng: typeof payload.fromLng === 'number' ? payload.fromLng : null,
+      partnerHasGps: Boolean(payload.fromHasGps),
     });
   }
 
-  async _enterDuoRoom({ roomId, mode, midpoint, partnerId, partnerName }) {
+  async _enterDuoRoom({
+    roomId,
+    mode,
+    partnerId,
+    partnerName,
+    partnerLat = null,
+    partnerLng = null,
+    partnerHasGps = false,
+  }) {
     if (this.room) {
       try {
         await this.client.removeChannel(this.room);
@@ -286,14 +287,14 @@ export class DuoMatchmaker {
     }
 
     this.roomId = roomId;
-    this.mode = mode || 'coop';
-    this.midpoint = midpoint || null;
+    this.mode = mode || 'meetup';
+    this.midpoint = null;
     this.partner = {
       id: partnerId,
       name: partnerName,
-      lat: null,
-      lng: null,
-      hasGps: false,
+      lat: partnerLat,
+      lng: partnerLng,
+      hasGps: Boolean(partnerHasGps && typeof partnerLat === 'number' && typeof partnerLng === 'number'),
       heading: 0,
       steps: 0,
       orbs: 0,
