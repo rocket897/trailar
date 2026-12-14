@@ -7,7 +7,13 @@ import * as THREE from 'three';
 import { haversineDistance, latLngToLocalENU, offsetLatLng } from './geo.js?v=25';
 import { loadBiboSpriteSets } from './bibo-sprites.js?v=25';
 import { createHandInkedPropTextures } from './bibo-props-2d.js?v=29';
-import { drawAccessoryArtwork, getItemById, getNanoBananaSprite, loadMarketArtwork, loadProfile } from './wardrobe.js?v=32';
+import {
+  drawAccessoryArtwork,
+  getAnimatedSpriteSet,
+  getItemById,
+  loadMarketArtwork,
+  loadProfile,
+} from './wardrobe.js?v=33';
 
 const DEG2RAD = Math.PI / 180;
 const EYE_HEIGHT = 1.65; // meters
@@ -711,26 +717,35 @@ export class ARRenderer {
     const ud = this.buddy && this.buddy.userData;
     if (!ud) return;
 
-    // 1. Skin: use authentic Nano Banana skin sprite when equipped (Matcha / Gold / Sakura / Manga),
-    //    or full 4-frame animated Trail Blaze sprite sheet!
+    // 1. Skin: use each Skin's dedicated 4-frame animated Nano Banana sprite sheet
+    //    (walkA, walkB, wait, cheer) so every unlockable Skin feels alive in AR!
     const skinId = equipped.skin || 'skin-blaze';
     const skin = getItemById(skinId);
-    if (skinId !== 'skin-blaze' && getNanoBananaSprite(skinId)) {
-      const skinTex = this._getWardrobeTexture(skinId);
+    const animCanvases = getAnimatedSpriteSet(skinId);
+    if (animCanvases) {
+      const toTex = (k, canvas) => {
+        const key = `${skinId}:${k}`;
+        if (this._wardrobeTexCache.has(key)) return this._wardrobeTexCache.get(key);
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.needsUpdate = true;
+        this._wardrobeTexCache.set(key, tex);
+        return tex;
+      };
       ud.spriteFrames = {
-        walkA: skinTex,
-        walkB: skinTex,
-        wait: skinTex,
-        cheer: skinTex,
+        walkA: toTex('walkA', animCanvases.walkA),
+        walkB: toTex('walkB', animCanvases.walkB),
+        wait: toTex('wait', animCanvases.wait),
+        cheer: toTex('cheer', animCanvases.cheer),
       };
       ud.spriteMesh.material.color.set('#ffffff');
-      ud.spriteMesh.material.map = skinTex;
+      ud.spriteMesh.material.map = ud.spriteFrames.walkA;
       ud.spriteMesh.material.needsUpdate = true;
       ud.spritePivot.visible = true;
       ud.rig.visible = false;
     } else if (this.spriteSets && this.spriteSets.bibo) {
       ud.spriteFrames = this.spriteSets.bibo;
-      ud.spriteMesh.material.color.set(skin ? skin.tint || '#ffffff' : '#ffffff');
+      ud.spriteMesh.material.color.set('#ffffff');
       ud.spriteMesh.material.map = this.spriteSets.bibo.walkA;
       ud.spriteMesh.material.needsUpdate = true;
       ud.spritePivot.visible = true;
@@ -756,14 +771,35 @@ export class ARRenderer {
     bindOverlay(ud.clothesOverlay, equipped.clothes, 'clothes-none');
     bindOverlay(ud.shoesOverlay, equipped.shoes, 'shoes-none');
 
-    // 3. Following Pet!
+    // 3. Following Pet (supports full 4-frame animated pet sheets when present!)
     const petId = equipped.pet || 'pet-none';
     this.petState.equippedPetId = petId;
+    this.petState.frames = null;
     if (petId === 'pet-none') {
       this.petBuddy.visible = false;
       this.petState.pos = null;
     } else {
-      this.petBuddy.userData.mesh.material.map = this._getWardrobeTexture(petId);
+      const petAnim = getAnimatedSpriteSet(petId);
+      if (petAnim) {
+        const toTex = (k, canvas) => {
+          const key = `${petId}:${k}`;
+          if (this._wardrobeTexCache.has(key)) return this._wardrobeTexCache.get(key);
+          const tex = new THREE.CanvasTexture(canvas);
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.needsUpdate = true;
+          this._wardrobeTexCache.set(key, tex);
+          return tex;
+        };
+        this.petState.frames = {
+          walkA: toTex('walkA', petAnim.walkA),
+          walkB: toTex('walkB', petAnim.walkB),
+          wait: toTex('wait', petAnim.wait),
+          cheer: toTex('cheer', petAnim.cheer),
+        };
+        this.petBuddy.userData.mesh.material.map = this.petState.frames.walkA;
+      } else {
+        this.petBuddy.userData.mesh.material.map = this._getWardrobeTexture(petId);
+      }
       this.petBuddy.userData.mesh.material.needsUpdate = true;
     }
   }
@@ -819,13 +855,27 @@ export class ARRenderer {
     const petScale = Math.min(1.5, Math.max(0.88, 0.88 + distFromPlayer / 40));
     this.petBuddy.scale.setScalar(petScale);
 
-    const { pivot } = this.petBuddy.userData;
+    const { pivot, mesh } = this.petBuddy.userData;
     const isOrbPet = ps.equippedPetId === 'pet-wisp';
     const hopLift = ps.hopTimer > 0 ? Math.sin((ps.hopTimer / 0.65) * Math.PI) * 0.36 : 0;
     const bob = isOrbPet
       ? 0.22 + Math.sin(elapsed * 4.5) * 0.12
       : Math.abs(Math.sin(elapsed * 5.2 + ps.walkCycle * 0.35)) * 0.14;
     const squish = Math.sin(elapsed * 5.2) * 0.05;
+    if (ps.frames) {
+      const petTex =
+        ps.hopTimer > 0.12 || this.duoMeetup.active
+          ? ps.frames.cheer
+          : this.buddyState.mode === 'walk'
+            ? Math.floor(elapsed * 2.4) % 2 === 0
+              ? ps.frames.walkA
+              : ps.frames.walkB
+            : ps.frames.wait;
+      if (mesh.material.map !== petTex) {
+        mesh.material.map = petTex;
+        mesh.material.needsUpdate = true;
+      }
+    }
     pivot.position.y = bob + hopLift;
     pivot.rotation.z = Math.sin(elapsed * 4.8) * 0.09;
     pivot.scale.set(1 + squish, 1 - squish, 1);

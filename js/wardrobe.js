@@ -29,46 +29,46 @@ export const CATALOG = [
   {
     id: 'skin-matcha',
     slot: 'skin',
-    name: 'Matcha Moss',
-    desc: 'Fresh Kyoto forest green coat.',
+    name: 'Matcha Samurai',
+    desc: 'Leaf hood, sprout pack & full 4-frame walk/wave/cheer!',
     reqType: 'steps',
     reqAmount: 50,
-    tint: '#7ee081',
+    tint: '#ffffff',
     bodyHex: '#2e8b57',
     accentHex: '#cde8b5',
   },
   {
     id: 'skin-gold',
     slot: 'skin',
-    name: 'Sunburst Gold',
-    desc: 'Radiant golden-hour champion fur.',
+    name: 'Sunburst Champion',
+    desc: 'Golden cape, mini crown & full 4-frame animations!',
     reqType: 'orbs',
     reqAmount: 5,
-    tint: '#ffe169',
+    tint: '#ffffff',
     bodyHex: '#f4b400',
     accentHex: '#fff3b0',
   },
   {
     id: 'skin-sakura',
     slot: 'skin',
-    name: 'Sakura Mochi',
-    desc: 'Soft cherry-blossom pink fluff.',
+    name: 'Sakura Spirit',
+    desc: 'Blossom flower, glowing lantern & 4-frame animations!',
     reqType: 'steps',
     reqAmount: 180,
-    tint: '#ffafd2',
+    tint: '#ffffff',
     bodyHex: '#ff7aa2',
     accentHex: '#ffd6e5',
   },
   {
     id: 'skin-manga',
     slot: 'skin',
-    name: 'Phantom Ink',
-    desc: 'High-contrast Japanese manga ink finish.',
+    name: 'Phantom Detective',
+    desc: 'Japanese manga halftone ink, red scarf & 4-frame animations!',
     reqType: 'orbs',
     reqAmount: 15,
-    tint: '#d9d9d9',
+    tint: '#ffffff',
     bodyHex: '#242924',
-    accentHex: '#f4eee2',
+    accentHex: '#ff4d1a',
   },
 
   // ===================== HEADGEAR =====================
@@ -369,21 +369,22 @@ export function countClaimable(profile) {
 // Nano Banana Marketplace Sprite Sheet Loader (Flood-Fill Chroma-Key Cutout)
 // ============================================================================
 const MARKET_SHEETS = {
-  skins: './assets/market/skins-sheet.jpg?v=32',
   pets: './assets/market/pets-sheet.jpg?v=32',
   headgear: './assets/market/headgear-sheet.jpg?v=32',
   clothes: './assets/market/clothes-sheet.jpg?v=32',
   shoes: './assets/market/shoes-sheet.jpg?v=32',
-  classic: './assets/art/bibo-sprites.jpg?v=25',
+};
+
+// Dedicated 4-frame 2x2 animated sprite sheets (walkA, walkB, wait, cheer) per Skin / Pet!
+const ANIMATED_SHEETS = {
+  'skin-blaze': { url: './assets/art/bibo-sprites.jpg?v=25', key: 'green' },
+  'skin-matcha': { url: './assets/market/skin-matcha-sprites.jpg?v=33', key: 'magenta' },
+  'skin-gold': { url: './assets/market/skin-gold-sprites.jpg?v=33', key: 'magenta' },
+  'skin-sakura': { url: './assets/market/skin-sakura-sprites.jpg?v=33', key: 'magenta' },
+  'skin-manga': { url: './assets/market/skin-manga-sprites.jpg?v=33', key: 'magenta' },
 };
 
 const ITEM_SHEET_MAP = {
-  'skin-blaze': { sheet: 'classic', col: 0, row: 1, key: 'green' },
-  'skin-matcha': { sheet: 'skins', col: 0, row: 0, key: 'magenta' },
-  'skin-gold': { sheet: 'skins', col: 1, row: 0, key: 'magenta' },
-  'skin-sakura': { sheet: 'skins', col: 0, row: 1, key: 'magenta' },
-  'skin-manga': { sheet: 'skins', col: 1, row: 1, key: 'magenta' },
-
   'pet-duck': { sheet: 'pets', col: 0, row: 0, key: 'magenta' },
   'pet-shiba': { sheet: 'pets', col: 1, row: 0, key: 'magenta' },
   'pet-kitsune': { sheet: 'pets', col: 0, row: 1, key: 'magenta' },
@@ -406,6 +407,7 @@ const ITEM_SHEET_MAP = {
 };
 
 const _spriteCanvases = new Map();
+const _animatedSets = new Map();
 let _marketArtPromise = null;
 
 function loadImage(url) {
@@ -544,19 +546,39 @@ export function getNanoBananaSprite(itemId) {
   return _spriteCanvases.get(itemId) || null;
 }
 
+export function getAnimatedSpriteSet(itemId) {
+  return _animatedSets.get(itemId) || null;
+}
+
 export function loadMarketArtwork() {
   if (_marketArtPromise) return _marketArtPromise;
   _marketArtPromise = (async () => {
     const loadedSheets = {};
-    await Promise.all(
-      Object.entries(MARKET_SHEETS).map(async ([name, url]) => {
+    await Promise.all([
+      ...Object.entries(MARKET_SHEETS).map(async ([name, url]) => {
         try {
           loadedSheets[name] = await loadImage(url);
         } catch (err) {
           console.warn(`[Wardrobe] Could not load ${name} sheet:`, err);
         }
-      })
-    );
+      }),
+      ...Object.entries(ANIMATED_SHEETS).map(async ([itemId, cfg]) => {
+        try {
+          const img = await loadImage(cfg.url);
+          const frames = {
+            walkA: cutAndKeyQuadrant(img, 0, 0, cfg.key),
+            walkB: cutAndKeyQuadrant(img, 1, 0, cfg.key),
+            wait: cutAndKeyQuadrant(img, 0, 1, cfg.key),
+            cheer: cutAndKeyQuadrant(img, 1, 1, cfg.key),
+          };
+          _animatedSets.set(itemId, frames);
+          // Use the front-facing smiling/waving frame as the Marketplace card portrait!
+          _spriteCanvases.set(itemId, frames.wait);
+        } catch (err) {
+          console.warn(`[Wardrobe] Could not load animated sheet for ${itemId}:`, err);
+        }
+      }),
+    ]);
 
     Object.entries(ITEM_SHEET_MAP).forEach(([itemId, info]) => {
       const img = loadedSheets[info.sheet];
@@ -972,7 +994,15 @@ export function drawBiboFittingRoom(ctx, equipped, width, height, tick = 0) {
   ctx.ellipse(cx, groundY + 2, 68, 15, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  const skinSprite = getNanoBananaSprite(equipped.skin || 'skin-blaze');
+  const skinId = equipped.skin || 'skin-blaze';
+  const animSet = getAnimatedSpriteSet(skinId);
+  let skinSprite = getNanoBananaSprite(skinId);
+  if (animSet) {
+    // Showcase all 4 live animation frames in the Fitting Room: wave -> walkA -> walkB -> cheer!
+    const phase = Math.floor(tick * 1.15) % 4;
+    const seq = [animSet.wait, animSet.walkA, animSet.walkB, animSet.cheer];
+    skinSprite = seq[phase];
+  }
   if (skinSprite) {
     // Full Nano Banana Studio Bibo + real Nano Banana wearable layers!
     ctx.save();

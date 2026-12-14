@@ -99,6 +99,34 @@ cmd_plan_drop() {
   fi
   local slug
   slug="$(echo "$theme" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g')"
+
+  if [[ "$slot" == "skin" || "$slot" == "pet" ]]; then
+    local sheet_path="assets/market/${slot}-${slug}-sprites.jpg"
+    cat <<EOF
+====================================================================
+  NANO BANANA ANIMATED ${slot^^} DROP #${NEXT_SKIN_DROP} — THEME: ${theme}
+  Target 4-Frame Sheet: ${sheet_path}
+====================================================================
+
+[NANO BANANA PROMPT (1:1 2x2 4-FRAME ANIMATED #FF00FF SHEET)]
+Generate a clean 1:1 square 2x2 animated game sprite sheet (4 distinct animation frames!) of a super cool, iconic "${theme}" ${slot} for sunlit hand-inked indie game bibo.run (Nintendo / Studio Ghibli storybook cel shading, thick #141914 dark ink outlines).
+STRICT CONSISTENCY RULES:
+- NO boring flat recolors! Give this ${slot} bold unique costume accessories, theme props & sparkles while keeping Bibo's exact cute chubby round proportions.
+- Uniform flat solid neon magenta (#FF00FF) background for flood-fill transparent cutout. NO grid lines, NO borders, NO floor shadows, NO text labels.
+- Top-Left (Walk A): Walking briskly to the right, left leg forward.
+- Top-Right (Walk B): Walking to the right, right leg forward, glancing cheerfully back.
+- Bottom-Left (Idle/Wave): Facing straight forward, smiling warmly, waving happily.
+- Bottom-Right (Cheer/Jump): Jumping joyfully mid-air with arms/paws raised & theme sparkles!
+
+[WARDROBE.JS REGISTRATION]
+1. Register in ANIMATED_SHEETS in js/wardrobe.js:
+   '${slot}-${slug}': { url: './${sheet_path}?v=$((ASSET_REV + 1))', key: 'magenta' },
+2. Add '${slot}-${slug}' entry to CATALOG in js/wardrobe.js.
+3. Increment NEXT_SKIN_DROP in studio/state.env and run: ./studio/bibo-studio.sh release "Add ${theme} animated ${slot}"
+EOF
+    return 0
+  fi
+
   local sheet_path="assets/market/${slug}-${slot}-sheet.jpg"
 
   cat <<EOF
@@ -113,9 +141,7 @@ STRICT CONSISTENCY RULES:
 - Exactly 2 columns x 2 rows, evenly centered in each quadrant.
 - Uniform flat solid neon magenta (#FF00FF) background for automatic flood-fill transparent cutout.
 - NO grid lines, NO borders, NO floor shadows, NO text labels, generous magenta padding around every item.
-- If slot=skin: Keep Bibo's EXACT plump round chubby bear proportions, cream tummy/face, explorer cap, yellow scarf, yellow backpack, and boots!
-- If slot=headgear/clothes/shoes: Standalone forward-facing items sized for a chubby bear with NO head/body inside.
-- If slot=pet: Tiny plump smiling creatures that waddle behind Bibo in AR.
+- Standalone forward-facing items sized for a chubby bear with NO head/body inside.
 
 [WARDROBE.JS REGISTRATION REMINDER]
 1. Add sheet to MARKET_SHEETS in js/wardrobe.js:

@@ -40,11 +40,16 @@ This document is the **Single Source of Truth** for every new Bibo Skin, Pet, We
 ## 3. Nano Banana Asset Specs (Strict Consistency Rules)
 
 ### A. Marketplace Sprite Sheets (`assets/market/*.jpg`)
-- **Aspect Ratio:** `1:1` square, exact **2×2 grid** (4 items per sheet).
+- **Aspect Ratio:** `1:1` square, exact **2×2 grid**.
 - **Background:** Uniform flat solid neon magenta **`#FF00FF`** (flood-filled to transparent alpha by `js/wardrobe.js`; preserves green & pastel pink safely!).
-- **Rules:** NO grid lines, NO borders, NO shadows on floor, NO text labels, generous magenta padding around every quadrant.
-- **Skins:** Must keep Bibo's exact chubby proportions, cream tummy, cap, scarf, backpack, and boots—only recoloring/re-texturing the fur & theme details.
-- **Headgear / Clothes / Shoes:** Standalone forward-facing items sized for a chubby bear (NO head/body/legs inside!).
+- **Rules:** NO grid lines, NO borders, NO floor shadows, NO text labels, generous magenta padding around every quadrant.
+- **SKINS (NEVER flat recolors!):** Every Skin MUST have its own bold custom costume/aura/accessories (way cooler than default Bibo while keeping his exact chubby round bear proportions) AND its own dedicated **4-frame 2×2 animated sprite sheet** (`assets/market/skin-<slug>-sprites.jpg`):
+  - Top-Left = `walkA` (left leg forward, walking right)
+  - Top-Right = `walkB` (right leg forward, smiling glance back)
+  - Bottom-Left = `wait` (facing front, friendly wave — also used as card portrait!)
+  - Bottom-Right = `cheer` (joyful mid-air jump with both arms raised + theme sparkles!)
+- **PETS (4-Frame Animated):** Every new Pet gets its own dedicated **4-frame 2×2 animated sprite sheet** (`assets/market/pet-<slug>-sprites.jpg`) with `walkA`, `walkB`, `wait`, `cheer`, registered in `ANIMATED_SHEETS` in `js/wardrobe.js`.
+- **Headgear / Clothes / Shoes:** Packed 4 items per 2×2 sheet (`#FF00FF`), standalone forward-facing items sized for a chubby bear (NO head/body/legs inside!).
 
 ### B. Japanese Manga Comics (`assets/comics/issueN-p*.jpg`)
 - **Aspect Ratio:** `3:4` vertical portrait.
