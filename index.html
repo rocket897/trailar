@@ -19,7 +19,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Space+Mono:wght@700&display=swap" rel="stylesheet" />
 
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css?v=26" />
+  <link rel="stylesheet" href="./styles.css?v=29" />
 
   <script type="importmap">
     {
@@ -83,6 +83,9 @@
     <!-- Compact Arcade Toast -->
     <div id="toast" class="toast hidden"></div>
 
+    <!-- Full-screen celebratory confetti & hearts layer (works inside WebXR DOM overlay too!) -->
+    <div id="hud-fx-layer" class="hud-fx-layer" aria-hidden="true"></div>
+
     <!-- Pick a Trail Sheet -->
     <div id="dest-modal" class="modal-backdrop hidden">
       <div class="dest-sheet paper-card">
@@ -131,9 +134,9 @@
     <!-- Quest Complete Modal -->
     <div id="victory-modal" class="modal-backdrop hidden">
       <div class="modal-card paper-card">
-        <img class="victory-art" src="./assets/art/bibo-victory-badge.jpg" alt="Bibo Quest Complete Trophy" />
-        <div class="victory-stamp">CLEARED</div>
-        <h2>QUEST COMPLETE</h2>
+        <img id="victory-art" class="victory-art" src="./assets/art/bibo-victory-badge.jpg" alt="Bibo Quest Complete Trophy" />
+        <div id="victory-stamp" class="victory-stamp">CLEARED</div>
+        <h2 id="victory-title">QUEST COMPLETE</h2>
         <p id="victory-summary">Every orb on the trail collected.</p>
         <div class="victory-stats">
           <div class="v-stat v-stat-gold">
@@ -312,7 +315,7 @@
           <span class="play-arrow" aria-hidden="true">→</span>
         </button>
         <div class="splash-bottom-meta">
-          <span class="splash-version-line">v2.0.4</span>
+          <span class="splash-version-line">v2.0.5</span>
           <div class="splash-meta-links">
             <a class="art-pack-link blog-link" href="./blog.html">BLOG →</a>
             <a class="art-pack-link" href="./art.html">ART →</a>
@@ -322,6 +325,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=28"></script>
+  <script type="module" src="./js/app.js?v=29"></script>
 </body>
 </html>

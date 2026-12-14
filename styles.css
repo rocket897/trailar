@@ -1128,4 +1128,66 @@ body.xr-active #camera-video {
   flex: 1;
 }
 
+/* Full-screen HUD celebratory confetti & hearts shower for Duo Meetup */
+.hud-fx-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 60;
+  overflow: hidden;
+}
+
+.meetup-confetti {
+  position: fixed;
+  top: -24px;
+  border: 2px solid var(--ink);
+  border-radius: 3px;
+  pointer-events: none;
+  animation: meetupConfettiFall var(--dur, 2.4s) cubic-bezier(0.22, 0.7, 0.35, 1) forwards;
+}
+
+.meetup-heart {
+  position: fixed;
+  bottom: 18%;
+  font-size: 26px;
+  line-height: 1;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 0 var(--ink));
+  animation: meetupHeartRise var(--dur, 2.1s) ease-out forwards;
+}
+
+@keyframes meetupConfettiFall {
+  0% {
+    transform: translate(0, 0) rotate(0deg) scale(1);
+    opacity: 1;
+  }
+  82% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(var(--drift, 40px), 108vh) rotate(var(--spin, 540deg)) scale(0.85);
+    opacity: 0;
+  }
+}
+
+@keyframes meetupHeartRise {
+  0% {
+    transform: translate(0, 0) scale(0.4) rotate(-12deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 1;
+    transform: translate(calc(var(--drift, 20px) * 0.2), -14vh) scale(1.15) rotate(10deg);
+  }
+  100% {
+    transform: translate(var(--drift, 20px), -68vh) scale(0.85) rotate(-14deg);
+    opacity: 0;
+  }
+}
+
+.victory-stamp.duo {
+  background: var(--cobalt);
+}
+
+
 

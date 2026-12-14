@@ -20,7 +20,7 @@ import {
   searchPlace,
 } from './geo.js?v=19';
 import { SensorController } from './sensors.js?v=19';
-import { ARRenderer } from './ar-renderer.js?v=28';
+import { ARRenderer } from './ar-renderer.js?v=29';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
 import { DuoMatchmaker } from './duo-match.js?v=27';
 import {
@@ -113,6 +113,7 @@ class TrailApp {
       offscreenCue: $('offscreen-cue'),
       offscreenCueText: $('offscreen-cue-text'),
       toast: $('toast'),
+      hudFxLayer: $('hud-fx-layer'),
       btnLaunchLive: $('btn-launch-live'),
       btnOpenRoute: $('btn-open-route'),
       btnCloseDest: $('btn-close-dest'),
@@ -124,6 +125,9 @@ class TrailApp {
       btnShareTrail: $('btn-share-trail'),
       btnObstacle: $('btn-obstacle'),
       victoryModal: $('victory-modal'),
+      victoryArt: $('victory-art'),
+      victoryStamp: $('victory-stamp'),
+      victoryTitle: $('victory-title'),
       victorySummary: $('victory-summary'),
       victoryOrbs: $('victory-orbs'),
       victorySteps: $('victory-steps'),
@@ -422,6 +426,7 @@ class TrailApp {
     this.duoMeetupCelebrated = false;
     this.duoRouteTarget = null;
     this._lastDuoRouteAt = 0;
+    this.ar.clearDuoMeetup();
     playBreadcrumbChime();
     this._popPill(this.dom.duoPill);
 
@@ -488,13 +493,95 @@ class TrailApp {
     ) {
       const d = haversineDistance(this.sensors.position, partner);
       if (d <= 20) {
-        this.duoMeetupCelebrated = true;
-        playVictoryFanfare();
-        this.ar.triggerPartnerWave();
-        this.ar.triggerBuddyCelebrate();
-        this.showToast(`YOU FOUND ${partner.name}!`);
+        this._celebrateDuoMeetup(partner);
       }
     }
+  }
+
+  _celebrateDuoMeetup(partner) {
+    if (this.duoMeetupCelebrated) return;
+    this.duoMeetupCelebrated = true;
+    const partnerName = partner?.name || 'Partner';
+
+    playVictoryFanfare();
+    this.ar.triggerDuoMeetup();
+    this._spawnMeetupHudConfetti();
+    this.showToast(`HIGH FIVE! Orange & Blue Bibo hugged — you found ${partnerName}!`);
+
+    // Give the player ~2.8s to watch the AR hug, high-five & confetti explosion before showing the card!
+    setTimeout(() => {
+      if (!this.victoryShown) {
+        this._showVictoryCard({
+          isDuo: true,
+          partnerName,
+          orbs: Math.max(this.activeIndex, this.waypoints.length),
+        });
+      }
+    }, 2800);
+  }
+
+  _spawnMeetupHudConfetti() {
+    if (!this.dom.hudFxLayer) return;
+    const colors = ['#ff4d1a', '#f4b400', '#2155cd', '#f4eee2', '#ff4d6d', '#1f6e43'];
+
+    // Falling paper confetti shower across the whole camera view
+    for (let i = 0; i < 48; i++) {
+      const el = document.createElement('div');
+      el.className = 'meetup-confetti';
+      const w = 9 + Math.round(Math.random() * 9);
+      const h = 6 + Math.round(Math.random() * 8);
+      el.style.width = `${w}px`;
+      el.style.height = `${h}px`;
+      el.style.left = `${Math.round(Math.random() * 100)}vw`;
+      el.style.background = colors[i % colors.length];
+      el.style.animationDelay = `${(Math.random() * 0.9).toFixed(2)}s`;
+      el.style.setProperty('--dur', `${(1.9 + Math.random() * 1.4).toFixed(2)}s`);
+      el.style.setProperty('--drift', `${Math.round((Math.random() - 0.5) * 180)}px`);
+      el.style.setProperty('--spin', `${Math.round((Math.random() > 0.5 ? 1 : -1) * (360 + Math.random() * 540))}deg`);
+      this.dom.hudFxLayer.appendChild(el);
+      setTimeout(() => el.remove(), 4200);
+    }
+
+    // Floating hearts rising from the hug!
+    for (let h = 0; h < 10; h++) {
+      const heart = document.createElement('div');
+      heart.className = 'meetup-heart';
+      heart.textContent = h % 3 === 0 ? '💛' : h % 3 === 1 ? '🧡' : '💙';
+      heart.style.left = `${22 + Math.round(Math.random() * 56)}vw`;
+      heart.style.animationDelay = `${(0.5 + Math.random() * 1.1).toFixed(2)}s`;
+      heart.style.setProperty('--dur', `${(1.8 + Math.random() * 0.9).toFixed(2)}s`);
+      heart.style.setProperty('--drift', `${Math.round((Math.random() - 0.5) * 90)}px`);
+      this.dom.hudFxLayer.appendChild(heart);
+      setTimeout(() => heart.remove(), 4000);
+    }
+  }
+
+  _showVictoryCard({ isDuo = false, partnerName = '', orbs = 0, label = '' } = {}) {
+    this.victoryShown = true;
+    const questSteps = Math.max(0, this.sensors.steps - this.questStartSteps);
+    this.dom.victoryOrbs.textContent = String(orbs);
+    this.dom.victorySteps.textContent = (questSteps || this.sensors.steps).toLocaleString();
+
+    if (isDuo) {
+      if (this.dom.victoryArt) this.dom.victoryArt.src = './assets/art/bibo-duo-meetup.jpg';
+      if (this.dom.victoryStamp) {
+        this.dom.victoryStamp.textContent = 'DUO MEETUP!';
+        this.dom.victoryStamp.classList.add('duo');
+      }
+      if (this.dom.victoryTitle) this.dom.victoryTitle.textContent = 'HIGH FIVE!';
+      this.dom.victorySummary.textContent = `Orange Bibo & Blue Bibo hugged! You found ${partnerName}.`;
+    } else {
+      if (this.dom.victoryArt) this.dom.victoryArt.src = './assets/art/bibo-victory-badge.jpg';
+      if (this.dom.victoryStamp) {
+        this.dom.victoryStamp.textContent = 'CLEARED';
+        this.dom.victoryStamp.classList.remove('duo');
+      }
+      if (this.dom.victoryTitle) this.dom.victoryTitle.textContent = 'QUEST COMPLETE';
+      this.dom.victorySummary.textContent = label
+        ? `Reached ${label}.`
+        : 'Every orb on the trail collected.';
+    }
+    this.dom.victoryModal.classList.remove('hidden');
   }
 
   _onDuoPartnerWave(wave) {
@@ -508,6 +595,7 @@ class TrailApp {
     this.duoMeetupCelebrated = false;
     this.duoRouteTarget = null;
     this._lastDuoRouteAt = 0;
+    this.ar.clearDuoMeetup();
     this.showToast(`${name} left — searching for new Duo…`);
   }
 
@@ -613,6 +701,7 @@ class TrailApp {
     this.activeIndex = 0;
     this.victoryShown = false;
     this.questStartSteps = this.sensors.steps;
+    this.ar.clearDuoMeetup();
     this.ar.resetTrailBuddy();
     this.showToast(`${this.waypoints.length} orbs spawned nearby`);
   }
@@ -624,6 +713,7 @@ class TrailApp {
     this.activeIndex = 0;
     this.victoryShown = false;
     this.isAutoStarterQuest = false;
+    this.ar.clearDuoMeetup();
     this.ar.resetTrailBuddy();
     this.showToast('Trail cleared');
   }
@@ -777,16 +867,17 @@ class TrailApp {
       this._popPill(this.dom.orbPill);
 
       if (isFinal) {
-        playVictoryFanfare();
-        if (!this.victoryShown) {
-          this.victoryShown = true;
-          const questSteps = Math.max(0, this.sensors.steps - this.questStartSteps);
-          this.dom.victoryOrbs.textContent = String(this.waypoints.length);
-          this.dom.victorySteps.textContent = (questSteps || this.sensors.steps).toLocaleString();
-          this.dom.victorySummary.textContent = nextWp.label
-            ? `Reached ${nextWp.label}.`
-            : 'Every orb on the trail collected.';
-          this.dom.victoryModal.classList.remove('hidden');
+        if (this.duo.status === 'matched' && this.duo.partner) {
+          this._celebrateDuoMeetup(this.duo.partner);
+        } else {
+          playVictoryFanfare();
+          if (!this.victoryShown) {
+            this._showVictoryCard({
+              isDuo: false,
+              orbs: this.waypoints.length,
+              label: nextWp.label || '',
+            });
+          }
         }
         return;
       } else {

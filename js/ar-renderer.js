@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { haversineDistance, latLngToLocalENU, offsetLatLng } from './geo.js?v=25';
 import { loadBiboSpriteSets } from './bibo-sprites.js?v=25';
-import { createHandInkedPropTextures } from './bibo-props-2d.js?v=25';
+import { createHandInkedPropTextures } from './bibo-props-2d.js?v=29';
 
 const DEG2RAD = Math.PI / 180;
 const EYE_HEIGHT = 1.65; // meters
@@ -141,6 +141,15 @@ export class ARRenderer {
       revealAnim: 0,
     };
     this.onPartnerFound = null;
+
+    // Choreographed Duo Meetup animation (run together -> squishy hug -> high-five -> confetti!)
+    this.duoMeetup = {
+      active: false,
+      timer: 0,
+      impactFired: false,
+      burstCooldown: 0,
+      spot: null,
+    };
 
     // Subtle ground-lock scan reticle (shown briefly in WebXR when locking onto sidewalk)
     this.xrReticle = this._createXRReticle();
@@ -625,6 +634,299 @@ export class ARRenderer {
    */
   triggerPartnerWave() {
     this.partnerState.waveTimer = 2.4;
+  }
+
+  /**
+   * Launch the choreographed Duo Meetup: Orange Bibo & Blue Bibo run together,
+   * squish-hug, jump into a high-five, and explode with hand-inked hearts & confetti!
+   */
+  triggerDuoMeetup() {
+    if (this.duoMeetup.active) return;
+    this.duoMeetup.active = true;
+    this.duoMeetup.timer = 0;
+    this.duoMeetup.impactFired = false;
+    this.duoMeetup.burstCooldown = 0;
+    this.duoMeetup.spot = null;
+    this.partnerState.revealed = true;
+    this.partnerState.revealAnim = 1;
+    this.partnerState.waveTimer = 4.0;
+    this.buddyState.mode = 'celebrate';
+  }
+
+  clearDuoMeetup() {
+    this.duoMeetup.active = false;
+    this.duoMeetup.timer = 0;
+    this.duoMeetup.impactFired = false;
+    this.duoMeetup.burstCooldown = 0;
+    this.duoMeetup.spot = null;
+  }
+
+  /**
+   * Big celebratory burst of hand-inked confetti ribbons, hearts, stars, and a "HIGH 5!" comic sticker!
+   */
+  spawnMeetupConfettiBurst(east, north, includeSticker = true) {
+    if (includeSticker) {
+      const stickerMat = new THREE.MeshBasicMaterial({
+        map: this.propTex.burstHighFive,
+        transparent: true,
+        opacity: 1,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const stickerMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.55, 1.55), stickerMat);
+      stickerMesh.position.set(east, 2.05, -north);
+      this.particleGroup.add(stickerMesh);
+      this.particles.push({
+        mesh: stickerMesh,
+        vx: 0,
+        vy: 1.85,
+        vz: 0,
+        gravity: 0.65,
+        spin: 0,
+        isBillboard: true,
+        life: 0,
+        maxLife: 1.75,
+      });
+    }
+
+    const textures = [
+      this.propTex.burstConfettiBlaze,
+      this.propTex.burstConfettiGold,
+      this.propTex.burstConfettiCobalt,
+      this.propTex.burstConfettiPaper,
+      this.propTex.burstStarGold,
+      this.propTex.burstStarBlaze,
+      this.propTex.burstStarCobalt,
+      this.propTex.burstHeart,
+    ];
+
+    // Floating hearts rising from the hug!
+    for (let h = 0; h < 6; h++) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.propTex.burstHeart,
+        transparent: true,
+        opacity: 1,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const size = 0.42 + Math.random() * 0.24;
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
+      mesh.position.set(east + (Math.random() - 0.5) * 0.7, 1.45, -north + (Math.random() - 0.5) * 0.7);
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 0.5 + Math.random() * 1.1;
+      this.particleGroup.add(mesh);
+      this.particles.push({
+        mesh,
+        vx: Math.cos(ang) * spd,
+        vy: 2.0 + Math.random() * 1.6,
+        vz: Math.sin(ang) * spd,
+        gravity: 0.95,
+        spin: (Math.random() - 0.5) * 2.5,
+        isBillboard: true,
+        life: 0,
+        maxLife: 1.6 + Math.random() * 0.5,
+      });
+    }
+
+    // Lush fountain of colorful paper confetti & comic stars
+    const count = includeSticker ? 34 : 20;
+    for (let i = 0; i < count; i++) {
+      const tex = textures[i % textures.length];
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        opacity: 1,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const size = 0.28 + Math.random() * 0.24;
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
+      mesh.position.set(east, 1.55, -north);
+      const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+      const speed = 1.6 + Math.random() * 4.4;
+      this.particleGroup.add(mesh);
+      this.particles.push({
+        mesh,
+        vx: Math.cos(angle) * speed,
+        vy: 3.1 + Math.random() * 4.2,
+        vz: Math.sin(angle) * speed,
+        gravity: 5.4,
+        spin: (Math.random() - 0.5) * 11,
+        isBillboard: true,
+        life: 0,
+        maxLife: 1.25 + Math.random() * 0.65,
+      });
+    }
+  }
+
+  /**
+   * Choreographed Duo Meetup: Orange Bibo and Blue Bibo scurry together, squish-hug,
+   * jump into a synced high-five, and burst with hand-inked hearts & confetti!
+   */
+  _updateDuoMeetupAnimation(playerPos, renderOriginPos, partner, dt, elapsed) {
+    const dm = this.duoMeetup;
+    dm.timer += dt;
+
+    const playerLocal = latLngToLocalENU(renderOriginPos, playerPos);
+
+    // Lock the meetup center spot right where Blue Bibo is (or ~4.2m in front of player)
+    if (!dm.spot) {
+      if (this.partnerState.pos) {
+        dm.spot = { lat: this.partnerState.pos.lat, lng: this.partnerState.pos.lng };
+      } else if (partner && partner.hasGps && typeof partner.lat === 'number') {
+        dm.spot = { lat: partner.lat, lng: partner.lng };
+      } else if (this.buddyState.pos) {
+        dm.spot = { lat: this.buddyState.pos.lat, lng: this.buddyState.pos.lng };
+      } else {
+        dm.spot = offsetLatLng(playerPos, 0, 4.2);
+      }
+    }
+
+    const spotEnu = latLngToLocalENU(renderOriginPos, dm.spot);
+    let midX = spotEnu.east;
+    let midZ = -spotEnu.north;
+    let distFromPlayer = Math.hypot(midX - playerLocal.east, midZ + playerLocal.north);
+
+    // Keep the hug/high-five nicely framed ~3.4m away if players are standing right on top of each other
+    if (distFromPlayer < 2.6) {
+      const dirX = distFromPlayer > 0.1 ? (midX - playerLocal.east) / distFromPlayer : 0;
+      const dirZ = distFromPlayer > 0.1 ? (midZ + playerLocal.north) / distFromPlayer : -1;
+      midX = playerLocal.east + dirX * 3.4;
+      midZ = -playerLocal.north + dirZ * 3.4;
+      distFromPlayer = 3.4;
+    }
+
+    // Horizontal axis perpendicular to the camera-to-meetup line so BOTH Bibos face the player side-by-side!
+    const toPlayerX = playerLocal.east - midX;
+    const toPlayerZ = -playerLocal.north - midZ;
+    const facePlayerYaw = Math.atan2(toPlayerX, toPlayerZ);
+    const len = Math.hypot(toPlayerX, toPlayerZ) || 1;
+    // Right vector relative to the viewer looking at the meetup spot (F x Up)
+    const rightX = toPlayerZ / len;
+    const rightZ = -toPlayerX / len;
+
+    // Phase 1 (0..0.95s): Run excitedly toward each other (sep 2.4m -> 0.56m)
+    // Phase 2 (0.95..3.9s): Squishy hug + joyful high-five jump + confetti bursts!
+    // Phase 3 (3.9s+): Side-by-side happy celebratory dance!
+    const runT = Math.min(1, dm.timer / 0.95);
+    const easeOut = 1 - (1 - runT) * (1 - runT);
+
+    let halfSep = 1.35 * (1 - easeOut) + 0.44 * easeOut;
+    let hugLean = 0;
+    let jumpY = 0;
+    let squishX = 0;
+    let squishY = 0;
+    let useCheer = false;
+
+    if (dm.timer < 0.95) {
+      // Scurrying toward each other!
+      const waddle = Math.abs(Math.sin(dm.timer * 15));
+      jumpY = waddle * 0.18;
+      hugLean = Math.sin(dm.timer * 15) * 0.12;
+      squishX = (1 - waddle) * 0.08;
+      squishY = -(1 - waddle) * 0.06;
+    } else {
+      // Trigger the BIG impact confetti + "HIGH 5!" sticker the instant they meet!
+      if (!dm.impactFired) {
+        dm.impactFired = true;
+        dm.burstCooldown = 0.72;
+        this.spawnMeetupConfettiBurst(midX, -midZ, true);
+      } else {
+        dm.burstCooldown -= dt;
+        if (dm.burstCooldown <= 0) {
+          // Frequent bursts during the hug/high-five, gentle celebratory bursts after
+          dm.burstCooldown = dm.timer < 4.2 ? 0.75 : 1.65;
+          this.spawnMeetupConfettiBurst(midX, -midZ, false);
+        }
+      }
+
+      const celebT = dm.timer - 0.95;
+      // Cycle between Squish-Hug (0..1.1s) and High-Five Jump (1.1..2.1s)!
+      const cycle = celebT % 2.2;
+      if (cycle < 1.05) {
+        // SQUISHY HUG! Lean inward toward each other, bodies press cozy close!
+        const hugPulse = Math.sin((cycle / 1.05) * Math.PI);
+        halfSep = 0.44 - hugPulse * 0.16;
+        hugLean = 0.24 * hugPulse; // Orange leans right, Blue leans left into the hug!
+        jumpY = Math.abs(Math.sin(celebT * 8)) * 0.06;
+        squishX = 0.12 * hugPulse;
+        squishY = -0.09 * hugPulse;
+        useCheer = false;
+      } else {
+        // HIGH-FIVE JUMP! Spring up high together clapping paws!
+        const hopPhase = (cycle - 1.05) / 1.15;
+        const arc = Math.sin(hopPhase * Math.PI);
+        halfSep = 0.44 - arc * 0.08;
+        hugLean = -0.1 * arc; // Joyful outward cheer tilt at peak!
+        jumpY = arc * 0.48;
+        squishX = -0.08 * arc;
+        squishY = 0.1 * arc;
+        useCheer = true;
+      }
+    }
+
+    const scale = Math.min(1.85, Math.max(1.0, 1.0 + distFromPlayer / 38));
+
+    // Position Orange Bibo on the left (-right) and Blue Bibo on the right (+right)
+    const orangeX = midX - rightX * halfSep;
+    const orangeZ = midZ - rightZ * halfSep;
+    const blueX = midX + rightX * halfSep;
+    const blueZ = midZ + rightZ * halfSep;
+
+    this.buddy.visible = true;
+    this.buddy.position.set(orangeX, 0, orangeZ);
+    this.buddy.scale.setScalar(scale);
+
+    this.partnerBuddy.visible = true;
+    this.partnerBuddy.position.set(blueX, 0, blueZ);
+    this.partnerBuddy.scale.setScalar(scale);
+    this.partnerBeam.visible = false;
+
+    const applyPose = (buddyObj, sideSign) => {
+      // sideSign: -1 for Orange (on left, leans +Z/right into hug), +1 for Blue (on right, leans -Z/left into hug)
+      const ud = buddyObj.userData;
+      const { rig, spritePivot, spriteMesh, spriteFrames, leftLeg, rightLeg, leftArm, rightArm, head, marker, groundRing } = ud;
+
+      if (spriteFrames && spritePivot.visible) {
+        buddyObj.rotation.y = facePlayerYaw;
+        let tex;
+        if (dm.timer < 0.95) {
+          tex = Math.floor(elapsed * 5) % 2 === 0 ? spriteFrames.walkA : spriteFrames.walkB;
+        } else {
+          tex = useCheer ? spriteFrames.cheer : spriteFrames.wait;
+        }
+        if (spriteMesh.material.map !== tex) {
+          spriteMesh.material.map = tex;
+          spriteMesh.material.needsUpdate = true;
+        }
+        // Flip Orange to face right and Blue to face left while running/hugging!
+        const flipX = dm.timer < 0.95 ? -sideSign : 1;
+        spritePivot.position.y = jumpY;
+        spritePivot.rotation.z = sideSign * hugLean;
+        spritePivot.scale.set(flipX * (1 + squishX), 1 + squishY, 1);
+      } else {
+        buddyObj.rotation.y = facePlayerYaw;
+        rig.position.y = jumpY;
+        rig.rotation.z = sideSign * hugLean;
+        rig.scale.set(1 + squishX, 1 + squishY, 1 + squishX);
+        leftLeg.rotation.x = dm.timer < 0.95 ? Math.sin(dm.timer * 15) * 0.6 : 0;
+        rightLeg.rotation.x = -leftLeg.rotation.x;
+        // Raise inner arm for high-five or wrap both arms forward for hug!
+        leftArm.rotation.z = useCheer ? -2.5 : -0.9;
+        rightArm.rotation.z = useCheer ? 2.5 : 0.9;
+        leftArm.rotation.x = useCheer ? 0 : 0.85;
+        rightArm.rotation.x = useCheer ? 0 : 0.85;
+        head.rotation.y = sideSign * -0.25;
+      }
+
+      marker.position.y = 2.08 + jumpY + Math.sin(elapsed * 5 + sideSign) * 0.08;
+      marker.rotation.y = elapsed * 3.2 * -sideSign;
+      marker.scale.setScalar(1.35);
+      groundRing.scale.setScalar(1.2 + Math.sin(elapsed * 6) * 0.14);
+    };
+
+    applyPose(this.buddy, -1);
+    applyPose(this.partnerBuddy, 1);
   }
 
   _updatePartnerBuddy(playerPos, renderOriginPos, partner, waypoints, dt, elapsed) {
@@ -1289,22 +1591,33 @@ export class ARRenderer {
     const activePlayerPos = this.xrLastEffectivePos || playerPos;
     this._updateWaypoints(activePlayerPos, renderOriginPos, waypoints, activeIndex, elapsed);
     this._updateTrailChevrons(renderOriginPos, waypoints, activeIndex, elapsed);
-    this._updateTrailBuddy(
-      activePlayerPos,
-      renderOriginPos,
-      waypoints,
-      activeIndex,
-      dt,
-      elapsed
-    );
-    this._updatePartnerBuddy(
-      activePlayerPos,
-      renderOriginPos,
-      duoPartner,
-      waypoints,
-      dt,
-      elapsed
-    );
+    if (this.duoMeetup.active && duoPartner) {
+      this._updateDuoMeetupAnimation(
+        activePlayerPos,
+        renderOriginPos,
+        duoPartner,
+        dt,
+        elapsed
+      );
+    } else {
+      if (this.duoMeetup.active) this.clearDuoMeetup();
+      this._updateTrailBuddy(
+        activePlayerPos,
+        renderOriginPos,
+        waypoints,
+        activeIndex,
+        dt,
+        elapsed
+      );
+      this._updatePartnerBuddy(
+        activePlayerPos,
+        renderOriginPos,
+        duoPartner,
+        waypoints,
+        dt,
+        elapsed
+      );
+    }
     this._updateGuideArrow(
       activePlayerPos,
       effectiveHeadingDeg,

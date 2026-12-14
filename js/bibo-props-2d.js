@@ -409,6 +409,75 @@ function makeBurstStarTexture(fillColor) {
   });
 }
 
+function makeBurstHeartTexture() {
+  return makeCanvasTexture(128, (ctx) => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(64, 108);
+    ctx.bezierCurveTo(18, 76, 12, 34, 38, 22);
+    ctx.bezierCurveTo(54, 15, 64, 30, 64, 38);
+    ctx.bezierCurveTo(64, 30, 74, 15, 90, 22);
+    ctx.bezierCurveTo(116, 34, 110, 76, 64, 108);
+    ctx.closePath();
+    ctx.fillStyle = '#ff4d6d';
+    ctx.fill();
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = INK;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+
+    // Cute warm highlight pill
+    ctx.beginPath();
+    ctx.ellipse(42, 42, 8, 13, -0.45, 0, Math.PI * 2);
+    ctx.fillStyle = PAPER;
+    ctx.fill();
+    ctx.restore();
+  });
+}
+
+function makeConfettiPieceTexture(fillColor) {
+  return makeCanvasTexture(96, (ctx) => {
+    ctx.save();
+    ctx.translate(48, 48);
+    ctx.rotate(-0.32);
+    ctx.fillStyle = fillColor;
+    ctx.beginPath();
+    ctx.roundRect(-28, -16, 56, 32, 8);
+    ctx.fill();
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = INK;
+    ctx.stroke();
+    ctx.restore();
+  });
+}
+
+function makeHighFiveStickerTexture() {
+  return makeCanvasTexture(256, (ctx) => {
+    ctx.save();
+    ctx.translate(128, 128);
+    ctx.rotate(-0.07);
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.roundRect(-114, -52 + 12, 228, 104, 24);
+    ctx.fill();
+
+    ctx.fillStyle = BLAZE;
+    ctx.beginPath();
+    ctx.roundRect(-114, -52, 228, 104, 24);
+    ctx.fill();
+    ctx.lineWidth = 14;
+    ctx.strokeStyle = INK;
+    ctx.stroke();
+
+    ctx.fillStyle = PAPER;
+    ctx.font = '900 46px "Space Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('HIGH 5!', 0, 3);
+    ctx.restore();
+  });
+}
+
 function makePlusOneTexture() {
   return makeCanvasTexture(256, (ctx) => {
     ctx.save();
@@ -457,6 +526,13 @@ export function createHandInkedPropTextures() {
     hazardSign: makeHazardSignTexture(),
     burstStarGold: makeBurstStarTexture(GOLD),
     burstStarBlaze: makeBurstStarTexture(BLAZE),
+    burstStarCobalt: makeBurstStarTexture(COBALT),
+    burstHeart: makeBurstHeartTexture(),
+    burstConfettiGold: makeConfettiPieceTexture(GOLD),
+    burstConfettiBlaze: makeConfettiPieceTexture(BLAZE),
+    burstConfettiCobalt: makeConfettiPieceTexture(COBALT),
+    burstConfettiPaper: makeConfettiPieceTexture(PAPER),
+    burstHighFive: makeHighFiveStickerTexture(),
     burstPlusOne: makePlusOneTexture(),
   };
 }
