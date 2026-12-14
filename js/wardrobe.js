@@ -6,20 +6,18 @@ const STORAGE_KEY = 'bibo_wardrobe_profile_v1';
 
 export const CATEGORIES = [
   { id: 'all', label: 'ALL' },
+  { id: 'skin', label: 'WHOLE BIBOS' },
   { id: 'pet', label: 'PETS' },
-  { id: 'skin', label: 'SKINS' },
-  { id: 'headgear', label: 'HEADGEAR' },
-  { id: 'clothes', label: 'CLOTHES' },
-  { id: 'shoes', label: 'SHOES' },
+  { id: 'headgear', label: 'HATS' },
 ];
 
 export const CATALOG = [
-  // ===================== SKINS =====================
+  // ===================== WHOLE BIBOS (4-frame / 8-frame Animated Skins) =====================
   {
     id: 'skin-blaze',
     slot: 'skin',
     name: 'Trail Blaze',
-    desc: 'Classic sunlit vermilion Bibo fur.',
+    desc: 'Classic sunlit vermilion Bibo with full walk, wave & cheer frames.',
     reqType: 'free',
     reqAmount: 0,
     tint: '#ffffff',
@@ -30,7 +28,7 @@ export const CATALOG = [
     id: 'skin-matcha',
     slot: 'skin',
     name: 'Matcha Samurai',
-    desc: 'Leaf hood, sprout pack & full 4-frame walk/wave/cheer!',
+    desc: 'Bamboo-leaf hood, glowing sprout pack & animated walk/wave/cheer!',
     reqType: 'steps',
     reqAmount: 50,
     tint: '#ffffff',
@@ -41,7 +39,7 @@ export const CATALOG = [
     id: 'skin-gold',
     slot: 'skin',
     name: 'Sunburst Champion',
-    desc: 'Golden cape, mini crown & full 4-frame animations!',
+    desc: 'Golden royal cape, mini crown & animated walk/wave/cheer!',
     reqType: 'orbs',
     reqAmount: 5,
     tint: '#ffffff',
@@ -52,7 +50,7 @@ export const CATALOG = [
     id: 'skin-sakura',
     slot: 'skin',
     name: 'Sakura Spirit',
-    desc: 'Blossom flower, glowing lantern & 4-frame animations!',
+    desc: 'Blossom flower, glowing paper lantern & animated walk/wave/cheer!',
     reqType: 'steps',
     reqAmount: 180,
     tint: '#ffffff',
@@ -63,7 +61,7 @@ export const CATALOG = [
     id: 'skin-manga',
     slot: 'skin',
     name: 'Phantom Detective',
-    desc: 'Japanese manga halftone ink, red scarf & 4-frame animations!',
+    desc: 'Japanese manga halftone ink, vermilion scarf & animated frames!',
     reqType: 'orbs',
     reqAmount: 15,
     tint: '#ffffff',
@@ -71,12 +69,12 @@ export const CATALOG = [
     accentHex: '#ff4d1a',
   },
 
-  // ===================== HEADGEAR =====================
+  // ===================== HATS (Animated Top-of-Head Accessories) =====================
   {
     id: 'hat-none',
     slot: 'headgear',
-    name: 'Classic Cap',
-    desc: 'Bibo’s original explorer cap.',
+    name: 'No Extra Hat',
+    desc: 'Show off your Bibo skin’s built-in headgear.',
     reqType: 'free',
     reqAmount: 0,
   },
@@ -84,7 +82,7 @@ export const CATALOG = [
     id: 'hat-beanie',
     slot: 'headgear',
     name: 'Propeller Beanie',
-    desc: 'Spins faster every time you boop Bibo!',
+    desc: 'Wiggles & spins faster every time Bibo jogs or hops!',
     reqType: 'boops',
     reqAmount: 5,
   },
@@ -92,7 +90,7 @@ export const CATALOG = [
     id: 'hat-kasa',
     slot: 'headgear',
     name: 'Ronin Straw Hat',
-    desc: 'Woven Japanese traveler kasa hat.',
+    desc: 'Woven Japanese traveler kasa hat that sways with your stride.',
     reqType: 'steps',
     reqAmount: 100,
   },
@@ -100,7 +98,7 @@ export const CATALOG = [
     id: 'hat-crown',
     slot: 'headgear',
     name: 'Summit Crown',
-    desc: 'Solid sun-gold crown with a vermilion gem.',
+    desc: 'Solid sun-gold crown with a glowing vermilion gem.',
     reqType: 'orbs',
     reqAmount: 8,
   },
@@ -108,93 +106,9 @@ export const CATALOG = [
     id: 'hat-kitsune',
     slot: 'headgear',
     name: 'Shrine Fox Mask',
-    desc: 'Mystical red-and-cream kitsune festival mask.',
+    desc: 'Mystical red-and-cream kitsune festival mask worn jauntily on top.',
     reqType: 'duos',
     reqAmount: 1,
-  },
-
-  // ===================== CLOTHES =====================
-  {
-    id: 'clothes-none',
-    slot: 'clothes',
-    name: 'Explorer Scarf',
-    desc: 'Bibo’s cozy golden trail scarf.',
-    reqType: 'free',
-    reqAmount: 0,
-  },
-  {
-    id: 'clothes-hoodie',
-    slot: 'clothes',
-    name: 'Pine Trail Hoodie',
-    desc: 'Comfy forest-green zipper hoodie.',
-    reqType: 'steps',
-    reqAmount: 120,
-  },
-  {
-    id: 'clothes-cape',
-    slot: 'clothes',
-    name: 'Hero Blaze Cape',
-    desc: 'Dramatic fluttering vermilion adventure cape.',
-    reqType: 'orbs',
-    reqAmount: 10,
-  },
-  {
-    id: 'clothes-haori',
-    slot: 'clothes',
-    name: 'Cobalt Manga Haori',
-    desc: 'Traditional indigo haori jacket with gold crest.',
-    reqType: 'steps',
-    reqAmount: 350,
-  },
-  {
-    id: 'clothes-vest',
-    slot: 'clothes',
-    name: 'Champion Gold Vest',
-    desc: 'Star-stitched gilded summit explorer vest.',
-    reqType: 'orbs',
-    reqAmount: 24,
-  },
-
-  // ===================== SHOES =====================
-  {
-    id: 'shoes-none',
-    slot: 'shoes',
-    name: 'Trail Boots',
-    desc: 'Sturdy all-weather vermilion boots.',
-    reqType: 'free',
-    reqAmount: 0,
-  },
-  {
-    id: 'shoes-sneakers',
-    slot: 'shoes',
-    name: 'Turbo Sneakers',
-    desc: 'Lightning-bolt high-tops built for speed.',
-    reqType: 'steps',
-    reqAmount: 80,
-  },
-  {
-    id: 'shoes-geta',
-    slot: 'shoes',
-    name: 'Cloud Geta Sandals',
-    desc: 'Classic wooden Japanese sandals with red straps.',
-    reqType: 'orbs',
-    reqAmount: 6,
-  },
-  {
-    id: 'shoes-rocket',
-    slot: 'shoes',
-    name: 'Rocket Jet Boots',
-    desc: 'Gold-plated boots with tiny fiery boosters.',
-    reqType: 'steps',
-    reqAmount: 500,
-  },
-  {
-    id: 'shoes-skates',
-    slot: 'shoes',
-    name: 'Retro Quad Skates',
-    desc: 'Sunburst roller skates for smooth cruising.',
-    reqType: 'orbs',
-    reqAmount: 18,
   },
 
   // ===================== FOLLOWING PETS =====================
@@ -210,7 +124,7 @@ export const CATALOG = [
     id: 'pet-duck',
     slot: 'pet',
     name: 'Pebble Duck',
-    desc: 'Chubby little duckling that waddles behind Bibo!',
+    desc: 'Chubby yellow duckling that waddles & hops behind Bibo!',
     reqType: 'steps',
     reqAmount: 25,
   },
@@ -218,7 +132,7 @@ export const CATALOG = [
     id: 'pet-shiba',
     slot: 'pet',
     name: 'Mochi Shiba',
-    desc: 'Plump smiling Shiba pup with a red bandana.',
+    desc: 'Plump smiling Shiba pup with a bright vermilion trail bandana.',
     reqType: 'orbs',
     reqAmount: 4,
   },
@@ -226,7 +140,7 @@ export const CATALOG = [
     id: 'pet-kitsune',
     slot: 'pet',
     name: 'Mini Kitsune',
-    desc: 'Tiny twin-tailed spirit fox glowing with gold.',
+    desc: 'Tiny twin-tailed spirit fox with a floating golden diamond.',
     reqType: 'steps',
     reqAmount: 260,
   },
@@ -234,7 +148,7 @@ export const CATALOG = [
     id: 'pet-wisp',
     slot: 'pet',
     name: 'Orb Buddy',
-    desc: 'Bouncy smiling golden diamond sprite.',
+    desc: 'Bouncy smiling golden diamond sprite hovering beside Bibo.',
     reqType: 'orbs',
     reqAmount: 12,
   },
@@ -242,7 +156,7 @@ export const CATALOG = [
     id: 'pet-tanuki',
     slot: 'pet',
     name: 'Leaf Tanuki',
-    desc: 'Playful raccoon-dog wearing a lucky green leaf.',
+    desc: 'Playful raccoon-dog balancing a lucky green leaf on its head.',
     reqType: 'duos',
     reqAmount: 1,
   },
@@ -255,12 +169,10 @@ const DEFAULT_PROFILE = {
     duos: 0,
     boops: 0,
   },
-  claimed: ['skin-blaze', 'hat-none', 'clothes-none', 'shoes-none', 'pet-none'],
+  claimed: ['skin-blaze', 'hat-none', 'pet-none'],
   equipped: {
     skin: 'skin-blaze',
     headgear: 'hat-none',
-    clothes: 'clothes-none',
-    shoes: 'shoes-none',
     pet: 'pet-none',
   },
 };
@@ -371,17 +283,17 @@ export function countClaimable(profile) {
 const MARKET_SHEETS = {
   pets: './assets/market/pets-sheet.jpg?v=32',
   headgear: './assets/market/headgear-sheet.jpg?v=32',
-  clothes: './assets/market/clothes-sheet.jpg?v=32',
-  shoes: './assets/market/shoes-sheet.jpg?v=32',
 };
 
-// Dedicated 4-frame 2x2 animated sprite sheets (walkA, walkB, wait, cheer) per Skin / Pet!
+// Dedicated 4-frame (cols:2, rows:2) OR 8-frame (cols:4, rows:2) animated sprite sheets per Whole Bibo / Pet!
+// 4-frame layout: [walkA, walkB] / [idle, cheer]
+// 8-frame layout: [walk1, walk2, walk3, walk4] / [idle1, idle2, cheer1, cheer2]
 const ANIMATED_SHEETS = {
-  'skin-blaze': { url: './assets/art/bibo-sprites.jpg?v=25', key: 'green' },
-  'skin-matcha': { url: './assets/market/skin-matcha-sprites.jpg?v=33', key: 'magenta' },
-  'skin-gold': { url: './assets/market/skin-gold-sprites.jpg?v=33', key: 'magenta' },
-  'skin-sakura': { url: './assets/market/skin-sakura-sprites.jpg?v=33', key: 'magenta' },
-  'skin-manga': { url: './assets/market/skin-manga-sprites.jpg?v=33', key: 'magenta' },
+  'skin-blaze': { url: './assets/art/bibo-sprites.jpg?v=25', key: 'green', cols: 2, rows: 2 },
+  'skin-matcha': { url: './assets/market/skin-matcha-sprites.jpg?v=33', key: 'magenta', cols: 2, rows: 2 },
+  'skin-gold': { url: './assets/market/skin-gold-sprites.jpg?v=33', key: 'magenta', cols: 2, rows: 2 },
+  'skin-sakura': { url: './assets/market/skin-sakura-sprites.jpg?v=33', key: 'magenta', cols: 2, rows: 2 },
+  'skin-manga': { url: './assets/market/skin-manga-sprites.jpg?v=33', key: 'magenta', cols: 2, rows: 2 },
 };
 
 const ITEM_SHEET_MAP = {
@@ -394,16 +306,6 @@ const ITEM_SHEET_MAP = {
   'hat-kasa': { sheet: 'headgear', col: 1, row: 0, key: 'magenta' },
   'hat-crown': { sheet: 'headgear', col: 0, row: 1, key: 'magenta' },
   'hat-kitsune': { sheet: 'headgear', col: 1, row: 1, key: 'magenta' },
-
-  'clothes-hoodie': { sheet: 'clothes', col: 0, row: 0, key: 'magenta' },
-  'clothes-cape': { sheet: 'clothes', col: 1, row: 0, key: 'magenta' },
-  'clothes-haori': { sheet: 'clothes', col: 0, row: 1, key: 'magenta' },
-  'clothes-vest': { sheet: 'clothes', col: 1, row: 1, key: 'magenta' },
-
-  'shoes-sneakers': { sheet: 'shoes', col: 0, row: 0, key: 'magenta' },
-  'shoes-geta': { sheet: 'shoes', col: 1, row: 0, key: 'magenta' },
-  'shoes-rocket': { sheet: 'shoes', col: 0, row: 1, key: 'magenta' },
-  'shoes-skates': { sheet: 'shoes', col: 1, row: 1, key: 'magenta' },
 };
 
 const _spriteCanvases = new Map();
@@ -428,14 +330,15 @@ function isBgPixel(r, g, b, mode) {
   return r > 155 && b > 155 && g < 120 && r - g > 65 && b - g > 65;
 }
 
-function cutAndKeyQuadrant(img, col, row, keyMode) {
-  const halfW = Math.floor(img.naturalWidth / 2);
-  const halfH = Math.floor(img.naturalHeight / 2);
-  const pad = Math.floor(halfW * 0.02);
-  const sx = col * halfW + pad;
-  const sy = row * halfH + pad;
-  const sw = halfW - pad * 2;
-  const sh = halfH - pad * 2;
+function cutAndKeyCell(img, col, row, keyMode, cols = 2, rows = 2) {
+  const cellW = Math.floor(img.naturalWidth / cols);
+  const cellH = Math.floor(img.naturalHeight / rows);
+  const padX = Math.floor(cellW * 0.02);
+  const padY = Math.floor(cellH * 0.02);
+  const sx = col * cellW + padX;
+  const sy = row * cellH + padY;
+  const sw = cellW - padX * 2;
+  const sh = cellH - padY * 2;
 
   const outSize = 384;
   const work = document.createElement('canvas');
@@ -565,12 +468,48 @@ export function loadMarketArtwork() {
       ...Object.entries(ANIMATED_SHEETS).map(async ([itemId, cfg]) => {
         try {
           const img = await loadImage(cfg.url);
-          const frames = {
-            walkA: cutAndKeyQuadrant(img, 0, 0, cfg.key),
-            walkB: cutAndKeyQuadrant(img, 1, 0, cfg.key),
-            wait: cutAndKeyQuadrant(img, 0, 1, cfg.key),
-            cheer: cutAndKeyQuadrant(img, 1, 1, cfg.key),
-          };
+          const cols = cfg.cols || 2;
+          const rows = cfg.rows || 2;
+          let frames;
+          if (cols === 4 && rows === 2) {
+            // Full 8-frame animation sheet!
+            // Row 0: 4-frame walk cycle; Row 1: 2-frame idle/wave + 2-frame cheer/jump!
+            const walk = [
+              cutAndKeyCell(img, 0, 0, cfg.key, 4, 2),
+              cutAndKeyCell(img, 1, 0, cfg.key, 4, 2),
+              cutAndKeyCell(img, 2, 0, cfg.key, 4, 2),
+              cutAndKeyCell(img, 3, 0, cfg.key, 4, 2),
+            ];
+            const idle = [
+              cutAndKeyCell(img, 0, 1, cfg.key, 4, 2),
+              cutAndKeyCell(img, 1, 1, cfg.key, 4, 2),
+            ];
+            const cheer = [
+              cutAndKeyCell(img, 2, 1, cfg.key, 4, 2),
+              cutAndKeyCell(img, 3, 1, cfg.key, 4, 2),
+            ];
+            frames = {
+              walk,
+              idle,
+              cheer,
+              walkA: walk[0],
+              walkB: walk[2],
+              wait: idle[0],
+            };
+          } else {
+            const walkA = cutAndKeyCell(img, 0, 0, cfg.key, 2, 2);
+            const walkB = cutAndKeyCell(img, 1, 0, cfg.key, 2, 2);
+            const wait = cutAndKeyCell(img, 0, 1, cfg.key, 2, 2);
+            const cheerF = cutAndKeyCell(img, 1, 1, cfg.key, 2, 2);
+            frames = {
+              walk: [walkA, walkB],
+              idle: [wait],
+              cheer: [cheerF],
+              walkA,
+              walkB,
+              wait,
+            };
+          }
           _animatedSets.set(itemId, frames);
           // Use the front-facing smiling/waving frame as the Marketplace card portrait!
           _spriteCanvases.set(itemId, frames.wait);
@@ -583,7 +522,7 @@ export function loadMarketArtwork() {
     Object.entries(ITEM_SHEET_MAP).forEach(([itemId, info]) => {
       const img = loadedSheets[info.sheet];
       if (!img) return;
-      _spriteCanvases.set(itemId, cutAndKeyQuadrant(img, info.col, info.row, info.key));
+      _spriteCanvases.set(itemId, cutAndKeyCell(img, info.col, info.row, info.key, 2, 2));
     });
     return _spriteCanvases;
   })();
@@ -998,45 +937,35 @@ export function drawBiboFittingRoom(ctx, equipped, width, height, tick = 0) {
   const animSet = getAnimatedSpriteSet(skinId);
   let skinSprite = getNanoBananaSprite(skinId);
   if (animSet) {
-    // Showcase all 4 live animation frames in the Fitting Room: wave -> walkA -> walkB -> cheer!
-    const phase = Math.floor(tick * 1.15) % 4;
-    const seq = [animSet.wait, animSet.walkA, animSet.walkB, animSet.cheer];
+    // Showcase ALL animation frames smoothly in the Fitting Room (4-frame or 8-frame!)
+    const seq = [...animSet.idle, ...animSet.walk, ...animSet.cheer];
+    const phase = Math.floor(tick * (seq.length > 4 ? 2.4 : 1.35)) % seq.length;
     skinSprite = seq[phase];
   }
   if (skinSprite) {
-    // Full Nano Banana Studio Bibo + real Nano Banana wearable layers!
+    // Clean, polished Whole Bibo + animated Hat perched on top!
     ctx.save();
     ctx.translate(cx, groundY - bounce);
     const squish = Math.sin(tick * 3.5) * 0.03;
     ctx.scale(1 + squish, 1 - squish);
 
-    // Back cape behind Bibo if Hero Blaze Cape is equipped
-    if (equipped.clothes === 'clothes-cape') {
-      const capeSpr = getNanoBananaSprite('clothes-cape');
-      if (capeSpr) ctx.drawImage(capeSpr, -76, -152, 152, 146);
-    }
+    // Whole Bibo animated skin sprite
+    ctx.drawImage(skinSprite, -106, -218, 212, 218);
 
-    // Nano Banana Bibo Skin body
-    ctx.drawImage(skinSprite, -104, -214, 208, 214);
-
-    // Nano Banana Clothes overlay on torso
-    if (equipped.clothes && equipped.clothes !== 'clothes-none' && equipped.clothes !== 'clothes-cape') {
-      const clothSpr = getNanoBananaSprite(equipped.clothes);
-      if (clothSpr) ctx.drawImage(clothSpr, -64, -124, 128, 102);
-    }
-
-    // Nano Banana Shoes overlay at feet
-    if (equipped.shoes && equipped.shoes !== 'shoes-none') {
-      const shoeSpr = getNanoBananaSprite(equipped.shoes);
-      if (shoeSpr) ctx.drawImage(shoeSpr, -52, -52, 104, 58);
-    }
-
-    // Nano Banana Headgear on top of Bibo's head!
+    // Optional animated Hat cleanly perched on Bibo's head!
     if (equipped.headgear && equipped.headgear !== 'hat-none') {
       const hatSpr = getNanoBananaSprite(equipped.headgear);
       if (hatSpr) {
-        const hy = equipped.headgear === 'hat-kitsune' ? -224 : -246;
-        ctx.drawImage(hatSpr, -56, hy, 112, 92);
+        const hatBob = Math.sin(tick * 5.2) * 3;
+        const hatTilt = equipped.headgear === 'hat-beanie'
+          ? Math.sin(tick * 11) * 0.09
+          : Math.sin(tick * 3.5) * 0.06;
+        const hy = equipped.headgear === 'hat-kitsune' ? -224 : -248;
+        ctx.save();
+        ctx.translate(0, hy + 46 + hatBob);
+        ctx.rotate(hatTilt);
+        ctx.drawImage(hatSpr, -56, -46, 112, 92);
+        ctx.restore();
       }
     }
 
@@ -1067,7 +996,12 @@ export function drawBiboFittingRoom(ctx, equipped, width, height, tick = 0) {
     ctx.ellipse(px, groundY + 2, 38, 10, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    const petSpr = getNanoBananaSprite(equipped.pet);
+    const petAnim = getAnimatedSpriteSet(equipped.pet);
+    let petSpr = getNanoBananaSprite(equipped.pet);
+    if (petAnim) {
+      const pSeq = [...petAnim.walk, ...petAnim.idle, ...petAnim.cheer];
+      petSpr = pSeq[Math.floor(tick * 2.4) % pSeq.length];
+    }
     if (petSpr) {
       ctx.save();
       ctx.translate(px, groundY - petBounce);

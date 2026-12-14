@@ -442,7 +442,7 @@
       </div>
       <div class="hero-info">
         <h1>BIBO MARKETPLACE</h1>
-        <p>Walk steps, collect orbs, meet strangers in Duo Mode, or boop Bibo on the home screen to claim skins, clothes, headgear, shoes &amp; pets that follow Bibo live in AR!</p>
+        <p>Walk steps, collect orbs, meet strangers in Duo Mode, or boop Bibo on the home screen to claim Whole Bibos, Hats &amp; Following Pets that animate live in AR!</p>
 
         <div class="stats-grid">
           <div class="stat-box">
@@ -486,7 +486,7 @@
       getProgressForItem,
       loadMarketArtwork,
       loadProfile,
-    } from './js/wardrobe.js?v=33';
+    } from './js/wardrobe.js?v=34';
     import { playBreadcrumbChime, playVictoryFanfare, unlockAudio } from './js/sound.js?v=19';
 
     const previewCanvas = document.getElementById('bibo-preview');
@@ -556,10 +556,8 @@
       statBoops.textContent = profile.stats.boops.toLocaleString();
 
       const slots = [
-        ['SKIN', profile.equipped.skin],
+        ['BIBO', profile.equipped.skin],
         ['HAT', profile.equipped.headgear],
-        ['OUTFIT', profile.equipped.clothes],
-        ['SHOES', profile.equipped.shoes],
         ['PET', profile.equipped.pet],
       ];
       loadoutStrip.innerHTML = slots
@@ -590,7 +588,7 @@
 
         const slotPill = document.createElement('span');
         slotPill.className = `slot-pill ${item.slot}`;
-        slotPill.textContent = item.slot.toUpperCase();
+        slotPill.textContent = item.slot === 'skin' ? 'WHOLE BIBO' : item.slot === 'headgear' ? 'HAT' : 'PET';
 
         const reqPill = document.createElement('span');
         reqPill.className = `req-pill${prog.met || claimed ? ' met' : ''}`;

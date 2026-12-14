@@ -39,17 +39,19 @@ This document is the **Single Source of Truth** for every new Bibo Skin, Pet, We
 
 ## 3. Nano Banana Asset Specs (Strict Consistency Rules)
 
-### A. Marketplace Sprite Sheets (`assets/market/*.jpg`)
-- **Aspect Ratio:** `1:1` square, exact **2×2 grid**.
+### A. Marketplace Sprite Sheets (`assets/market/*.jpg`) — Strictly 3 Polished Categories
+Only **WHOLE BIBOS**, **HATS**, and **PETS** (never awkward 2D clothes or shoes pasted onto a 2D sprite!).
 - **Background:** Uniform flat solid neon magenta **`#FF00FF`** (flood-filled to transparent alpha by `js/wardrobe.js`; preserves green & pastel pink safely!).
-- **Rules:** NO grid lines, NO borders, NO floor shadows, NO text labels, generous magenta padding around every quadrant.
-- **SKINS (NEVER flat recolors!):** Every Skin MUST have its own bold custom costume/aura/accessories (way cooler than default Bibo while keeping his exact chubby round bear proportions) AND its own dedicated **4-frame 2×2 animated sprite sheet** (`assets/market/skin-<slug>-sprites.jpg`):
-  - Top-Left = `walkA` (left leg forward, walking right)
-  - Top-Right = `walkB` (right leg forward, smiling glance back)
-  - Bottom-Left = `wait` (facing front, friendly wave — also used as card portrait!)
-  - Bottom-Right = `cheer` (joyful mid-air jump with both arms raised + theme sparkles!)
-- **PETS (4-Frame Animated):** Every new Pet gets its own dedicated **4-frame 2×2 animated sprite sheet** (`assets/market/pet-<slug>-sprites.jpg`) with `walkA`, `walkB`, `wait`, `cheer`, registered in `ANIMATED_SHEETS` in `js/wardrobe.js`.
-- **Headgear / Clothes / Shoes:** Packed 4 items per 2×2 sheet (`#FF00FF`), standalone forward-facing items sized for a chubby bear (NO head/body/legs inside!).
+- **Rules:** NO grid lines, NO borders, NO floor shadows, NO text labels, generous magenta padding around every cell.
+- **WHOLE BIBOS (Skins) — 8-Frame (`4×2` landscape 16:9 or 2:1) Animated Sprite Sheets:**
+  - **NEVER flat recolors!** Every Whole Bibo skin MUST have its own iconic full costume silhouette, accessories & sparkles while keeping Bibo's exact cute chubby round proportions.
+  - File: `assets/market/skin-<slug>-sprites.jpg` registered in `ANIMATED_SHEETS` with `{ cols: 4, rows: 2 }` (4-frame `2×2` legacy sheets also supported!).
+  - **Row 0 (4 Walk Frames):** `walk1` (left step forward), `walk2` (mid-stride bounce), `walk3` (right step forward), `walk4` (smiling glance back).
+  - **Row 1 (2 Idle + 2 Cheer Frames):** `idle1` (front friendly wave), `idle2` (happy wink/wave peak), `cheer1` (squash anticipation), `cheer2` (mid-air joyful jump with both paws raised & sparkles!).
+- **PETS — 8-Frame (`4×2`) Animated Sprite Sheets:**
+  - File: `assets/market/pet-<slug>-sprites.jpg` registered in `ANIMATED_SHEETS` with `{ cols: 4, rows: 2 }`: 4 waddle/trot frames on Row 0, 2 cute idle frames + 2 joyful jump/cheer frames on Row 1.
+- **HATS (Headgear) — 2×2 Icon Sheet (`#FF00FF`):**
+  - 4 standalone forward-facing hats/crowns/masks per 1:1 2×2 sheet (NO head inside!), cleanly perched & animated on top of Bibo's head in AR.
 
 ### B. Japanese Manga Comics (`assets/comics/issueN-p*.jpg`)
 - **Aspect Ratio:** `3:4` vertical portrait.

@@ -13,7 +13,7 @@ import {
   getItemById,
   loadMarketArtwork,
   loadProfile,
-} from './wardrobe.js?v=33';
+} from './wardrobe.js?v=34';
 
 const DEG2RAD = Math.PI / 180;
 const EYE_HEIGHT = 1.65; // meters
@@ -606,24 +606,18 @@ export class ARRenderer {
     spriteMesh.position.y = 0.875; // Bottom of boots cleanly rests at y = 0
     spritePivot.add(spriteMesh);
 
-    // Optional Marketplace wearable overlays (headgear, clothes, shoes) pinned to Bibo!
-    const makeWearablePlane = (w, h, y, z) => {
-      const m = new THREE.Mesh(
-        new THREE.PlaneGeometry(w, h),
-        new THREE.MeshBasicMaterial({
-          transparent: true,
-          alphaTest: 0.08,
-          side: THREE.DoubleSide,
-        })
-      );
-      m.position.set(0, y, z);
-      m.visible = false;
-      spritePivot.add(m);
-      return m;
-    };
-    const hatOverlay = makeWearablePlane(0.92, 0.92, 1.62, 0.05);
-    const clothesOverlay = makeWearablePlane(0.95, 0.95, 0.72, 0.04);
-    const shoesOverlay = makeWearablePlane(0.76, 0.76, 0.24, 0.05);
+    // Optional animated Hat overlay cleanly perched on top of Bibo's head!
+    const hatOverlay = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.92, 0.92),
+      new THREE.MeshBasicMaterial({
+        transparent: true,
+        alphaTest: 0.08,
+        side: THREE.DoubleSide,
+      })
+    );
+    hatOverlay.position.set(0, 1.62, 0.05);
+    hatOverlay.visible = false;
+    spritePivot.add(hatOverlay);
 
     root.add(spritePivot);
 
@@ -646,8 +640,6 @@ export class ARRenderer {
       spriteMesh,
       spriteFrames: null,
       hatOverlay,
-      clothesOverlay,
-      shoesOverlay,
       matBlaze,
       leftLeg,
       rightLeg,
@@ -717,14 +709,13 @@ export class ARRenderer {
     const ud = this.buddy && this.buddy.userData;
     if (!ud) return;
 
-    // 1. Skin: use each Skin's dedicated 4-frame animated Nano Banana sprite sheet
-    //    (walkA, walkB, wait, cheer) so every unlockable Skin feels alive in AR!
+    // 1. Whole Bibo Skin: supports BOTH 4-frame (2x2) AND 8-frame (4x2) animated sprite sheets!
     const skinId = equipped.skin || 'skin-blaze';
     const skin = getItemById(skinId);
     const animCanvases = getAnimatedSpriteSet(skinId);
-    if (animCanvases) {
+    const convertAnimSet = (prefix, set) => {
       const toTex = (k, canvas) => {
-        const key = `${skinId}:${k}`;
+        const key = `${prefix}:${k}`;
         if (this._wardrobeTexCache.has(key)) return this._wardrobeTexCache.get(key);
         const tex = new THREE.CanvasTexture(canvas);
         tex.colorSpace = THREE.SRGBColorSpace;
@@ -732,21 +723,36 @@ export class ARRenderer {
         this._wardrobeTexCache.set(key, tex);
         return tex;
       };
-      ud.spriteFrames = {
-        walkA: toTex('walkA', animCanvases.walkA),
-        walkB: toTex('walkB', animCanvases.walkB),
-        wait: toTex('wait', animCanvases.wait),
-        cheer: toTex('cheer', animCanvases.cheer),
+      const walk = (set.walk || [set.walkA, set.walkB]).map((c, i) => toTex(`w${i}`, c));
+      const idle = (set.idle || [set.wait]).map((c, i) => toTex(`i${i}`, c));
+      const cheer = (set.cheer || [set.cheer]).map((c, i) => toTex(`c${i}`, c));
+      return {
+        walk,
+        idle,
+        cheer,
+        walkA: walk[0],
+        walkB: walk[walk.length > 1 ? 1 : 0],
+        wait: idle[0],
       };
+    };
+
+    if (animCanvases) {
+      ud.spriteFrames = convertAnimSet(skinId, animCanvases);
       ud.spriteMesh.material.color.set('#ffffff');
-      ud.spriteMesh.material.map = ud.spriteFrames.walkA;
+      ud.spriteMesh.material.map = ud.spriteFrames.walk[0];
       ud.spriteMesh.material.needsUpdate = true;
       ud.spritePivot.visible = true;
       ud.rig.visible = false;
     } else if (this.spriteSets && this.spriteSets.bibo) {
-      ud.spriteFrames = this.spriteSets.bibo;
+      const b = this.spriteSets.bibo;
+      ud.spriteFrames = {
+        walk: [b.walkA, b.walkB],
+        idle: [b.wait],
+        cheer: [b.cheer],
+        ...b,
+      };
       ud.spriteMesh.material.color.set('#ffffff');
-      ud.spriteMesh.material.map = this.spriteSets.bibo.walkA;
+      ud.spriteMesh.material.map = b.walkA;
       ud.spriteMesh.material.needsUpdate = true;
       ud.spritePivot.visible = true;
       ud.rig.visible = false;
@@ -756,22 +762,21 @@ export class ARRenderer {
       ud.matBlaze.emissive.set(skin.bodyHex);
     }
 
-    // 2. Headgear, clothes & shoes overlays
-    const bindOverlay = (mesh, id, noneId) => {
-      if (!mesh) return;
-      if (!id || id === noneId) {
-        mesh.visible = false;
-        return;
+    // 2. Animated Hat overlay perched cleanly on top of Bibo's head!
+    const hatId = equipped.headgear || 'hat-none';
+    this._equippedHatId = hatId;
+    if (ud.hatOverlay) {
+      if (!hatId || hatId === 'hat-none') {
+        ud.hatOverlay.visible = false;
+      } else {
+        ud.hatOverlay.material.map = this._getWardrobeTexture(hatId);
+        ud.hatOverlay.material.needsUpdate = true;
+        ud.hatOverlay.position.y = hatId === 'hat-kitsune' ? 1.54 : 1.64;
+        ud.hatOverlay.visible = true;
       }
-      mesh.material.map = this._getWardrobeTexture(id);
-      mesh.material.needsUpdate = true;
-      mesh.visible = true;
-    };
-    bindOverlay(ud.hatOverlay, equipped.headgear, 'hat-none');
-    bindOverlay(ud.clothesOverlay, equipped.clothes, 'clothes-none');
-    bindOverlay(ud.shoesOverlay, equipped.shoes, 'shoes-none');
+    }
 
-    // 3. Following Pet (supports full 4-frame animated pet sheets when present!)
+    // 3. Following Pet (supports BOTH 4-frame AND 8-frame animated sprite sheets!)
     const petId = equipped.pet || 'pet-none';
     this.petState.equippedPetId = petId;
     this.petState.frames = null;
@@ -781,22 +786,8 @@ export class ARRenderer {
     } else {
       const petAnim = getAnimatedSpriteSet(petId);
       if (petAnim) {
-        const toTex = (k, canvas) => {
-          const key = `${petId}:${k}`;
-          if (this._wardrobeTexCache.has(key)) return this._wardrobeTexCache.get(key);
-          const tex = new THREE.CanvasTexture(canvas);
-          tex.colorSpace = THREE.SRGBColorSpace;
-          tex.needsUpdate = true;
-          this._wardrobeTexCache.set(key, tex);
-          return tex;
-        };
-        this.petState.frames = {
-          walkA: toTex('walkA', petAnim.walkA),
-          walkB: toTex('walkB', petAnim.walkB),
-          wait: toTex('wait', petAnim.wait),
-          cheer: toTex('cheer', petAnim.cheer),
-        };
-        this.petBuddy.userData.mesh.material.map = this.petState.frames.walkA;
+        this.petState.frames = convertAnimSet(petId, petAnim);
+        this.petBuddy.userData.mesh.material.map = this.petState.frames.walk[0];
       } else {
         this.petBuddy.userData.mesh.material.map = this._getWardrobeTexture(petId);
       }
@@ -863,14 +854,13 @@ export class ARRenderer {
       : Math.abs(Math.sin(elapsed * 5.2 + ps.walkCycle * 0.35)) * 0.14;
     const squish = Math.sin(elapsed * 5.2) * 0.05;
     if (ps.frames) {
+      const pick = (arr, rate) => arr[Math.floor(elapsed * rate) % arr.length];
       const petTex =
         ps.hopTimer > 0.12 || this.duoMeetup.active
-          ? ps.frames.cheer
+          ? pick(ps.frames.cheer, 4.5)
           : this.buddyState.mode === 'walk'
-            ? Math.floor(elapsed * 2.4) % 2 === 0
-              ? ps.frames.walkA
-              : ps.frames.walkB
-            : ps.frames.wait;
+            ? pick(ps.frames.walk, ps.frames.walk.length > 2 ? 6.5 : 2.6)
+            : pick(ps.frames.idle, 2.2);
       if (mesh.material.map !== petTex) {
         mesh.material.map = petTex;
         mesh.material.needsUpdate = true;
@@ -1160,12 +1150,20 @@ export class ARRenderer {
       const { rig, spritePivot, spriteMesh, spriteFrames, leftLeg, rightLeg, leftArm, rightArm, head, marker, groundRing } = ud;
 
       if (spriteFrames && spritePivot.visible) {
+        const pick = (v, rate) =>
+          Array.isArray(v) ? v[Math.floor(elapsed * rate) % v.length] : v;
         buddyObj.rotation.y = facePlayerYaw;
         let tex;
         if (dm.timer < 0.95) {
-          tex = Math.floor(elapsed * 5) % 2 === 0 ? spriteFrames.walkA : spriteFrames.walkB;
+          tex = spriteFrames.walk
+            ? pick(spriteFrames.walk, spriteFrames.walk.length > 2 ? 9 : 5)
+            : Math.floor(elapsed * 5) % 2 === 0
+              ? spriteFrames.walkA
+              : spriteFrames.walkB;
         } else {
-          tex = useCheer ? spriteFrames.cheer : spriteFrames.wait;
+          tex = useCheer
+            ? pick(spriteFrames.cheer, 5)
+            : pick(spriteFrames.idle || spriteFrames.wait, 2.5);
         }
         if (spriteMesh.material.map !== tex) {
           spriteMesh.material.map = tex;
@@ -1573,11 +1571,13 @@ export class ARRenderer {
       const facePlayerYaw = Math.atan2(playerLocal.east - bx, -playerLocal.north - bz);
       this.buddy.rotation.y = facePlayerYaw;
 
-      let tex = spriteFrames.wait;
+      const pick = (v, rate) =>
+        Array.isArray(v) ? v[Math.floor(elapsed * rate) % v.length] : v;
+      let tex = pick(spriteFrames.idle || spriteFrames.wait, 2.2);
       let flipX = 1;
 
       if (st.mode === 'celebrate' || st.hopTimer > 0.12) {
-        tex = spriteFrames.cheer;
+        tex = pick(spriteFrames.cheer, 4.8);
         const bounce = Math.abs(Math.sin(elapsed * 5.8));
         spritePivot.position.y = bounce * 0.28 + hopLift;
         spritePivot.rotation.z = Math.sin(elapsed * 6.5) * 0.1;
@@ -1585,9 +1585,13 @@ export class ARRenderer {
         marker.scale.setScalar(1.3);
         groundRing.scale.setScalar(1.15 + Math.sin(elapsed * 6) * 0.15);
       } else if (isMoving) {
-        // Alternate looking-ahead & glancing-back-smiling frames while waddling!
+        // Supports both 4-frame (2 walk frames) and 8-frame (4 silky walk frames) sheets!
         st.walkCycle += dt * 10.5;
-        tex = Math.floor(elapsed * 1.9) % 2 === 0 ? spriteFrames.walkA : spriteFrames.walkB;
+        tex = spriteFrames.walk
+          ? pick(spriteFrames.walk, spriteFrames.walk.length > 2 ? 7.0 : 2.2)
+          : Math.floor(elapsed * 1.9) % 2 === 0
+            ? spriteFrames.walkA
+            : spriteFrames.walkB;
         // Flip horizontally based on whether buddy is walking left or right across player's view
         const relMoveYaw = Math.atan2(
           Math.sin(st.yaw - facePlayerYaw),
@@ -1603,13 +1607,22 @@ export class ARRenderer {
         groundRing.scale.setScalar(1);
       } else {
         // Waiting for player: front-facing waving Bibo with playful squishy rock!
-        tex = spriteFrames.wait;
+        tex = pick(spriteFrames.idle || spriteFrames.wait, 2.4);
         const squish = Math.sin(elapsed * 4.2) * 0.05;
         spritePivot.position.y = Math.abs(Math.sin(elapsed * 3.8)) * 0.07 + hopLift;
         spritePivot.rotation.z = Math.sin(elapsed * 4.2) * 0.08;
         spritePivot.scale.set(1 + squish, 1 - squish, 1);
         marker.scale.setScalar(1.05 + Math.sin(elapsed * 5.5) * 0.25);
         groundRing.scale.setScalar(1 + Math.sin(elapsed * 4.5) * 0.16);
+      }
+
+      // Lively subtle hat animation (Propeller Beanie wiggles fast, Straw Hat sways, Crown bobs!)
+      const hat = this.buddy.userData.hatOverlay;
+      if (hat && hat.visible) {
+        const baseY = this._equippedHatId === 'hat-kitsune' ? 1.54 : 1.64;
+        const speed = this._equippedHatId === 'hat-beanie' ? 14 : 4.5;
+        hat.position.y = baseY + Math.sin(elapsed * 5.5) * 0.025;
+        hat.rotation.z = Math.sin(elapsed * speed) * (this._equippedHatId === 'hat-beanie' ? 0.1 : 0.06);
       }
 
       if (spriteMesh.material.map !== tex) {

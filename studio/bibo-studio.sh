@@ -21,12 +21,10 @@ pad2() {
 }
 
 cmd_status() {
-  local skins pets hats clothes shoes blogs comics_files
+  local skins pets hats blogs comics_files
   skins=$(grep -c "slot: 'skin'" "$ROOT_DIR/js/wardrobe.js" || true)
   pets=$(grep -c "slot: 'pet'" "$ROOT_DIR/js/wardrobe.js" || true)
   hats=$(grep -c "slot: 'headgear'" "$ROOT_DIR/js/wardrobe.js" || true)
-  clothes=$(grep -c "slot: 'clothes'" "$ROOT_DIR/js/wardrobe.js" || true)
-  shoes=$(grep -c "slot: 'shoes'" "$ROOT_DIR/js/wardrobe.js" || true)
   blogs=$(grep -c '<article class="post"' "$ROOT_DIR/blog.html" || true)
   comics_files=$(find "$ROOT_DIR/assets/comics" -maxdepth 1 -name '*.jpg' 2>/dev/null | wc -l | tr -d ' ')
 
@@ -44,7 +42,7 @@ cmd_status() {
   Published Assets:
     • Blog Dispatches : ${blogs}
     • Manga Pages     : ${comics_files}
-    • Marketplace     : ${skins} skins, ${pets} pets, ${hats} hats, ${clothes} clothes, ${shoes} shoes
+    • Marketplace     : ${skins} whole bibos, ${pets} pets, ${hats} hats
 ============================================================
 EOF
 }
@@ -94,7 +92,7 @@ cmd_plan_drop() {
   local theme="${1:-}"
   local slot="${2:-skin}"
   if [[ -z "$theme" ]]; then
-    echo "Usage: $0 plan-drop <theme-slug> [skin|pet|headgear|clothes|shoes]" >&2
+    echo "Usage: $0 plan-drop <theme-slug> [skin|pet|headgear]" >&2
     exit 1
   fi
   local slug
@@ -104,25 +102,31 @@ cmd_plan_drop() {
     local sheet_path="assets/market/${slot}-${slug}-sprites.jpg"
     cat <<EOF
 ====================================================================
-  NANO BANANA ANIMATED ${slot^^} DROP #${NEXT_SKIN_DROP} — THEME: ${theme}
-  Target 4-Frame Sheet: ${sheet_path}
+  NANO BANANA 8-FRAME ANIMATED ${slot^^} DROP #${NEXT_SKIN_DROP} — THEME: ${theme}
+  Target 8-Frame (4x2) Sheet: ${sheet_path}
 ====================================================================
 
-[NANO BANANA PROMPT (1:1 2x2 4-FRAME ANIMATED #FF00FF SHEET)]
-Generate a clean 1:1 square 2x2 animated game sprite sheet (4 distinct animation frames!) of a super cool, iconic "${theme}" ${slot} for sunlit hand-inked indie game bibo.run (Nintendo / Studio Ghibli storybook cel shading, thick #141914 dark ink outlines).
+[NANO BANANA PROMPT (16:9 LANDSCAPE 4x2 8-FRAME ANIMATED #FF00FF SHEET)]
+Generate a clean 16:9 landscape 4-columns by 2-rows (8 distinct animation frames!) game sprite sheet of a super cool, iconic "${theme}" ${slot} for sunlit hand-inked indie game bibo.run (Nintendo / Studio Ghibli storybook cel shading, thick #141914 dark ink outlines).
 STRICT CONSISTENCY RULES:
 - NO boring flat recolors! Give this ${slot} bold unique costume accessories, theme props & sparkles while keeping Bibo's exact cute chubby round proportions.
-- Uniform flat solid neon magenta (#FF00FF) background for flood-fill transparent cutout. NO grid lines, NO borders, NO floor shadows, NO text labels.
-- Top-Left (Walk A): Walking briskly to the right, left leg forward.
-- Top-Right (Walk B): Walking to the right, right leg forward, glancing cheerfully back.
-- Bottom-Left (Idle/Wave): Facing straight forward, smiling warmly, waving happily.
-- Bottom-Right (Cheer/Jump): Jumping joyfully mid-air with arms/paws raised & theme sparkles!
+- Uniform flat solid neon magenta (#FF00FF) background for flood-fill transparent cutout. NO grid lines, NO borders, NO floor shadows, NO text labels, clean even spacing across 4 columns x 2 rows.
+- Row 1 (4 smooth walk frames facing right):
+  (1,1) Walk 1: Left foot stepping forward, arms swinging.
+  (1,2) Walk 2: Mid-stride bounce passing pose.
+  (1,3) Walk 3: Right foot stepping forward, scarf/cape fluttering.
+  (1,4) Walk 4: Cheerful stride glancing happily back over shoulder.
+- Row 2 (2 idle + 2 cheer frames facing front):
+  (2,1) Idle 1: Facing forward smiling warmly, waving one paw.
+  (2,2) Idle 2: Facing forward blinking/giggling with wave at peak.
+  (2,3) Cheer 1: Happy crouched anticipation squash before jumping.
+  (2,4) Cheer 2: Mid-air joyful jump with BOTH paws raised high & theme sparkles!
 
 [WARDROBE.JS REGISTRATION]
 1. Register in ANIMATED_SHEETS in js/wardrobe.js:
-   '${slot}-${slug}': { url: './${sheet_path}?v=$((ASSET_REV + 1))', key: 'magenta' },
+   '${slot}-${slug}': { url: './${sheet_path}?v=$((ASSET_REV + 1))', key: 'magenta', cols: 4, rows: 2 },
 2. Add '${slot}-${slug}' entry to CATALOG in js/wardrobe.js.
-3. Increment NEXT_SKIN_DROP in studio/state.env and run: ./studio/bibo-studio.sh release "Add ${theme} animated ${slot}"
+3. Increment NEXT_SKIN_DROP in studio/state.env and run: ./studio/bibo-studio.sh release "Add ${theme} 8-frame animated ${slot}"
 EOF
     return 0
   fi
