@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { haversineDistance, latLngToLocalENU, offsetLatLng } from './geo.js?v=25';
 import { loadBiboSpriteSets } from './bibo-sprites.js?v=25';
 import { createHandInkedPropTextures } from './bibo-props-2d.js?v=29';
-import { drawAccessoryArtwork, getItemById, loadProfile } from './wardrobe.js?v=31';
+import { drawAccessoryArtwork, getItemById, getNanoBananaSprite, loadMarketArtwork, loadProfile } from './wardrobe.js?v=32';
 
 const DEG2RAD = Math.PI / 180;
 const EYE_HEIGHT = 1.65; // meters
@@ -172,10 +172,16 @@ export class ARRenderer {
     this.clock = new THREE.Clock();
     this.showBackdrop = true;
     this.spriteSets = null;
+    this._currentEquipped = loadProfile().equipped;
 
     window.addEventListener('resize', () => this.resize());
-    this.applyWardrobe(loadProfile().equipped);
+    this.applyWardrobe(this._currentEquipped);
     this._bootSprites();
+    // Upgrade Marketplace skin, gear & following pet to Nano Banana artwork once loaded!
+    loadMarketArtwork().then(() => {
+      this._wardrobeTexCache.clear();
+      this.applyWardrobe(this._currentEquipped);
+    });
   }
 
   /**
@@ -196,6 +202,7 @@ export class ARRenderer {
       };
       attach(this.buddy, sets.bibo);
       attach(this.partnerBuddy, sets.partner);
+      this.applyWardrobe(this._currentEquipped);
     } catch (err) {
       console.warn('[BiboSprites] Falling back to 3D buddy:', err);
     }
@@ -700,17 +707,38 @@ export class ARRenderer {
    * Apply equipped Marketplace skin, headgear, clothes, shoes, and following pet live to Bibo!
    */
   applyWardrobe(equipped = {}) {
+    this._currentEquipped = { ...equipped };
     const ud = this.buddy && this.buddy.userData;
     if (!ud) return;
 
-    // 1. Skin tint on sprite + 3D fallback rig
-    const skin = getItemById(equipped.skin || 'skin-blaze');
-    if (skin) {
-      ud.spriteMesh.material.color.set(skin.tint || '#ffffff');
-      if (ud.matBlaze && skin.bodyHex) {
-        ud.matBlaze.color.set(skin.bodyHex);
-        ud.matBlaze.emissive.set(skin.bodyHex);
-      }
+    // 1. Skin: use authentic Nano Banana skin sprite when equipped (Matcha / Gold / Sakura / Manga),
+    //    or full 4-frame animated Trail Blaze sprite sheet!
+    const skinId = equipped.skin || 'skin-blaze';
+    const skin = getItemById(skinId);
+    if (skinId !== 'skin-blaze' && getNanoBananaSprite(skinId)) {
+      const skinTex = this._getWardrobeTexture(skinId);
+      ud.spriteFrames = {
+        walkA: skinTex,
+        walkB: skinTex,
+        wait: skinTex,
+        cheer: skinTex,
+      };
+      ud.spriteMesh.material.color.set('#ffffff');
+      ud.spriteMesh.material.map = skinTex;
+      ud.spriteMesh.material.needsUpdate = true;
+      ud.spritePivot.visible = true;
+      ud.rig.visible = false;
+    } else if (this.spriteSets && this.spriteSets.bibo) {
+      ud.spriteFrames = this.spriteSets.bibo;
+      ud.spriteMesh.material.color.set(skin ? skin.tint || '#ffffff' : '#ffffff');
+      ud.spriteMesh.material.map = this.spriteSets.bibo.walkA;
+      ud.spriteMesh.material.needsUpdate = true;
+      ud.spritePivot.visible = true;
+      ud.rig.visible = false;
+    }
+    if (skin && ud.matBlaze && skin.bodyHex) {
+      ud.matBlaze.color.set(skin.bodyHex);
+      ud.matBlaze.emissive.set(skin.bodyHex);
     }
 
     // 2. Headgear, clothes & shoes overlays

@@ -20,10 +20,10 @@ import {
   searchPlace,
 } from './geo.js?v=19';
 import { SensorController } from './sensors.js?v=19';
-import { ARRenderer } from './ar-renderer.js?v=31';
+import { ARRenderer } from './ar-renderer.js?v=32';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
 import { DuoMatchmaker } from './duo-match.js?v=27';
-import { addProgress, countClaimable, loadProfile } from './wardrobe.js?v=31';
+import { addProgress, countClaimable, loadProfile } from './wardrobe.js?v=32';
 import {
   playBreadcrumbChime,
   playMascotBoop,

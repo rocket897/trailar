@@ -366,7 +366,210 @@ export function countClaimable(profile) {
 }
 
 // ============================================================================
-// Hand-Inked Canvas2D Artwork Generator for Accessories, Pets & Fitting Room
+// Nano Banana Marketplace Sprite Sheet Loader (Flood-Fill Chroma-Key Cutout)
+// ============================================================================
+const MARKET_SHEETS = {
+  skins: './assets/market/skins-sheet.jpg?v=32',
+  pets: './assets/market/pets-sheet.jpg?v=32',
+  headgear: './assets/market/headgear-sheet.jpg?v=32',
+  clothes: './assets/market/clothes-sheet.jpg?v=32',
+  shoes: './assets/market/shoes-sheet.jpg?v=32',
+  classic: './assets/art/bibo-sprites.jpg?v=25',
+};
+
+const ITEM_SHEET_MAP = {
+  'skin-blaze': { sheet: 'classic', col: 0, row: 1, key: 'green' },
+  'skin-matcha': { sheet: 'skins', col: 0, row: 0, key: 'magenta' },
+  'skin-gold': { sheet: 'skins', col: 1, row: 0, key: 'magenta' },
+  'skin-sakura': { sheet: 'skins', col: 0, row: 1, key: 'magenta' },
+  'skin-manga': { sheet: 'skins', col: 1, row: 1, key: 'magenta' },
+
+  'pet-duck': { sheet: 'pets', col: 0, row: 0, key: 'magenta' },
+  'pet-shiba': { sheet: 'pets', col: 1, row: 0, key: 'magenta' },
+  'pet-kitsune': { sheet: 'pets', col: 0, row: 1, key: 'magenta' },
+  'pet-tanuki': { sheet: 'pets', col: 1, row: 1, key: 'magenta' },
+
+  'hat-beanie': { sheet: 'headgear', col: 0, row: 0, key: 'magenta' },
+  'hat-kasa': { sheet: 'headgear', col: 1, row: 0, key: 'magenta' },
+  'hat-crown': { sheet: 'headgear', col: 0, row: 1, key: 'magenta' },
+  'hat-kitsune': { sheet: 'headgear', col: 1, row: 1, key: 'magenta' },
+
+  'clothes-hoodie': { sheet: 'clothes', col: 0, row: 0, key: 'magenta' },
+  'clothes-cape': { sheet: 'clothes', col: 1, row: 0, key: 'magenta' },
+  'clothes-haori': { sheet: 'clothes', col: 0, row: 1, key: 'magenta' },
+  'clothes-vest': { sheet: 'clothes', col: 1, row: 1, key: 'magenta' },
+
+  'shoes-sneakers': { sheet: 'shoes', col: 0, row: 0, key: 'magenta' },
+  'shoes-geta': { sheet: 'shoes', col: 1, row: 0, key: 'magenta' },
+  'shoes-rocket': { sheet: 'shoes', col: 0, row: 1, key: 'magenta' },
+  'shoes-skates': { sheet: 'shoes', col: 1, row: 1, key: 'magenta' },
+};
+
+const _spriteCanvases = new Map();
+let _marketArtPromise = null;
+
+function loadImage(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = url;
+  });
+}
+
+function isBgPixel(r, g, b, mode) {
+  if (mode === 'green') {
+    return g > 145 && g - r > 42 && g - b > 42;
+  }
+  // Neon #FF00FF magenta (high R & B, low G — leaves pastel sakura pink untouched!)
+  return r > 155 && b > 155 && g < 120 && r - g > 65 && b - g > 65;
+}
+
+function cutAndKeyQuadrant(img, col, row, keyMode) {
+  const halfW = Math.floor(img.naturalWidth / 2);
+  const halfH = Math.floor(img.naturalHeight / 2);
+  const pad = Math.floor(halfW * 0.02);
+  const sx = col * halfW + pad;
+  const sy = row * halfH + pad;
+  const sw = halfW - pad * 2;
+  const sh = halfH - pad * 2;
+
+  const outSize = 384;
+  const work = document.createElement('canvas');
+  work.width = outSize;
+  work.height = outSize;
+  const ctx = work.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outSize, outSize);
+
+  const imgData = ctx.getImageData(0, 0, outSize, outSize);
+  const d = imgData.data;
+  const total = outSize * outSize;
+  const visited = new Uint8Array(total);
+  const queue = new Int32Array(total);
+  let head = 0;
+  let tail = 0;
+
+  const tryPush = (idx) => {
+    if (visited[idx]) return;
+    const p = idx * 4;
+    if (isBgPixel(d[p], d[p + 1], d[p + 2], keyMode)) {
+      visited[idx] = 1;
+      queue[tail++] = idx;
+    }
+  };
+
+  // Seed flood-fill from all 4 edges so interior colors (like Sakura Pink!) are never keyed out
+  for (let x = 0; x < outSize; x++) {
+    tryPush(x);
+    tryPush((outSize - 1) * outSize + x);
+  }
+  for (let y = 0; y < outSize; y++) {
+    tryPush(y * outSize);
+    tryPush(y * outSize + (outSize - 1));
+  }
+
+  while (head < tail) {
+    const idx = queue[head++];
+    const p = idx * 4;
+    d[p + 3] = 0;
+
+    const x = idx % outSize;
+    const y = (idx - x) / outSize;
+    if (x > 0) tryPush(idx - 1);
+    if (x < outSize - 1) tryPush(idx + 1);
+    if (y > 0) tryPush(idx - outSize);
+    if (y < outSize - 1) tryPush(idx + outSize);
+  }
+
+  // Softly de-fringe 1px anti-aliased edge pixels touching transparent background
+  for (let y = 1; y < outSize - 1; y++) {
+    for (let x = 1; x < outSize - 1; x++) {
+      const idx = y * outSize + x;
+      if (visited[idx]) continue;
+      if (
+        visited[idx - 1] ||
+        visited[idx + 1] ||
+        visited[idx - outSize] ||
+        visited[idx + outSize]
+      ) {
+        const p = idx * 4;
+        const r = d[p];
+        const g = d[p + 1];
+        const b = d[p + 2];
+        if (keyMode === 'magenta' && r - g > 30 && b - g > 30) {
+          d[p + 3] = 0;
+        } else if (keyMode === 'green' && g - r > 22 && g - b > 22) {
+          d[p + 3] = 0;
+        }
+      }
+    }
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+
+  // Tightly crop bounding box & re-center neatly so every sprite fills its card & AR plane!
+  let minX = outSize;
+  let minY = outSize;
+  let maxX = 0;
+  let maxY = 0;
+  for (let y = 0; y < outSize; y++) {
+    for (let x = 0; x < outSize; x++) {
+      if (d[(y * outSize + x) * 4 + 3] > 20) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX <= minX || maxY <= minY) return work;
+
+  const bw = maxX - minX + 1;
+  const bh = maxY - minY + 1;
+  const trimmed = document.createElement('canvas');
+  trimmed.width = 320;
+  trimmed.height = 320;
+  const tctx = trimmed.getContext('2d');
+  const margin = 16;
+  const avail = 320 - margin * 2;
+  const scale = Math.min(avail / bw, avail / bh);
+  const dw = bw * scale;
+  const dh = bh * scale;
+  tctx.drawImage(work, minX, minY, bw, bh, (320 - dw) / 2, (320 - dh) / 2, dw, dh);
+  return trimmed;
+}
+
+export function getNanoBananaSprite(itemId) {
+  return _spriteCanvases.get(itemId) || null;
+}
+
+export function loadMarketArtwork() {
+  if (_marketArtPromise) return _marketArtPromise;
+  _marketArtPromise = (async () => {
+    const loadedSheets = {};
+    await Promise.all(
+      Object.entries(MARKET_SHEETS).map(async ([name, url]) => {
+        try {
+          loadedSheets[name] = await loadImage(url);
+        } catch (err) {
+          console.warn(`[Wardrobe] Could not load ${name} sheet:`, err);
+        }
+      })
+    );
+
+    Object.entries(ITEM_SHEET_MAP).forEach(([itemId, info]) => {
+      const img = loadedSheets[info.sheet];
+      if (!img) return;
+      _spriteCanvases.set(itemId, cutAndKeyQuadrant(img, info.col, info.row, info.key));
+    });
+    return _spriteCanvases;
+  })();
+  return _marketArtPromise;
+}
+
+// ============================================================================
+// Hand-Inked Canvas2D Artwork Generator (instant fallback + Nano Banana overlay)
 // ============================================================================
 const INK = '#141914';
 const PAPER = '#f4eee2';
@@ -377,6 +580,11 @@ const PINE = '#1f6e43';
 
 export function drawAccessoryArtwork(ctx, itemId, size = 256) {
   ctx.clearRect(0, 0, size, size);
+  const nb = getNanoBananaSprite(itemId);
+  if (nb) {
+    ctx.drawImage(nb, 0, 0, size, size);
+    return;
+  }
   const s = size / 256;
   ctx.save();
   ctx.scale(s, s);
@@ -753,154 +961,95 @@ export function drawAccessoryArtwork(ctx, itemId, size = 256) {
  */
 export function drawBiboFittingRoom(ctx, equipped, width, height, tick = 0) {
   ctx.clearRect(0, 0, width, height);
-  const skin = getItemById(equipped.skin) || CATALOG[0];
-  const bodyColor = skin.bodyHex || BLAZE;
-  const cx = equipped.pet && equipped.pet !== 'pet-none' ? width * 0.42 : width * 0.5;
-  const groundY = height * 0.84;
+  const hasPet = equipped.pet && equipped.pet !== 'pet-none';
+  const cx = hasPet ? width * 0.40 : width * 0.50;
+  const groundY = height * 0.88;
   const bounce = Math.abs(Math.sin(tick * 3.5)) * 7;
 
-  // Ground shadow
+  // Ground shadow under Bibo
   ctx.fillStyle = 'rgba(20, 25, 20, 0.16)';
   ctx.beginPath();
-  ctx.ellipse(cx, groundY + 4, 66, 16, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, groundY + 2, 68, 15, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.save();
-  ctx.translate(cx, groundY - bounce);
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 6;
+  const skinSprite = getNanoBananaSprite(equipped.skin || 'skin-blaze');
+  if (skinSprite) {
+    // Full Nano Banana Studio Bibo + real Nano Banana wearable layers!
+    ctx.save();
+    ctx.translate(cx, groundY - bounce);
+    const squish = Math.sin(tick * 3.5) * 0.03;
+    ctx.scale(1 + squish, 1 - squish);
 
-  // Back cape if equipped
-  if (equipped.clothes === 'clothes-cape') {
-    ctx.fillStyle = BLAZE;
-    ctx.beginPath();
-    ctx.moveTo(-42, -96); ctx.lineTo(42, -96);
-    ctx.quadraticCurveTo(72, -45, 76, -6);
-    ctx.quadraticCurveTo(0, -18, -76, -6);
-    ctx.quadraticCurveTo(-72, -45, -42, -96);
-    ctx.closePath(); ctx.fill(); ctx.stroke();
-  }
-
-  // Yellow backpack peeking behind
-  ctx.fillStyle = GOLD;
-  ctx.beginPath(); ctx.roundRect(30, -98, 28, 44, 10); ctx.fill(); ctx.stroke();
-
-  // Stubby legs & shoes
-  const drawShoe = (sx) => {
-    if (equipped.shoes === 'shoes-sneakers') {
-      ctx.fillStyle = COBALT;
-      ctx.beginPath(); ctx.roundRect(sx - 20, -24, 42, 24, 10); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = PAPER;
-      ctx.fillRect(sx - 18, -8, 38, 7);
-    } else if (equipped.shoes === 'shoes-geta') {
-      ctx.fillStyle = '#d49a5a';
-      ctx.beginPath(); ctx.roundRect(sx - 20, -18, 40, 14, 5); ctx.fill(); ctx.stroke();
-      ctx.fillRect(sx - 12, -6, 8, 8); ctx.fillRect(sx + 4, -6, 8, 8);
-    } else if (equipped.shoes === 'shoes-rocket') {
-      ctx.fillStyle = GOLD;
-      ctx.beginPath(); ctx.roundRect(sx - 18, -28, 38, 26, 10); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = BLAZE;
-      ctx.beginPath(); ctx.arc(sx, 2, 7, 0, Math.PI * 2); ctx.fill();
-    } else if (equipped.shoes === 'shoes-skates') {
-      ctx.fillStyle = '#ff7aa2';
-      ctx.beginPath(); ctx.roundRect(sx - 18, -28, 36, 20, 8); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = GOLD;
-      ctx.beginPath(); ctx.arc(sx - 9, -4, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.beginPath(); ctx.arc(sx + 9, -4, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    } else {
-      ctx.fillStyle = bodyColor;
-      ctx.beginPath(); ctx.roundRect(sx - 18, -24, 36, 24, 10); ctx.fill(); ctx.stroke();
+    // Back cape behind Bibo if Hero Blaze Cape is equipped
+    if (equipped.clothes === 'clothes-cape') {
+      const capeSpr = getNanoBananaSprite('clothes-cape');
+      if (capeSpr) ctx.drawImage(capeSpr, -76, -152, 152, 146);
     }
-  };
-  drawShoe(-24);
-  drawShoe(24);
 
-  // Chubby body
-  ctx.fillStyle = bodyColor;
-  ctx.beginPath(); ctx.ellipse(0, -68, 52, 48, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // Nano Banana Bibo Skin body
+    ctx.drawImage(skinSprite, -104, -214, 208, 214);
 
-  // Cream belly patch
-  ctx.fillStyle = PAPER;
-  ctx.beginPath(); ctx.ellipse(0, -62, 34, 32, 0, 0, Math.PI * 2); ctx.fill();
+    // Nano Banana Clothes overlay on torso
+    if (equipped.clothes && equipped.clothes !== 'clothes-none' && equipped.clothes !== 'clothes-cape') {
+      const clothSpr = getNanoBananaSprite(equipped.clothes);
+      if (clothSpr) ctx.drawImage(clothSpr, -64, -124, 128, 102);
+    }
 
-  // Clothes overlay
-  if (equipped.clothes === 'clothes-hoodie') {
-    ctx.fillStyle = PINE;
-    ctx.beginPath(); ctx.roundRect(-48, -104, 96, 66, 26); ctx.fill(); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(0, -102); ctx.lineTo(0, -38); ctx.stroke();
-  } else if (equipped.clothes === 'clothes-haori') {
-    ctx.fillStyle = COBALT;
-    ctx.beginPath(); ctx.roundRect(-52, -104, 104, 68, 20); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = PAPER;
-    ctx.fillRect(-14, -104, 28, 68); ctx.strokeRect(-14, -104, 28, 68);
-    ctx.strokeStyle = GOLD; ctx.lineWidth = 6;
-    ctx.beginPath(); ctx.moveTo(-16, -74); ctx.lineTo(16, -74); ctx.stroke();
+    // Nano Banana Shoes overlay at feet
+    if (equipped.shoes && equipped.shoes !== 'shoes-none') {
+      const shoeSpr = getNanoBananaSprite(equipped.shoes);
+      if (shoeSpr) ctx.drawImage(shoeSpr, -52, -52, 104, 58);
+    }
+
+    // Nano Banana Headgear on top of Bibo's head!
+    if (equipped.headgear && equipped.headgear !== 'hat-none') {
+      const hatSpr = getNanoBananaSprite(equipped.headgear);
+      if (hatSpr) {
+        const hy = equipped.headgear === 'hat-kitsune' ? -224 : -246;
+        ctx.drawImage(hatSpr, -56, hy, 112, 92);
+      }
+    }
+
+    ctx.restore();
+  } else {
+    // Instant Canvas2D fallback while Nano Banana sheets finish downloading
+    const skin = getItemById(equipped.skin) || CATALOG[0];
+    const bodyColor = skin.bodyHex || BLAZE;
+    ctx.save();
+    ctx.translate(cx, groundY - bounce);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
     ctx.strokeStyle = INK;
-  } else if (equipped.clothes === 'clothes-vest') {
-    ctx.fillStyle = GOLD;
-    ctx.beginPath(); ctx.roundRect(-46, -104, 92, 64, 22); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = BLAZE;
-    ctx.beginPath(); ctx.moveTo(0, -90); ctx.lineTo(14, -72); ctx.lineTo(0, -54); ctx.lineTo(-14, -72); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.lineWidth = 6;
+    ctx.fillStyle = bodyColor;
+    ctx.beginPath(); ctx.ellipse(0, -68, 52, 48, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = PAPER;
+    ctx.beginPath(); ctx.ellipse(0, -138, 46, 40, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.restore();
   }
 
-  // Cozy golden scarf
-  ctx.fillStyle = GOLD;
-  ctx.beginPath(); ctx.roundRect(-38, -112, 76, 20, 10); ctx.fill(); ctx.stroke();
-
-  // Stubby waving arms
-  ctx.fillStyle = bodyColor;
-  ctx.beginPath(); ctx.ellipse(-52, -74, 16, 12, -0.4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  ctx.beginPath(); ctx.ellipse(54, -84 + Math.sin(tick * 6) * 5, 16, 12, 0.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-
-  // Ears + Big Plush Head
-  ctx.fillStyle = bodyColor;
-  ctx.beginPath(); ctx.arc(-36, -162, 16, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  ctx.beginPath(); ctx.arc(36, -162, 16, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-
-  ctx.fillStyle = PAPER;
-  ctx.beginPath(); ctx.ellipse(0, -138, 46, 40, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-
-  // Eyes, blush, nose & smile
-  ctx.fillStyle = '#ff857a';
-  ctx.beginPath(); ctx.ellipse(-28, -130, 9, 5.5, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.ellipse(28, -130, 9, 5.5, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = INK;
-  ctx.beginPath(); ctx.arc(-16, -140, 6.5, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.arc(16, -140, 6.5, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#fff';
-  ctx.beginPath(); ctx.arc(-14, -142, 2.2, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.arc(18, -142, 2.2, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = INK;
-  ctx.beginPath(); ctx.ellipse(0, -132, 5, 3.5, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.lineWidth = 4;
-  ctx.beginPath(); ctx.moveTo(-8, -124); ctx.quadraticCurveTo(0, -117, 8, -124); ctx.stroke();
-
-  // Headgear drawn on top of head!
-  const hatCanvas = document.createElement('canvas');
-  hatCanvas.width = 128;
-  hatCanvas.height = 128;
-  const hctx = hatCanvas.getContext('2d');
-  drawAccessoryArtwork(hctx, equipped.headgear || 'hat-none', 128);
-  const hatOffsetY = equipped.headgear === 'hat-kitsune' ? -206 : -224;
-  ctx.drawImage(hatCanvas, -46, hatOffsetY, 92, 92);
-
-  ctx.restore();
-
-  // Equipped Following Pet bouncing cheerfully right beside Bibo!
-  if (equipped.pet && equipped.pet !== 'pet-none') {
-    const px = width * 0.76;
+  // Equipped Nano Banana Following Pet bouncing cheerfully right beside Bibo!
+  if (hasPet) {
+    const px = width * 0.77;
     const petBounce = Math.abs(Math.sin(tick * 4.6 + 0.8)) * 9;
     ctx.fillStyle = 'rgba(20, 25, 20, 0.15)';
     ctx.beginPath();
-    ctx.ellipse(px, groundY + 4, 34, 9, 0, 0, Math.PI * 2);
+    ctx.ellipse(px, groundY + 2, 38, 10, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    const petCanvas = document.createElement('canvas');
-    petCanvas.width = 160;
-    petCanvas.height = 160;
-    drawAccessoryArtwork(petCanvas.getContext('2d'), equipped.pet, 160);
-    ctx.drawImage(petCanvas, px - 48, groundY - 94 - petBounce, 96, 96);
+    const petSpr = getNanoBananaSprite(equipped.pet);
+    if (petSpr) {
+      ctx.save();
+      ctx.translate(px, groundY - petBounce);
+      ctx.rotate(Math.sin(tick * 4.6) * 0.06);
+      ctx.drawImage(petSpr, -58, -112, 116, 116);
+      ctx.restore();
+    } else {
+      const petCanvas = document.createElement('canvas');
+      petCanvas.width = 160;
+      petCanvas.height = 160;
+      drawAccessoryArtwork(petCanvas.getContext('2d'), equipped.pet, 160);
+      ctx.drawImage(petCanvas, px - 52, groundY - 102 - petBounce, 104, 104);
+    }
   }
 }

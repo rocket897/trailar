@@ -484,8 +484,9 @@
       equipItem,
       getItemById,
       getProgressForItem,
+      loadMarketArtwork,
       loadProfile,
-    } from './js/wardrobe.js?v=31';
+    } from './js/wardrobe.js?v=32';
     import { playBreadcrumbChime, playVictoryFanfare, unlockAudio } from './js/sound.js?v=19';
 
     const previewCanvas = document.getElementById('bibo-preview');
@@ -678,6 +679,10 @@
     renderFilters();
     renderHeaderStats();
     renderGrid();
+    // Upgrade all cards & fitting room to full Nano Banana studio sprites once loaded!
+    loadMarketArtwork().then(() => {
+      renderGrid();
+    });
     requestAnimationFrame(tickPreview);
   </script>
 </body>
