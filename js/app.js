@@ -23,7 +23,14 @@ import { SensorController } from './sensors.js?v=19';
 import { ARRenderer } from './ar-renderer.js?v=34';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
 import { DuoMatchmaker } from './duo-match.js?v=27';
-import { addProgress, countClaimable, loadProfile } from './wardrobe.js?v=34';
+import {
+  addProgress,
+  countClaimable,
+  getAnimatedSpriteSet,
+  getNanoBananaSprite,
+  loadMarketArtwork,
+  loadProfile,
+} from './wardrobe.js?v=34';
 import {
   playBreadcrumbChime,
   playMascotBoop,
@@ -85,18 +92,21 @@ class TrailApp {
 
     this._bindEvents();
     this._refreshMarketBadge();
+    this._syncTitleScreenBibo();
     this._checkSharedTrailHash();
     this._startLoop();
 
-    // Refresh equipped gear & pet if player returns from Market tab
+    // Refresh equipped gear, pet & title screen Bibo if player returns from Market
     window.addEventListener('pageshow', () => {
       this.ar.applyWardrobe(loadProfile().equipped);
       this._refreshMarketBadge();
+      this._syncTitleScreenBibo();
     });
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) {
         this.ar.applyWardrobe(loadProfile().equipped);
         this._refreshMarketBadge();
+        this._syncTitleScreenBibo();
       }
     });
   }
@@ -318,6 +328,52 @@ class TrailApp {
     });
   }
 
+  _drawTitleBiboToCanvas(canvas, { cheer = false } = {}) {
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const equipped = loadProfile().equipped;
+    const skinId = equipped.skin || 'skin-blaze';
+    const animSet = getAnimatedSpriteSet(skinId);
+    let spr = getNanoBananaSprite(skinId);
+    if (animSet) {
+      spr = cheer
+        ? (Array.isArray(animSet.cheer) ? animSet.cheer[0] : animSet.cheer)
+        : animSet.wait;
+    }
+    if (!spr) return;
+
+    const hatSpr =
+      equipped.headgear && equipped.headgear !== 'hat-none'
+        ? getNanoBananaSprite(equipped.headgear)
+        : null;
+
+    // Leave tiny top headroom when an extra Hat is equipped so it never clips!
+    const topPad = hatSpr ? h * 0.14 : h * 0.04;
+    const bodySize = h - topPad - h * 0.02;
+    ctx.drawImage(spr, (w - bodySize) / 2, topPad, bodySize, bodySize);
+
+    if (hatSpr) {
+      const hatW = bodySize * 0.56;
+      const hatH = bodySize * 0.46;
+      const hatY = equipped.headgear === 'hat-kitsune' ? topPad - hatH * 0.12 : topPad - hatH * 0.34;
+      ctx.drawImage(hatSpr, (w - hatW) / 2, Math.max(0, hatY), hatW, hatH);
+    }
+  }
+
+  _syncTitleScreenBibo() {
+    loadMarketArtwork().then(() => {
+      const heroCanvas = document.getElementById('hero-bibo-canvas');
+      if (heroCanvas) this._drawTitleBiboToCanvas(heroCanvas, { cheer: false });
+      document.querySelectorAll('.mascot-art').forEach((c) => {
+        this._drawTitleBiboToCanvas(c, { cheer: false });
+      });
+    });
+  }
+
   _bindMascotBoops() {
     const peekers = document.querySelectorAll('.mascot-peek');
     if (!peekers.length || !this.dom.mascotFxLayer) return;
@@ -352,7 +408,15 @@ class TrailApp {
         const isSpin = !isMegaChonk && boopCount % 3 === 0;
         const inner = el.querySelector('.mascot-inner');
 
-        // Trigger jelly squish, 720 helicopter spin, or 2.15x MEGA CHONK inflation!
+        // Trigger jelly squish, 720 helicopter spin, or 2.15x MEGA CHONK inflation + cheer pose!
+        const artCanvas = el.querySelector('.mascot-art');
+        if (artCanvas) {
+          this._drawTitleBiboToCanvas(artCanvas, { cheer: true });
+          clearTimeout(artCanvas._cheerTimer);
+          artCanvas._cheerTimer = setTimeout(() => {
+            this._drawTitleBiboToCanvas(artCanvas, { cheer: false });
+          }, 720);
+        }
         if (inner) {
           inner.classList.remove('fx-squish', 'fx-spin', 'fx-chonk');
           void inner.offsetWidth;
@@ -406,26 +470,26 @@ class TrailApp {
           setTimeout(() => piece.remove(), 850);
         }
 
-        // Every even boop starting at 4: launch a runaway spinning mini-mascot across the whole screen!
+        // Every even boop starting at 4: launch a runaway spinning mini in-game Bibo across the whole screen!
         if (boopCount >= 4 && boopCount % 2 === 0) {
-          const svg = el.querySelector('svg');
-          if (svg) {
-            const zoomie = document.createElement('div');
-            zoomie.className = 'zoomie-mascot';
-            const fromLeft = e.clientX < window.innerWidth * 0.5;
-            const sy = Math.max(80, Math.min(window.innerHeight - 160, e.clientY));
-            const ey = Math.max(80, Math.min(window.innerHeight - 160, window.innerHeight - sy));
-            zoomie.style.setProperty('--sx', fromLeft ? '-90px' : `${window.innerWidth + 20}px`);
-            zoomie.style.setProperty('--ex', fromLeft ? `${window.innerWidth + 90}px` : '-110px');
-            zoomie.style.setProperty('--sy', `${sy}px`);
-            zoomie.style.setProperty('--ey', `${ey}px`);
-            const cloneSvg = svg.cloneNode(true);
-            cloneSvg.setAttribute('width', '78');
-            cloneSvg.setAttribute('height', '78');
-            zoomie.appendChild(cloneSvg);
-            this.dom.mascotFxLayer.appendChild(zoomie);
-            setTimeout(() => zoomie.remove(), 1100);
-          }
+          const zoomie = document.createElement('div');
+          zoomie.className = 'zoomie-mascot';
+          const fromLeft = e.clientX < window.innerWidth * 0.5;
+          const sy = Math.max(80, Math.min(window.innerHeight - 160, e.clientY));
+          const ey = Math.max(80, Math.min(window.innerHeight - 160, window.innerHeight - sy));
+          zoomie.style.setProperty('--sx', fromLeft ? '-90px' : `${window.innerWidth + 20}px`);
+          zoomie.style.setProperty('--ex', fromLeft ? `${window.innerWidth + 90}px` : '-110px');
+          zoomie.style.setProperty('--sy', `${sy}px`);
+          zoomie.style.setProperty('--ey', `${ey}px`);
+          const zCanvas = document.createElement('canvas');
+          zCanvas.width = 160;
+          zCanvas.height = 160;
+          zCanvas.style.width = '84px';
+          zCanvas.style.height = '84px';
+          this._drawTitleBiboToCanvas(zCanvas, { cheer: true });
+          zoomie.appendChild(zCanvas);
+          this.dom.mascotFxLayer.appendChild(zoomie);
+          setTimeout(() => zoomie.remove(), 1100);
         }
       });
     });
