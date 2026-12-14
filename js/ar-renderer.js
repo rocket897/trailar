@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { haversineDistance, latLngToLocalENU, offsetLatLng } from './geo.js?v=25';
 import { loadBiboSpriteSets } from './bibo-sprites.js?v=25';
 import { createHandInkedPropTextures } from './bibo-props-2d.js?v=29';
+import { drawAccessoryArtwork, getItemById, loadProfile } from './wardrobe.js?v=31';
 
 const DEG2RAD = Math.PI / 180;
 const EYE_HEIGHT = 1.65; // meters
@@ -151,6 +152,18 @@ export class ARRenderer {
       spot: null,
     };
 
+    // Equipped Following Pet that waddles & hops right behind Orange Bibo in AR!
+    this._wardrobeTexCache = new Map();
+    this.petBuddy = this._createPetBuddy();
+    this.petBuddy.visible = false;
+    this.worldGroup.add(this.petBuddy);
+    this.petState = {
+      pos: null,
+      hopTimer: 0,
+      walkCycle: 0,
+      equippedPetId: 'pet-none',
+    };
+
     // Subtle ground-lock scan reticle (shown briefly in WebXR when locking onto sidewalk)
     this.xrReticle = this._createXRReticle();
     this.xrReticle.visible = false;
@@ -161,6 +174,7 @@ export class ARRenderer {
     this.spriteSets = null;
 
     window.addEventListener('resize', () => this.resize());
+    this.applyWardrobe(loadProfile().equipped);
     this._bootSprites();
   }
 
@@ -578,6 +592,26 @@ export class ARRenderer {
     const spriteMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 1.75), spriteMat);
     spriteMesh.position.y = 0.875; // Bottom of boots cleanly rests at y = 0
     spritePivot.add(spriteMesh);
+
+    // Optional Marketplace wearable overlays (headgear, clothes, shoes) pinned to Bibo!
+    const makeWearablePlane = (w, h, y, z) => {
+      const m = new THREE.Mesh(
+        new THREE.PlaneGeometry(w, h),
+        new THREE.MeshBasicMaterial({
+          transparent: true,
+          alphaTest: 0.08,
+          side: THREE.DoubleSide,
+        })
+      );
+      m.position.set(0, y, z);
+      m.visible = false;
+      spritePivot.add(m);
+      return m;
+    };
+    const hatOverlay = makeWearablePlane(0.92, 0.92, 1.62, 0.05);
+    const clothesOverlay = makeWearablePlane(0.95, 0.95, 0.72, 0.04);
+    const shoesOverlay = makeWearablePlane(0.76, 0.76, 0.24, 0.05);
+
     root.add(spritePivot);
 
     // Hand-inked floating star diamond above Bibo's head
@@ -598,6 +632,10 @@ export class ARRenderer {
       spritePivot,
       spriteMesh,
       spriteFrames: null,
+      hatOverlay,
+      clothesOverlay,
+      shoesOverlay,
+      matBlaze,
       leftLeg,
       rightLeg,
       leftArm,
@@ -608,6 +646,161 @@ export class ARRenderer {
       groundRing,
     };
     return root;
+  }
+
+  _createPetBuddy() {
+    const root = new THREE.Group();
+    const ringGeo = new THREE.PlaneGeometry(0.92, 0.92);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ring = new THREE.Mesh(
+      ringGeo,
+      new THREE.MeshBasicMaterial({
+        map: this.propTex.groundRingGold,
+        transparent: true,
+        alphaTest: 0.06,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    ring.position.y = 0.04;
+    root.add(ring);
+
+    const pivot = new THREE.Group();
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      alphaTest: 0.08,
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.95), mat);
+    mesh.position.y = 0.48;
+    pivot.add(mesh);
+    root.add(pivot);
+
+    root.userData = { pivot, mesh, ring };
+    return root;
+  }
+
+  _getWardrobeTexture(itemId) {
+    if (this._wardrobeTexCache.has(itemId)) {
+      return this._wardrobeTexCache.get(itemId);
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    drawAccessoryArtwork(canvas.getContext('2d'), itemId, 256);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    this._wardrobeTexCache.set(itemId, tex);
+    return tex;
+  }
+
+  /**
+   * Apply equipped Marketplace skin, headgear, clothes, shoes, and following pet live to Bibo!
+   */
+  applyWardrobe(equipped = {}) {
+    const ud = this.buddy && this.buddy.userData;
+    if (!ud) return;
+
+    // 1. Skin tint on sprite + 3D fallback rig
+    const skin = getItemById(equipped.skin || 'skin-blaze');
+    if (skin) {
+      ud.spriteMesh.material.color.set(skin.tint || '#ffffff');
+      if (ud.matBlaze && skin.bodyHex) {
+        ud.matBlaze.color.set(skin.bodyHex);
+        ud.matBlaze.emissive.set(skin.bodyHex);
+      }
+    }
+
+    // 2. Headgear, clothes & shoes overlays
+    const bindOverlay = (mesh, id, noneId) => {
+      if (!mesh) return;
+      if (!id || id === noneId) {
+        mesh.visible = false;
+        return;
+      }
+      mesh.material.map = this._getWardrobeTexture(id);
+      mesh.material.needsUpdate = true;
+      mesh.visible = true;
+    };
+    bindOverlay(ud.hatOverlay, equipped.headgear, 'hat-none');
+    bindOverlay(ud.clothesOverlay, equipped.clothes, 'clothes-none');
+    bindOverlay(ud.shoesOverlay, equipped.shoes, 'shoes-none');
+
+    // 3. Following Pet!
+    const petId = equipped.pet || 'pet-none';
+    this.petState.equippedPetId = petId;
+    if (petId === 'pet-none') {
+      this.petBuddy.visible = false;
+      this.petState.pos = null;
+    } else {
+      this.petBuddy.userData.mesh.material.map = this._getWardrobeTexture(petId);
+      this.petBuddy.userData.mesh.material.needsUpdate = true;
+    }
+  }
+
+  _updatePetBuddy(playerPos, renderOriginPos, dt, elapsed) {
+    const ps = this.petState;
+    if (
+      !ps.equippedPetId ||
+      ps.equippedPetId === 'pet-none' ||
+      !this.buddy.visible ||
+      !playerPos ||
+      !renderOriginPos
+    ) {
+      this.petBuddy.visible = false;
+      return;
+    }
+
+    // Target spot: follow right behind Orange Bibo (~1.3m trailing along Bibo's trail)
+    const buddyX = this.buddy.position.x;
+    const buddyZ = this.buddy.position.z;
+    const trailAngle = this.buddyState.yaw || 0;
+    // Place pet ~1.25m behind & slightly to the left of Orange Bibo
+    const desiredX = buddyX - Math.sin(trailAngle) * 1.15 - Math.cos(trailAngle) * 0.55;
+    const desiredZ = buddyZ - Math.cos(trailAngle) * 1.15 + Math.sin(trailAngle) * 0.55;
+
+    if (!ps.pos) {
+      ps.pos = { x: desiredX, z: desiredZ };
+    } else {
+      const dx = desiredX - ps.pos.x;
+      const dz = desiredZ - ps.pos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 25) {
+        ps.pos.x = desiredX;
+        ps.pos.z = desiredZ;
+      } else if (dist > 0.15) {
+        const followRate = Math.min(1, dt * 3.4);
+        ps.pos.x += dx * followRate;
+        ps.pos.z += dz * followRate;
+        ps.walkCycle += dt * 12;
+      }
+    }
+
+    if (ps.hopTimer > 0) ps.hopTimer = Math.max(0, ps.hopTimer - dt);
+
+    const playerLocal = latLngToLocalENU(renderOriginPos, playerPos);
+    const facePlayerYaw = Math.atan2(playerLocal.east - ps.pos.x, -playerLocal.north - ps.pos.z);
+
+    this.petBuddy.visible = true;
+    this.petBuddy.position.set(ps.pos.x, 0, ps.pos.z);
+    this.petBuddy.rotation.y = facePlayerYaw;
+
+    const distFromPlayer = Math.hypot(playerLocal.east - ps.pos.x, -playerLocal.north - ps.pos.z);
+    const petScale = Math.min(1.5, Math.max(0.88, 0.88 + distFromPlayer / 40));
+    this.petBuddy.scale.setScalar(petScale);
+
+    const { pivot } = this.petBuddy.userData;
+    const isOrbPet = ps.equippedPetId === 'pet-wisp';
+    const hopLift = ps.hopTimer > 0 ? Math.sin((ps.hopTimer / 0.65) * Math.PI) * 0.36 : 0;
+    const bob = isOrbPet
+      ? 0.22 + Math.sin(elapsed * 4.5) * 0.12
+      : Math.abs(Math.sin(elapsed * 5.2 + ps.walkCycle * 0.35)) * 0.14;
+    const squish = Math.sin(elapsed * 5.2) * 0.05;
+    pivot.position.y = bob + hopLift;
+    pivot.rotation.z = Math.sin(elapsed * 4.8) * 0.09;
+    pivot.scale.set(1 + squish, 1 - squish, 1);
   }
 
   /**
@@ -627,6 +820,7 @@ export class ARRenderer {
    */
   triggerBuddyCelebrate() {
     this.buddyState.hopTimer = 0.65;
+    this.petState.hopTimer = 0.65;
   }
 
   /**
@@ -1618,6 +1812,7 @@ export class ARRenderer {
         elapsed
       );
     }
+    this._updatePetBuddy(activePlayerPos, renderOriginPos, dt, elapsed);
     this._updateGuideArrow(
       activePlayerPos,
       effectiveHeadingDeg,

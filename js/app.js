@@ -20,9 +20,10 @@ import {
   searchPlace,
 } from './geo.js?v=19';
 import { SensorController } from './sensors.js?v=19';
-import { ARRenderer } from './ar-renderer.js?v=29';
+import { ARRenderer } from './ar-renderer.js?v=31';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
 import { DuoMatchmaker } from './duo-match.js?v=27';
+import { addProgress, countClaimable, loadProfile } from './wardrobe.js?v=31';
 import {
   playBreadcrumbChime,
   playMascotBoop,
@@ -77,13 +78,27 @@ class TrailApp {
     this.reanchoredStarterToGps = false;
     this.questStartSteps = 0;
     this._lastDisplayedSteps = -1;
+    this._syncedSteps = 0;
 
     this._lastFrameTime = performance.now();
     this._toastTimer = null;
 
     this._bindEvents();
+    this._refreshMarketBadge();
     this._checkSharedTrailHash();
     this._startLoop();
+
+    // Refresh equipped gear & pet if player returns from Market tab
+    window.addEventListener('pageshow', () => {
+      this.ar.applyWardrobe(loadProfile().equipped);
+      this._refreshMarketBadge();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        this.ar.applyWardrobe(loadProfile().equipped);
+        this._refreshMarketBadge();
+      }
+    });
   }
 
   _grabDOM() {
@@ -133,7 +148,15 @@ class TrailApp {
       victorySteps: $('victory-steps'),
       btnVictoryNew: $('btn-victory-new'),
       btnVictoryClose: $('btn-victory-close'),
+      marketBadge: $('market-badge'),
     };
+  }
+
+  _refreshMarketBadge() {
+    if (!this.dom.marketBadge) return;
+    const n = countClaimable(loadProfile());
+    this.dom.marketBadge.textContent = String(n);
+    this.dom.marketBadge.classList.toggle('hidden', n <= 0);
   }
 
   _bindEvents() {
@@ -321,6 +344,8 @@ class TrailApp {
         unlockAudio();
 
         boopCount += 1;
+        addProgress({ boops: 1 });
+        this._refreshMarketBadge();
         playMascotBoop(boopCount);
 
         const isMegaChonk = boopCount % 5 === 0;
@@ -502,6 +527,8 @@ class TrailApp {
     if (this.duoMeetupCelebrated) return;
     this.duoMeetupCelebrated = true;
     const partnerName = partner?.name || 'Partner';
+    addProgress({ duos: 1 });
+    this._refreshMarketBadge();
 
     playVictoryFanfare();
     this.ar.triggerDuoMeetup();
@@ -822,8 +849,12 @@ class TrailApp {
         ? this.ar.xrLastEffectiveHeading
         : this.sensors.heading;
 
-    // Live step counter with subtle bounce on increment
+    // Live step counter with subtle bounce on increment + persist steps for Marketplace claims!
     const steps = this.sensors.steps;
+    if (steps > this._syncedSteps) {
+      addProgress({ steps: steps - this._syncedSteps });
+      this._syncedSteps = steps;
+    }
     if (steps !== this._lastDisplayedSteps) {
       const grew = this._lastDisplayedSteps >= 0 && steps > this._lastDisplayedSteps;
       this._lastDisplayedSteps = steps;
@@ -864,6 +895,7 @@ class TrailApp {
       this.ar.triggerBuddyCelebrate();
 
       this.activeIndex++;
+      addProgress({ orbs: 1 });
       this._popPill(this.dom.orbPill);
 
       if (isFinal) {

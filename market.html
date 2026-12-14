@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#ff4d1a" />
+  <title>bibo.run — Bibo Marketplace</title>
+  <link rel="icon" type="image/jpeg" href="./assets/art/bibo-app-icon.jpg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Space+Mono:wght@700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --paper: #f4eee2;
+      --paper-deep: #e7decb;
+      --ink: #141914;
+      --ink-soft: #434b42;
+      --blaze: #ff4d1a;
+      --gold: #f4b400;
+      --pine: #1f6e43;
+      --cobalt: #2155cd;
+      --font-display: "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: "Space Mono", ui-monospace, monospace;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--font-display);
+      padding: max(18px, env(safe-area-inset-top)) 16px max(52px, env(safe-area-inset-bottom));
+    }
+    .wrap {
+      max-width: 980px;
+      margin: 0 auto;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      font-size: 28px;
+      font-weight: 800;
+      letter-spacing: -0.04em;
+      text-decoration: none;
+      color: var(--ink);
+    }
+    .stamp {
+      font-size: 14px;
+      padding: 3px 8px;
+      background: var(--blaze);
+      color: var(--paper);
+      border: 2.5px solid var(--ink);
+      border-radius: 8px;
+      box-shadow: 0 3px 0 var(--ink);
+      transform: rotate(-4deg);
+    }
+    .nav-btns {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .nav-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 8px 12px;
+      background: var(--paper-deep);
+      color: var(--ink);
+      text-decoration: none;
+      border: 2px solid var(--ink);
+      border-radius: 10px;
+      box-shadow: 0 3px 0 var(--ink);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .nav-btn.primary { background: var(--gold); }
+    .nav-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--ink); }
+
+    /* Fitting Room Hero */
+    .fitting-hero {
+      display: grid;
+      grid-template-columns: minmax(220px, 310px) 1fr;
+      gap: 18px;
+      align-items: center;
+      padding: 18px;
+      margin-bottom: 18px;
+      background: #fffdf8;
+      border: 3px solid var(--ink);
+      border-radius: 20px;
+      box-shadow: 0 6px 0 var(--ink);
+    }
+    @media (max-width: 680px) {
+      .fitting-hero {
+        grid-template-columns: 1fr;
+      }
+    }
+    .preview-stage {
+      position: relative;
+      background: radial-gradient(circle at 50% 38%, #fff8e2 0%, var(--paper-deep) 100%);
+      border: 3px solid var(--ink);
+      border-radius: 16px;
+      overflow: hidden;
+      aspect-ratio: 4 / 3;
+    }
+    #bibo-preview {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .preview-tag {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      padding: 3px 8px;
+      background: var(--ink);
+      color: var(--gold);
+      border-radius: 6px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+    }
+
+    .hero-info h1 {
+      font-size: clamp(26px, 5vw, 34px);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.05;
+      margin-bottom: 6px;
+    }
+    .hero-info p {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--ink-soft);
+      line-height: 1.45;
+      margin-bottom: 14px;
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    @media (max-width: 460px) {
+      .stats-grid {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
+    .stat-box {
+      padding: 9px 10px;
+      background: var(--paper);
+      border: 2.5px solid var(--ink);
+      border-radius: 12px;
+      box-shadow: 0 3px 0 var(--ink);
+      text-align: center;
+    }
+    .stat-box.gold { background: var(--gold); }
+    .stat-box.cobalt { background: var(--cobalt); color: var(--paper); }
+    .stat-box.blaze { background: var(--blaze); color: var(--paper); }
+    .stat-num {
+      display: block;
+      font-family: var(--font-mono);
+      font-size: 18px;
+      font-weight: 700;
+      line-height: 1.1;
+    }
+    .stat-lbl {
+      display: block;
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      opacity: 0.85;
+      margin-top: 2px;
+    }
+
+    .loadout-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .loadout-chip {
+      padding: 4px 8px;
+      background: var(--paper-deep);
+      border: 2px solid var(--ink);
+      border-radius: 7px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+    }
+
+    /* Category Filter Tabs */
+    .filter-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 18px;
+    }
+    .filter-btn {
+      padding: 8px 13px;
+      background: var(--paper-deep);
+      color: var(--ink);
+      border: 2.5px solid var(--ink);
+      border-radius: 10px;
+      box-shadow: 0 3px 0 var(--ink);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      cursor: pointer;
+    }
+    .filter-btn.active {
+      background: var(--ink);
+      color: var(--paper);
+    }
+
+    /* Item Grid */
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 16px;
+    }
+    .item-card {
+      background: #fffdf8;
+      border: 3px solid var(--ink);
+      border-radius: 18px;
+      box-shadow: 0 5px 0 var(--ink);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: transform 0.12s ease;
+    }
+    .item-card.claimable {
+      box-shadow: 0 5px 0 var(--blaze);
+    }
+    .item-card.equipped {
+      box-shadow: 0 5px 0 var(--pine);
+    }
+    .art-stage {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 154px;
+      background: var(--paper);
+      border-bottom: 3px solid var(--ink);
+    }
+    .art-stage canvas {
+      width: 132px;
+      height: 132px;
+      display: block;
+    }
+    .slot-pill {
+      position: absolute;
+      top: 9px;
+      left: 9px;
+      padding: 3px 7px;
+      border: 2px solid var(--ink);
+      border-radius: 6px;
+      background: var(--paper-deep);
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+    }
+    .slot-pill.pet { background: var(--gold); }
+    .slot-pill.skin { background: #ff857a; }
+    .slot-pill.headgear { background: #93c5fd; }
+    .slot-pill.clothes { background: #86efac; }
+    .slot-pill.shoes { background: #fde68a; }
+
+    .req-pill {
+      position: absolute;
+      top: 9px;
+      right: 9px;
+      padding: 3px 7px;
+      border: 2px solid var(--ink);
+      border-radius: 6px;
+      background: var(--ink);
+      color: var(--paper);
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 700;
+    }
+    .req-pill.met {
+      background: var(--pine);
+    }
+
+    .card-body {
+      padding: 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex: 1;
+    }
+    .card-body h3 {
+      font-size: 17px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    .card-body p {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--ink-soft);
+      line-height: 1.38;
+    }
+
+    .prog-wrap {
+      margin-top: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .prog-meta {
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--ink-soft);
+    }
+    .prog-track {
+      height: 8px;
+      background: var(--paper-deep);
+      border: 2px solid var(--ink);
+      border-radius: 99px;
+      overflow: hidden;
+    }
+    .prog-fill {
+      height: 100%;
+      background: var(--gold);
+      transition: width 0.25s ease;
+    }
+    .prog-fill.done {
+      background: var(--pine);
+    }
+
+    .action-btn {
+      width: 100%;
+      padding: 10px 12px;
+      border: 2.5px solid var(--ink);
+      border-radius: 11px;
+      box-shadow: 0 3px 0 var(--ink);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      cursor: pointer;
+    }
+    .action-btn:active:not(:disabled) {
+      transform: translateY(2px);
+      box-shadow: 0 1px 0 var(--ink);
+    }
+    .action-btn.claim {
+      background: var(--blaze);
+      color: var(--paper);
+    }
+    .action-btn.equip {
+      background: var(--gold);
+      color: var(--ink);
+    }
+    .action-btn.equipped {
+      background: var(--pine);
+      color: var(--paper);
+      cursor: default;
+      box-shadow: none;
+    }
+    .action-btn.locked {
+      background: var(--paper-deep);
+      color: var(--ink-soft);
+      cursor: not-allowed;
+      box-shadow: none;
+      opacity: 0.78;
+    }
+
+    .toast {
+      position: fixed;
+      bottom: max(20px, env(safe-area-inset-bottom));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 80;
+      padding: 10px 16px;
+      background: var(--ink);
+      color: var(--paper);
+      border: 2px solid var(--gold);
+      border-radius: 10px;
+      box-shadow: 0 5px 0 rgba(0, 0, 0, 0.3);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      display: none;
+    }
+    .toast.show { display: block; }
+
+    .fx-layer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 70;
+      overflow: hidden;
+    }
+    .claim-confetti {
+      position: fixed;
+      width: 11px;
+      height: 11px;
+      border: 2px solid var(--ink);
+      border-radius: 2px;
+      animation: popConfetti 0.9s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    @keyframes popConfetti {
+      0% { transform: translate(-50%, -50%) scale(0.4) rotate(0deg); opacity: 1; }
+      100% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(1) rotate(var(--rot)); opacity: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="./index.html">BIBO<span class="stamp">.RUN</span></a>
+      <div class="nav-btns">
+        <a class="nav-btn" style="background:var(--ink);color:var(--gold);" href="./comics.html">COMICS</a>
+        <a class="nav-btn" href="./blog.html">BLOG</a>
+        <a class="nav-btn" href="./art.html">ART PACK</a>
+        <a class="nav-btn primary" href="./index.html">← START RUN</a>
+      </div>
+    </header>
+
+    <section class="fitting-hero">
+      <div class="preview-stage">
+        <span class="preview-tag">LIVE AR LOOK</span>
+        <canvas id="bibo-preview" width="420" height="315"></canvas>
+      </div>
+      <div class="hero-info">
+        <h1>BIBO MARKETPLACE</h1>
+        <p>Walk steps, collect orbs, meet strangers in Duo Mode, or boop Bibo on the home screen to claim skins, clothes, headgear, shoes &amp; pets that follow Bibo live in AR!</p>
+
+        <div class="stats-grid">
+          <div class="stat-box">
+            <span id="stat-steps" class="stat-num">0</span>
+            <span class="stat-lbl">STEPS</span>
+          </div>
+          <div class="stat-box gold">
+            <span id="stat-orbs" class="stat-num">0</span>
+            <span class="stat-lbl">ORBS</span>
+          </div>
+          <div class="stat-box cobalt">
+            <span id="stat-duos" class="stat-num">0</span>
+            <span class="stat-lbl">DUO MEETUPS</span>
+          </div>
+          <div class="stat-box blaze">
+            <span id="stat-boops" class="stat-num">0</span>
+            <span class="stat-lbl">BOOPS</span>
+          </div>
+        </div>
+
+        <div id="loadout-strip" class="loadout-strip"></div>
+      </div>
+    </section>
+
+    <div id="filter-row" class="filter-row" role="tablist" aria-label="Marketplace categories"></div>
+    <main id="market-grid" class="grid"></main>
+  </div>
+
+  <div id="fx-layer" class="fx-layer" aria-hidden="true"></div>
+  <div id="toast" class="toast"></div>
+
+  <script type="module">
+    import {
+      CATALOG,
+      CATEGORIES,
+      claimItem,
+      drawAccessoryArtwork,
+      drawBiboFittingRoom,
+      equipItem,
+      getItemById,
+      getProgressForItem,
+      loadProfile,
+    } from './js/wardrobe.js?v=31';
+    import { playBreadcrumbChime, playVictoryFanfare, unlockAudio } from './js/sound.js?v=19';
+
+    const previewCanvas = document.getElementById('bibo-preview');
+    const previewCtx = previewCanvas.getContext('2d');
+    const statSteps = document.getElementById('stat-steps');
+    const statOrbs = document.getElementById('stat-orbs');
+    const statDuos = document.getElementById('stat-duos');
+    const statBoops = document.getElementById('stat-boops');
+    const loadoutStrip = document.getElementById('loadout-strip');
+    const filterRow = document.getElementById('filter-row');
+    const marketGrid = document.getElementById('market-grid');
+    const fxLayer = document.getElementById('fx-layer');
+    const toastEl = document.getElementById('toast');
+
+    let activeCat = 'all';
+    let profile = loadProfile();
+    let toastTimer = null;
+
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2600);
+    }
+
+    function burstConfetti(x, y) {
+      const colors = ['#ff4d1a', '#f4b400', '#2155cd', '#1f6e43', '#f4eee2'];
+      for (let i = 0; i < 20; i++) {
+        const el = document.createElement('div');
+        el.className = 'claim-confetti';
+        const ang = (Math.PI * 2 * i) / 20 + (Math.random() - 0.5) * 0.4;
+        const dist = 55 + Math.random() * 95;
+        el.style.left = `${x}px`;
+        el.style.top = `${y}px`;
+        el.style.background = colors[i % colors.length];
+        el.style.setProperty('--dx', `${Math.round(Math.cos(ang) * dist)}px`);
+        el.style.setProperty('--dy', `${Math.round(Math.sin(ang) * dist)}px`);
+        el.style.setProperty('--rot', `${Math.round((Math.random() - 0.5) * 540)}deg`);
+        fxLayer.appendChild(el);
+        setTimeout(() => el.remove(), 950);
+      }
+    }
+
+    function renderFilters() {
+      filterRow.innerHTML = '';
+      CATEGORIES.forEach((cat) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `filter-btn${activeCat === cat.id ? ' active' : ''}`;
+        const count = cat.id === 'all'
+          ? CATALOG.length
+          : CATALOG.filter((i) => i.slot === cat.id).length;
+        btn.textContent = `${cat.label} (${count})`;
+        btn.addEventListener('click', () => {
+          activeCat = cat.id;
+          renderFilters();
+          renderGrid();
+        });
+        filterRow.appendChild(btn);
+      });
+    }
+
+    function renderHeaderStats() {
+      statSteps.textContent = profile.stats.steps.toLocaleString();
+      statOrbs.textContent = profile.stats.orbs.toLocaleString();
+      statDuos.textContent = profile.stats.duos.toLocaleString();
+      statBoops.textContent = profile.stats.boops.toLocaleString();
+
+      const slots = [
+        ['SKIN', profile.equipped.skin],
+        ['HAT', profile.equipped.headgear],
+        ['OUTFIT', profile.equipped.clothes],
+        ['SHOES', profile.equipped.shoes],
+        ['PET', profile.equipped.pet],
+      ];
+      loadoutStrip.innerHTML = slots
+        .map(([lbl, id]) => {
+          const it = getItemById(id);
+          return `<span class="loadout-chip">${lbl}: ${it ? it.name : 'Default'}</span>`;
+        })
+        .join('');
+    }
+
+    function renderGrid() {
+      marketGrid.innerHTML = '';
+      const items = activeCat === 'all'
+        ? CATALOG
+        : CATALOG.filter((i) => i.slot === activeCat);
+
+      items.forEach((item) => {
+        const claimed = profile.claimed.includes(item.id);
+        const equipped = profile.equipped[item.slot] === item.id;
+        const prog = getProgressForItem(profile, item);
+        const claimable = !claimed && prog.met;
+
+        const card = document.createElement('article');
+        card.className = `item-card${equipped ? ' equipped' : claimable ? ' claimable' : ''}`;
+
+        const artStage = document.createElement('div');
+        artStage.className = 'art-stage';
+
+        const slotPill = document.createElement('span');
+        slotPill.className = `slot-pill ${item.slot}`;
+        slotPill.textContent = item.slot.toUpperCase();
+
+        const reqPill = document.createElement('span');
+        reqPill.className = `req-pill${prog.met || claimed ? ' met' : ''}`;
+        reqPill.textContent = claimed ? 'OWNED' : prog.label;
+
+        const artCanvas = document.createElement('canvas');
+        artCanvas.width = 256;
+        artCanvas.height = 256;
+        drawAccessoryArtwork(artCanvas.getContext('2d'), item.id, 256);
+
+        artStage.append(slotPill, reqPill, artCanvas);
+
+        const body = document.createElement('div');
+        body.className = 'card-body';
+
+        const title = document.createElement('h3');
+        title.textContent = item.name;
+        const desc = document.createElement('p');
+        desc.textContent = item.desc;
+        body.append(title, desc);
+
+        if (item.reqType !== 'free' && !claimed) {
+          const progWrap = document.createElement('div');
+          progWrap.className = 'prog-wrap';
+          progWrap.innerHTML = `
+            <div class="prog-meta">
+              <span>${Math.min(prog.current, prog.target).toLocaleString()} / ${prog.target.toLocaleString()}</span>
+              <span>${prog.pct}%</span>
+            </div>
+            <div class="prog-track">
+              <div class="prog-fill${prog.met ? ' done' : ''}" style="width:${prog.pct}%"></div>
+            </div>
+          `;
+          body.appendChild(progWrap);
+        }
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        if (equipped) {
+          btn.className = 'action-btn equipped';
+          btn.textContent = '✓ EQUIPPED';
+          btn.disabled = true;
+        } else if (claimed) {
+          btn.className = 'action-btn equip';
+          btn.textContent = 'EQUIP';
+          btn.addEventListener('click', () => {
+            unlockAudio();
+            playBreadcrumbChime();
+            profile = equipItem(item.id).profile;
+            renderHeaderStats();
+            renderGrid();
+            showToast(`Equipped ${item.name}!`);
+          });
+        } else if (claimable) {
+          btn.className = 'action-btn claim';
+          btn.textContent = 'CLAIM & EQUIP!';
+          btn.addEventListener('click', (e) => {
+            unlockAudio();
+            playVictoryFanfare();
+            burstConfetti(e.clientX, e.clientY);
+            profile = claimItem(item.id).profile;
+            renderHeaderStats();
+            renderGrid();
+            showToast(`Claimed ${item.name}! Bibo is wearing it now!`);
+          });
+        } else {
+          btn.className = 'action-btn locked';
+          btn.textContent = `NEED ${prog.label}`;
+          btn.disabled = true;
+        }
+
+        body.appendChild(btn);
+        card.append(artStage, body);
+        marketGrid.appendChild(card);
+      });
+    }
+
+    // Animate Bibo & Following Pet in the Fitting Room!
+    let startTs = performance.now();
+    function tickPreview(now) {
+      const t = (now - startTs) / 1000;
+      drawBiboFittingRoom(previewCtx, profile.equipped, previewCanvas.width, previewCanvas.height, t);
+      requestAnimationFrame(tickPreview);
+    }
+
+    renderFilters();
+    renderHeaderStats();
+    renderGrid();
+    requestAnimationFrame(tickPreview);
+  </script>
+</body>
+</html>
