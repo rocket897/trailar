@@ -581,6 +581,11 @@ body.xr-active #camera-video {
   background: var(--gold);
 }
 
+.art-pack-link.comics-link {
+  background: var(--ink);
+  color: var(--gold);
+}
+
 /* ==========================================================================
    IN-GAME HUD — High-Contrast Tactile Outdoor Stickers
    ========================================================================== */
