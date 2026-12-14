@@ -19,7 +19,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Space+Mono:wght@700&display=swap" rel="stylesheet" />
 
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css?v=35" />
+  <link rel="stylesheet" href="./styles.css?v=36" />
 
   <script type="importmap">
     {
@@ -247,12 +247,27 @@
       </div>
 
       <div class="splash-footer">
+        <aside id="pc-mobile-notice" class="pc-mobile-notice hidden" role="note" aria-label="Mobile availability notice">
+          <div class="pc-notice-head">
+            <span class="pc-notice-badge">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="6" y="2.5" width="12" height="19" rx="2.5" />
+                <line x1="10.5" y1="18" x2="13.5" y2="18" />
+              </svg>
+              ANDROID &amp; iOS
+            </span>
+            <button id="btn-copy-mobile-link" class="pc-notice-copy" type="button">COPY LINK</button>
+          </div>
+          <p class="pc-notice-text">
+            <strong>bibo.run</strong> is available for <strong>Android</strong> &amp; <strong>iOS</strong> — open it on your phone to follow Bibo outdoors in AR.
+          </p>
+        </aside>
         <button id="btn-launch-live" class="play-btn" type="button">
           <span class="cta-label">START RUN</span>
           <span class="play-arrow" aria-hidden="true">→</span>
         </button>
         <div class="splash-bottom-meta">
-          <span class="splash-version-line">v2.0.13</span>
+          <span class="splash-version-line">v2.0.14</span>
           <div class="splash-meta-links">
             <a class="art-pack-link market-link" href="./market.html">MARKET <span id="market-badge" class="market-badge hidden">0</span></a>
             <a class="art-pack-link comics-link" href="./comics.html">COMICS</a>
@@ -264,6 +279,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=35"></script>
+  <script type="module" src="./js/app.js?v=36"></script>
 </body>
 </html>

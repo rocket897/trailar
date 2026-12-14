@@ -43,6 +43,23 @@ const COLLECT_RADIUS_METERS = 11; // Geofence radius to collect an orb/waypoint
 const OFF_ROUTE_THRESHOLD_METERS = 28; // Auto-reroute distance in walking-route mode
 const AUTO_REROUTE_COOLDOWN_MS = 12000;
 
+function isMobileDevice() {
+  if (navigator.userAgentData && navigator.userAgentData.mobile === true) {
+    return true;
+  }
+  const ua = navigator.userAgent || '';
+  if (/Android|iPhone|iPad|iPod|webOS|BlackBerry|IEMobile|Opera Mini/i.test(ua)) {
+    return true;
+  }
+  if (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) {
+    return true;
+  }
+  if (window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches) {
+    return true;
+  }
+  return false;
+}
+
 class TrailApp {
   constructor() {
     this.dom = this._grabDOM();
@@ -91,6 +108,7 @@ class TrailApp {
     this._toastTimer = null;
 
     this._bindEvents();
+    this._initPcNotice();
     this._refreshMarketBadge();
     this._syncTitleScreenBibo();
     this._checkSharedTrailHash();
@@ -159,7 +177,54 @@ class TrailApp {
       btnVictoryNew: $('btn-victory-new'),
       btnVictoryClose: $('btn-victory-close'),
       marketBadge: $('market-badge'),
+      pcMobileNotice: $('pc-mobile-notice'),
+      btnCopyMobileLink: $('btn-copy-mobile-link'),
     };
+  }
+
+  _initPcNotice() {
+    const notice = this.dom.pcMobileNotice;
+    if (!notice || isMobileDevice()) return;
+    notice.classList.remove('hidden');
+
+    const copyBtn = this.dom.btnCopyMobileLink;
+    if (!copyBtn) return;
+    let resetTimer = null;
+    copyBtn.addEventListener('click', async () => {
+      const shareUrl =
+        window.location.protocol.startsWith('http') ? window.location.origin + window.location.pathname : 'https://bibo.run';
+      let copied = false;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(shareUrl);
+          copied = true;
+        }
+      } catch {
+        copied = false;
+      }
+      if (!copied) {
+        const tmp = document.createElement('textarea');
+        tmp.value = shareUrl;
+        tmp.setAttribute('readonly', '');
+        tmp.style.position = 'fixed';
+        tmp.style.opacity = '0';
+        document.body.appendChild(tmp);
+        tmp.select();
+        try {
+          copied = document.execCommand('copy');
+        } catch {
+          copied = false;
+        }
+        tmp.remove();
+      }
+      copyBtn.textContent = copied ? 'COPIED!' : 'BIBO.RUN';
+      copyBtn.classList.toggle('copied', copied);
+      clearTimeout(resetTimer);
+      resetTimer = setTimeout(() => {
+        copyBtn.textContent = 'COPY LINK';
+        copyBtn.classList.remove('copied');
+      }, 1800);
+    });
   }
 
   _refreshMarketBadge() {
