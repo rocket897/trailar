@@ -137,7 +137,10 @@ export class ARRenderer {
       lastSteps: 0,
       strideEnergy: 0,
       waveTimer: 0,
+      revealed: false,
+      revealAnim: 0,
     };
+    this.onPartnerFound = null;
 
     // Subtle ground-lock scan reticle (shown briefly in WebXR when locking onto sidewalk)
     this.xrReticle = this._createXRReticle();
@@ -629,6 +632,8 @@ export class ARRenderer {
       this.partnerBuddy.visible = false;
       this.partnerBeam.visible = false;
       this.partnerState.pos = null;
+      this.partnerState.revealed = false;
+      this.partnerState.revealAnim = 0;
       return;
     }
 
@@ -658,6 +663,8 @@ export class ARRenderer {
       this.partnerBuddy.visible = false;
       this.partnerBeam.visible = false;
       ps.pos = null;
+      ps.revealed = false;
+      ps.revealAnim = 0;
       return;
     }
 
@@ -683,6 +690,21 @@ export class ARRenderer {
     const relE = enu.east - playerLocal.east;
     const relN = enu.north - playerLocal.north;
     let distFromPlayer = Math.hypot(relE, relN);
+
+    // Blue Bibo stays HIDDEN until Orange Bibo actually gets close and finds Blue Bibo!
+    const buddyDistToPartner = this.buddyState.pos
+      ? haversineDistance(this.buddyState.pos, ps.pos)
+      : distFromPlayer;
+    const revealRadius = ps.revealed ? 30 : 22;
+    const playerRadius = ps.revealed ? 40 : 32;
+    if (buddyDistToPartner > revealRadius || distFromPlayer > playerRadius) {
+      this.partnerBuddy.visible = false;
+      this.partnerBeam.visible = false;
+      ps.revealed = false;
+      ps.revealAnim = 0;
+      return;
+    }
+
     let bx = enu.east;
     let bz = -enu.north;
 
@@ -692,13 +714,20 @@ export class ARRenderer {
       bx = playerLocal.east + Math.sin(ang) * 2.6;
       bz = -playerLocal.north - Math.cos(ang) * 2.6;
       distFromPlayer = 2.6;
-    } else if (distFromPlayer > 180) {
-      // Clamp visual distance to 180m so Blue Bibo + cobalt beacon stay visible on the horizon
-      const scaleClamp = 180 / distFromPlayer;
-      bx = playerLocal.east + relE * scaleClamp;
-      bz = -playerLocal.north - relN * scaleClamp;
     }
-    this.partnerBeam.visible = distFromPlayer > 16;
+
+    if (!ps.revealed) {
+      ps.revealed = true;
+      ps.revealAnim = 0.01;
+      ps.waveTimer = Math.max(ps.waveTimer, 2.6);
+      this.buddyState.hopTimer = 0.65;
+      this.spawnCollectionBurst(bx, -bz);
+      if (this.onPartnerFound) this.onPartnerFound(partner);
+    }
+    if (ps.revealAnim < 1) {
+      ps.revealAnim = Math.min(1, ps.revealAnim + dt * 2.4);
+    }
+    this.partnerBeam.visible = distFromPlayer > 12;
 
     // Face toward the player when waiting or waving!
     if (ps.waveTimer > 0 || !isMoving) {
@@ -714,7 +743,11 @@ export class ARRenderer {
     this.partnerBuddy.visible = true;
     this.partnerBuddy.position.set(bx, 0, bz);
 
-    const distScale = Math.min(2.1, Math.max(0.95, 0.95 + distFromPlayer / 40));
+    // Elastic pop-in scale when Orange Bibo first spots Blue Bibo!
+    const popEase = ps.revealAnim < 1
+      ? Math.sin(ps.revealAnim * Math.PI * 0.5) * (1 + Math.sin(ps.revealAnim * Math.PI) * 0.25)
+      : 1;
+    const distScale = Math.min(2.1, Math.max(0.95, 0.95 + distFromPlayer / 40)) * popEase;
     this.partnerBuddy.scale.setScalar(distScale);
 
     const {

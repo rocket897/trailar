@@ -20,7 +20,7 @@ import {
   searchPlace,
 } from './geo.js?v=19';
 import { SensorController } from './sensors.js?v=19';
-import { ARRenderer } from './ar-renderer.js?v=27';
+import { ARRenderer } from './ar-renderer.js?v=28';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
 import { DuoMatchmaker } from './duo-match.js?v=27';
 import {
@@ -41,6 +41,10 @@ class TrailApp {
 
     this.sensors = new SensorController(this.dom.video, () => this._onSensorUpdate());
     this.ar = new ARRenderer(this.dom.canvas);
+    this.ar.onPartnerFound = (partner) => {
+      playBreadcrumbChime();
+      this.showToast(`Orange Bibo found ${partner?.name || 'Blue Bibo'} ahead!`);
+    };
     this.opticalFlow = new OpticalFlowStabilizer(64, 48);
     this.duo = new DuoMatchmaker({
       onStatusChange: (status, partner, mode) => this._onDuoStatus(status, partner, mode),
