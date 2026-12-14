@@ -256,9 +256,65 @@
       border-bottom: 3px solid var(--ink);
     }
     .art-stage canvas {
-      width: 132px;
-      height: 132px;
+      width: 146px;
+      height: 146px;
       display: block;
+      cursor: pointer;
+    }
+    .try-hint {
+      position: absolute;
+      bottom: 7px;
+      right: 9px;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: rgba(20, 25, 20, 0.75);
+      color: var(--paper);
+      font-family: var(--font-mono);
+      font-size: 8.5px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      pointer-events: none;
+    }
+    .mini-preview-dock {
+      position: fixed;
+      right: 14px;
+      bottom: max(16px, env(safe-area-inset-bottom));
+      z-index: 65;
+      width: 126px;
+      background: #fffdf8;
+      border: 3px solid var(--ink);
+      border-radius: 16px;
+      box-shadow: 0 5px 0 var(--ink);
+      overflow: hidden;
+      cursor: pointer;
+      opacity: 0;
+      transform: translateY(20px) scale(0.9);
+      pointer-events: none;
+      transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+    .mini-preview-dock.visible {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+      pointer-events: auto;
+    }
+    .mini-preview-dock canvas {
+      width: 120px;
+      height: 92px;
+      display: block;
+      background: radial-gradient(circle at 50% 42%, #fff8e2 0%, var(--paper-deep) 100%);
+    }
+    .mini-preview-lbl {
+      padding: 4px 6px;
+      background: var(--ink);
+      color: var(--gold);
+      font-family: var(--font-mono);
+      font-size: 9px;
+      font-weight: 700;
+      text-align: center;
+      letter-spacing: 0.06em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .slot-pill {
       position: absolute;
@@ -471,6 +527,10 @@
     <main id="market-grid" class="grid"></main>
   </div>
 
+  <div id="mini-preview-dock" class="mini-preview-dock" role="button" aria-label="Scroll to top Fitting Room">
+    <canvas id="mini-preview-canvas" width="240" height="184"></canvas>
+    <div id="mini-preview-lbl" class="mini-preview-lbl">LIVE BIBO ↑</div>
+  </div>
   <div id="fx-layer" class="fx-layer" aria-hidden="true"></div>
   <div id="toast" class="toast"></div>
 
@@ -482,15 +542,22 @@
       drawAccessoryArtwork,
       drawBiboFittingRoom,
       equipItem,
+      getAnimatedSpriteSet,
       getItemById,
+      getNanoBananaSprite,
       getProgressForItem,
       loadMarketArtwork,
       loadProfile,
     } from './js/wardrobe.js?v=34';
     import { playBreadcrumbChime, playVictoryFanfare, unlockAudio } from './js/sound.js?v=19';
 
+    const fittingHero = document.querySelector('.fitting-hero');
     const previewCanvas = document.getElementById('bibo-preview');
     const previewCtx = previewCanvas.getContext('2d');
+    const miniDock = document.getElementById('mini-preview-dock');
+    const miniCanvas = document.getElementById('mini-preview-canvas');
+    const miniCtx = miniCanvas.getContext('2d');
+    const miniLbl = document.getElementById('mini-preview-lbl');
     const statSteps = document.getElementById('stat-steps');
     const statOrbs = document.getElementById('stat-orbs');
     const statDuos = document.getElementById('stat-duos');
@@ -503,7 +570,124 @@
 
     let activeCat = 'all';
     let profile = loadProfile();
+    let previewOverride = null; // Allows tapping any card (even locked!) to try it on live!
     let toastTimer = null;
+    let animatedCards = [];
+    const visibleCardSet = new Set();
+
+    const cardObserver = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) visibleCardSet.add(entry.target);
+          else visibleCardSet.delete(entry.target);
+        });
+      },
+      { rootMargin: '120px 0px' }
+    );
+
+    const heroObserver = new IntersectionObserver(
+      (entries) => {
+        const heroInView = entries[0] && entries[0].isIntersecting;
+        miniDock.classList.toggle('visible', !heroInView);
+      },
+      { threshold: 0.15 }
+    );
+    if (fittingHero) heroObserver.observe(fittingHero);
+
+    miniDock.addEventListener('click', () => {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+
+    function getActivePreviewLook() {
+      return previewOverride
+        ? { ...profile.equipped, ...previewOverride }
+        : profile.equipped;
+    }
+
+    function drawLiveCardFrame(ctx, item, t, phaseOffset) {
+      const size = 256;
+      const lt = t + phaseOffset;
+      ctx.clearRect(0, 0, size, size);
+
+      if (item.slot === 'skin') {
+        const animSet = getAnimatedSpriteSet(item.id);
+        let spr = getNanoBananaSprite(item.id);
+        if (animSet) {
+          const seq = [...animSet.walk, ...animSet.idle, ...animSet.cheer];
+          spr = seq[Math.floor(lt * (seq.length > 4 ? 2.6 : 1.45)) % seq.length];
+        }
+        const bounce = Math.abs(Math.sin(lt * 4.2)) * 9;
+        const squish = Math.sin(lt * 4.2) * 0.04;
+        // Soft ground shadow
+        ctx.fillStyle = 'rgba(20, 25, 20, 0.14)';
+        ctx.beginPath();
+        ctx.ellipse(128, 224, 62 - bounce * 0.8, 12, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.save();
+        ctx.translate(128, 220 - bounce);
+        ctx.scale(1 + squish, 1 - squish);
+        ctx.rotate(Math.sin(lt * 3.8) * 0.04);
+        if (spr) {
+          ctx.drawImage(spr, -104, -206, 208, 208);
+        } else {
+          ctx.translate(-128, -220);
+          drawAccessoryArtwork(ctx, item.id, size);
+        }
+        ctx.restore();
+        return;
+      }
+
+      if (item.slot === 'pet') {
+        if (item.id === 'pet-none') {
+          drawAccessoryArtwork(ctx, item.id, size);
+          return;
+        }
+        const animSet = getAnimatedSpriteSet(item.id);
+        let spr = getNanoBananaSprite(item.id);
+        if (animSet) {
+          const seq = [...animSet.walk, ...animSet.idle, ...animSet.cheer];
+          spr = seq[Math.floor(lt * 2.6) % seq.length];
+        }
+        const isOrb = item.id === 'pet-wisp';
+        const bounce = isOrb ? 14 + Math.sin(lt * 4.4) * 10 : Math.abs(Math.sin(lt * 5.0)) * 14;
+        const squish = Math.sin(lt * 5.0) * 0.05;
+        ctx.fillStyle = 'rgba(20, 25, 20, 0.14)';
+        ctx.beginPath();
+        ctx.ellipse(128, 222, 54 - bounce * 0.6, 11, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.save();
+        ctx.translate(128, 214 - bounce);
+        ctx.scale(1 + squish, 1 - squish);
+        ctx.rotate(Math.sin(lt * 4.8) * 0.08);
+        if (spr) {
+          ctx.drawImage(spr, -96, -186, 192, 192);
+        } else {
+          ctx.translate(-128, -214);
+          drawAccessoryArtwork(ctx, item.id, size);
+        }
+        ctx.restore();
+        return;
+      }
+
+      // Hats: lively gentle float + playful wiggle!
+      const spr = getNanoBananaSprite(item.id);
+      const bob = Math.sin(lt * 4.0) * 8;
+      const tilt = item.id === 'hat-beanie'
+        ? Math.sin(lt * 11) * 0.11
+        : Math.sin(lt * 3.4) * 0.08;
+      ctx.save();
+      ctx.translate(128, 134 + bob);
+      ctx.rotate(tilt);
+      if (spr) {
+        ctx.drawImage(spr, -98, -98, 196, 196);
+      } else {
+        ctx.translate(-128, -134);
+        drawAccessoryArtwork(ctx, item.id, size);
+      }
+      ctx.restore();
+    }
 
     function showToast(msg) {
       toastEl.textContent = msg;
@@ -569,12 +753,15 @@
     }
 
     function renderGrid() {
+      cardObserver.disconnect();
+      visibleCardSet.clear();
+      animatedCards = [];
       marketGrid.innerHTML = '';
       const items = activeCat === 'all'
         ? CATALOG
         : CATALOG.filter((i) => i.slot === activeCat);
 
-      items.forEach((item) => {
+      items.forEach((item, idx) => {
         const claimed = profile.claimed.includes(item.id);
         const equipped = profile.equipped[item.slot] === item.id;
         const prog = getProgressForItem(profile, item);
@@ -597,9 +784,24 @@
         const artCanvas = document.createElement('canvas');
         artCanvas.width = 256;
         artCanvas.height = 256;
-        drawAccessoryArtwork(artCanvas.getContext('2d'), item.id, 256);
+        const artCtx = artCanvas.getContext('2d');
+        drawLiveCardFrame(artCtx, item, 0, idx * 0.7);
 
-        artStage.append(slotPill, reqPill, artCanvas);
+        const tryHint = document.createElement('span');
+        tryHint.className = 'try-hint';
+        tryHint.textContent = 'TAP TO TRY ON';
+
+        artStage.addEventListener('click', () => {
+          unlockAudio();
+          playBreadcrumbChime();
+          previewOverride = { ...(previewOverride || {}), [item.slot]: item.id };
+          miniLbl.textContent = `TRY: ${item.name.toUpperCase()}`;
+          showToast(`Trying on ${item.name}!`);
+        });
+
+        artStage.append(slotPill, reqPill, artCanvas, tryHint);
+        cardObserver.observe(artCanvas);
+        animatedCards.push({ canvas: artCanvas, ctx: artCtx, item, phaseOffset: idx * 0.7 });
 
         const body = document.createElement('div');
         body.className = 'card-body';
@@ -638,6 +840,8 @@
             unlockAudio();
             playBreadcrumbChime();
             profile = equipItem(item.id).profile;
+            previewOverride = null;
+            miniLbl.textContent = 'LIVE BIBO ↑';
             renderHeaderStats();
             renderGrid();
             showToast(`Equipped ${item.name}!`);
@@ -650,6 +854,8 @@
             playVictoryFanfare();
             burstConfetti(e.clientX, e.clientY);
             profile = claimItem(item.id).profile;
+            previewOverride = null;
+            miniLbl.textContent = 'LIVE BIBO ↑';
             renderHeaderStats();
             renderGrid();
             showToast(`Claimed ${item.name}! Bibo is wearing it now!`);
@@ -666,11 +872,27 @@
       });
     }
 
-    // Animate Bibo & Following Pet in the Fitting Room!
+    // Animate Fitting Room, Sticky Mini-Preview, AND every visible Marketplace card live while scrolling!
     let startTs = performance.now();
+    let lastCardTick = 0;
     function tickPreview(now) {
       const t = (now - startTs) / 1000;
-      drawBiboFittingRoom(previewCtx, profile.equipped, previewCanvas.width, previewCanvas.height, t);
+      const look = getActivePreviewLook();
+      drawBiboFittingRoom(previewCtx, look, previewCanvas.width, previewCanvas.height, t);
+      if (miniDock.classList.contains('visible')) {
+        drawBiboFittingRoom(miniCtx, look, miniCanvas.width, miniCanvas.height, t);
+      }
+
+      // Smooth ~30fps live animation across all visible Marketplace cards (zero offscreen work!)
+      if (now - lastCardTick >= 33) {
+        lastCardTick = now;
+        for (let i = 0; i < animatedCards.length; i++) {
+          const entry = animatedCards[i];
+          if (visibleCardSet.has(entry.canvas)) {
+            drawLiveCardFrame(entry.ctx, entry.item, t, entry.phaseOffset);
+          }
+        }
+      }
       requestAnimationFrame(tickPreview);
     }
 
