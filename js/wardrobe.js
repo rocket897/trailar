@@ -201,12 +201,17 @@ export const DAILY_PASSPORT_TASKS = [
 ];
 
 export function loadProfile() {
+  const today = todayKey();
+  const makeFresh = () => {
+    const fresh = structuredClone(DEFAULT_PROFILE);
+    fresh.daily.date = today;
+    return fresh;
+  };
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return structuredClone(DEFAULT_PROFILE);
+    if (!raw) return makeFresh();
     const parsed = JSON.parse(raw);
     const claimedSet = new Set([...DEFAULT_PROFILE.claimed, ...(parsed.claimed || [])]);
-    const today = todayKey();
     const rawDaily = parsed.daily && parsed.daily.date === today ? parsed.daily : null;
     return {
       stats: {
@@ -233,7 +238,7 @@ export function loadProfile() {
       },
     };
   } catch {
-    return structuredClone(DEFAULT_PROFILE);
+    return makeFresh();
   }
 }
 
@@ -248,11 +253,24 @@ export function saveProfile(profile) {
   }
 }
 
-export function addProgress({ steps = 0, orbs = 0, duos = 0, boops = 0, quests = 0 } = {}) {
+export function addProgress({
+  steps = 0,
+  orbs = 0,
+  duos = 0,
+  boops = 0,
+  quests = 0,
+  countOrbsTowardDaily = true,
+} = {}) {
   const p = loadProfile();
+  p.daily.date = todayKey();
   let changed = false;
   if (steps > 0) { p.stats.steps += steps; p.daily.steps += steps; changed = true; }
-  if (orbs > 0) { p.stats.orbs += orbs; p.daily.orbs += orbs; changed = true; }
+  if (orbs > 0) {
+    p.stats.orbs += orbs;
+    // Only real trail orbs count toward the Daily "Orb Collector" stamp (never bonus reward orbs!)
+    if (countOrbsTowardDaily) p.daily.orbs += orbs;
+    changed = true;
+  }
   if (duos > 0) { p.stats.duos += duos; changed = true; }
   if (boops > 0) { p.stats.boops += boops; p.daily.boops += boops; changed = true; }
   if (quests > 0) { p.stats.quests += quests; p.daily.quests += quests; changed = true; }
@@ -262,9 +280,11 @@ export function addProgress({ steps = 0, orbs = 0, duos = 0, boops = 0, quests =
 
 /**
  * Evaluate today's 3-stamp Solo Explorer Passport and award bonus Orbs for newly earned stamps!
+ * Bonus Orbs credit lifetime spendable orbs ONLY (never daily.orbs) so one stamp never chains into another!
  */
 export function evaluateDailyPassport() {
   const p = loadProfile();
+  p.daily.date = todayKey();
   const newlyEarned = [];
   let bonusOrbs = 0;
 
@@ -281,7 +301,6 @@ export function evaluateDailyPassport() {
 
   if (newlyEarned.length > 0) {
     p.stats.orbs += bonusOrbs;
-    p.daily.orbs += bonusOrbs;
     saveProfile(p);
   }
 

@@ -4,7 +4,7 @@
 // obstacle hazard rings, and pickup particle bursts in ENU world coordinates.
 
 import * as THREE from 'three';
-import { haversineDistance, latLngToLocalENU, offsetLatLng } from './geo.js?v=45';
+import { haversineDistance, latLngToLocalENU, offsetLatLng } from './geo.js?v=46';
 import { loadBiboSpriteSets } from './bibo-sprites.js?v=25';
 import { createHandInkedPropTextures } from './bibo-props-2d.js?v=29';
 import {
@@ -13,7 +13,7 @@ import {
   getItemById,
   loadMarketArtwork,
   loadProfile,
-} from './wardrobe.js?v=45';
+} from './wardrobe.js?v=46';
 
 const DEG2RAD = Math.PI / 180;
 const EYE_HEIGHT = 1.65; // meters

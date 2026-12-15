@@ -63,17 +63,20 @@ export function initPWA({ installButtonId = 'btn-install-pwa' } = {}) {
   });
 
   btn.addEventListener('click', async () => {
-    if (!_deferredPrompt) return;
+    if (!_deferredPrompt) {
+      btn.classList.add('hidden');
+      return;
+    }
     const promptEvt = _deferredPrompt;
     _deferredPrompt = null;
+    // A BeforeInstallPromptEvent can only be used once — hide immediately so a dismissed prompt
+    // never leaves an unresponsive button behind (a future beforeinstallprompt re-shows it!).
+    btn.classList.add('hidden');
     try {
       await promptEvt.prompt();
-      const choice = await promptEvt.userChoice;
-      if (choice && choice.outcome === 'accepted') {
-        btn.classList.add('hidden');
-      }
+      await promptEvt.userChoice;
     } catch {
-      btn.classList.add('hidden');
+      // ignore user/browser dismissal errors
     }
   });
 

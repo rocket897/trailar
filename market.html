@@ -550,20 +550,21 @@
       drawAccessoryArtwork,
       drawBiboFittingRoom,
       equipItem,
+      evaluateDailyPassport,
       getAnimatedSpriteSet,
       getItemById,
       getNanoBananaSprite,
       getProgressForItem,
       loadMarketArtwork,
       loadProfile,
-    } from './js/wardrobe.js?v=45';
+    } from './js/wardrobe.js?v=46';
     import {
       playBreadcrumbChime,
       playMascotBoop,
       playVictoryFanfare,
       unlockAudio,
     } from './js/sound.js?v=38';
-    import { discoverEgg, initGlobalEasterEggs } from './js/easter-eggs.js?v=42';
+    import { discoverEgg, initGlobalEasterEggs } from './js/easter-eggs.js?v=46';
 
     const fittingHero = document.querySelector('.fitting-hero');
     const previewCanvas = document.getElementById('bibo-preview');
@@ -945,11 +946,21 @@
         unlockAudio();
         fittingBoops += 1;
         profile = addProgress({ boops: 1 });
+        const pass = evaluateDailyPassport();
+        if (pass.newlyEarned.length > 0) {
+          profile = pass.profile;
+        }
         playMascotBoop(fittingBoops);
         burstConfetti(e.clientX, e.clientY);
         renderHeaderStats();
         renderGrid();
-        showToast(fittingQuips[(fittingBoops - 1) % fittingQuips.length]);
+        if (pass.newlyEarned.length > 0) {
+          showToast(
+            `PASSPORT STAMP (${pass.stampsCount}/${pass.totalStamps} ★)! +${pass.bonusOrbs} Bonus Orbs!`
+          );
+        } else {
+          showToast(fittingQuips[(fittingBoops - 1) % fittingQuips.length]);
+        }
         if (fittingBoops % 5 === 0) {
           discoverEgg('ar-boop', {
             message: `Fitting Room Tickle ×${fittingBoops}! Bibo added your boops to Market stats!`,

@@ -418,8 +418,27 @@ export function buildDemoTrail(origin, chapterIdx = 0) {
   }));
 }
 
+function utf8ToBase64(str) {
+  const bytes = new TextEncoder().encode(str);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function base64ToUtf8(b64) {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 /**
- * Encode a trail (mode + checkpoints) into a compact URL hash for sharing.
+ * Encode a trail (mode + checkpoints) into a compact UTF-8-safe URL hash for sharing
+ * (supports Hindi, Japanese, Arabic, emoji & all Unicode place names!).
  */
 export function encodeTrailToHash(mode, checkpoints) {
   const payload = {
@@ -430,7 +449,7 @@ export function encodeTrailToHash(mode, checkpoints) {
       pt.label || '',
     ]),
   };
-  return `#trail=${encodeURIComponent(btoa(JSON.stringify(payload)))}`;
+  return `#trail=${encodeURIComponent(utf8ToBase64(JSON.stringify(payload)))}`;
 }
 
 /**
@@ -439,7 +458,13 @@ export function encodeTrailToHash(mode, checkpoints) {
 export function decodeTrailFromHash(hash) {
   if (!hash || !hash.startsWith('#trail=')) return null;
   try {
-    const raw = atob(decodeURIComponent(hash.slice('#trail='.length)));
+    const encoded = decodeURIComponent(hash.slice('#trail='.length));
+    let raw;
+    try {
+      raw = base64ToUtf8(encoded);
+    } catch {
+      raw = atob(encoded);
+    }
     const data = JSON.parse(raw);
     if (!Array.isArray(data.p) || data.p.length === 0) return null;
     return {

@@ -19,11 +19,11 @@ import {
   offsetLatLng,
   searchPlace,
   SOLO_CHAPTERS,
-} from './geo.js?v=45';
-import { SensorController } from './sensors.js?v=44';
-import { ARRenderer } from './ar-renderer.js?v=45';
+} from './geo.js?v=46';
+import { SensorController } from './sensors.js?v=46';
+import { ARRenderer } from './ar-renderer.js?v=46';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
-import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=44';
+import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=46';
 import {
   addProgress,
   countClaimable,
@@ -33,7 +33,7 @@ import {
   getNanoBananaSprite,
   loadMarketArtwork,
   loadProfile,
-} from './wardrobe.js?v=45';
+} from './wardrobe.js?v=46';
 import {
   playBeaconChord,
   playBreadcrumbChime,
@@ -50,7 +50,7 @@ import {
   launchBiboParade,
   markBeaconClaimedToday,
   openSecretFieldTape,
-} from './easter-eggs.js?v=42';
+} from './easter-eggs.js?v=46';
 
 const COLLECT_RADIUS_METERS = 11; // Geofence radius to collect an orb/waypoint
 const OFF_ROUTE_THRESHOLD_METERS = 28; // Auto-reroute distance in walking-route mode
@@ -894,7 +894,7 @@ class TrailApp {
 
         if (!hasClaimedBeaconToday()) {
           markBeaconClaimedToday();
-          addProgress({ orbs: 1 });
+          addProgress({ orbs: 1, countOrbsTowardDaily: false });
           this._refreshMarketBadge();
           this._spawnTitleBubble(e.clientX, e.clientY + 18, 'BEACON +1 ORB!!', true);
           discoverEgg('summit-beacon', {
@@ -1077,6 +1077,7 @@ class TrailApp {
     if (hit.target === 'buddy') {
       this._arBoopCount += 1;
       addProgress({ boops: 1 });
+      this._checkSoloMilestonesAndPassport();
       const isMega = this._arBoopCount % 5 === 0;
       playMascotBoop(this._arBoopCount);
       this.ar.triggerBuddyArBoop(isMega);
@@ -1144,6 +1145,7 @@ class TrailApp {
 
         boopCount += 1;
         addProgress({ boops: 1 });
+        this._checkSoloMilestonesAndPassport();
         this._refreshMarketBadge();
         playMascotBoop(boopCount);
 
@@ -1376,6 +1378,12 @@ class TrailApp {
   _playSquadJoinCelebration(partner, squadSize, nextBiboNumber) {
     if (this.duoMeetupCelebrated) return;
     this.duoMeetupCelebrated = true;
+    // Mark current meetup trail finished immediately so the final orb CANNOT double-award a solo chapter!
+    this._routeVersion += 1;
+    this.isRouting = false;
+    this.duoRouteTarget = null;
+    this.activeIndex = this.waypoints.length;
+
     const partnerName = partner?.name || `BIBO #${squadSize}`;
     addProgress({ duos: 1 });
     this._refreshMarketBadge();
@@ -1446,7 +1454,8 @@ class TrailApp {
       ) {
         const target = this._stepMilestones[this._nextStepMilestoneIdx];
         this._nextStepMilestoneIdx += 1;
-        addProgress({ orbs: 1 });
+        // Bonus milestone orbs credit lifetime spendable orbs only (not daily trail-orb count!)
+        addProgress({ orbs: 1, countOrbsTowardDaily: false });
         playBeaconChord();
         this.ar.triggerBuddyCelebrate();
         this._popPill(this.dom.stepPill);
@@ -1538,15 +1547,25 @@ class TrailApp {
     this.showToast(`${wave.name || 'Partner'} waved at you!`);
   }
 
-  _onDuoPartnerLeft(name, { wasSquadmate = false } = {}) {
+  _onDuoPartnerLeft(name, { wasSquadmate = false, reason = 'left' } = {}) {
+    const hadPartnerRoute = Boolean(this.duoRouteTarget);
     this.duoMeetupCelebrated = false;
     this.duoRouteTarget = null;
     this._lastDuoRouteAt = 0;
     this.ar.clearDuoMeetup();
     if (wasSquadmate) {
       this.showToast(`${name} stepped away (Squad ×${this._getTotalSquadSize()})`);
+      return;
+    }
+
+    // Clear departed partner's route immediately so the player is NEVER led to a ghost location!
+    if (hadPartnerRoute) {
+      this.spawnDemoTrail({ auto: false, silent: true });
+    }
+    if (reason === 'too-far') {
+      this.showToast(`${name} was over 5 km away — searching closer Bibos nearby…`);
     } else {
-      this.showToast(`${name} left — searching for Bibo #${this._getTotalSquadSize() + 1}…`);
+      this.showToast(`${name} left — switched back to your nearby solo trail!`);
     }
   }
 
@@ -1634,6 +1653,11 @@ class TrailApp {
         }
 
         if (!result.ok || !result.coordinates || result.coordinates.length === 0) {
+          // Clear stale previous waypoints so we NEVER show misleading directions to an old destination!
+          this.rawCheckpoints = [];
+          this.waypoints = [];
+          this.activeIndex = 0;
+          this.ar.resetTrailBuddy();
           this.showToast('Walking route unavailable right now — check signal & try again.');
           return;
         }
@@ -1863,12 +1887,15 @@ class TrailApp {
         ? this.ar.xrLastEffectiveHeading
         : this.sensors.heading;
 
-    // Live step counter with subtle bounce on increment + persist steps & check milestones!
+    // Live step counter with subtle bounce on increment — only credit persistent rewards with real GPS!
     const steps = this.sensors.steps;
     if (steps > this._syncedSteps) {
-      addProgress({ steps: steps - this._syncedSteps });
+      const delta = steps - this._syncedSteps;
       this._syncedSteps = steps;
-      this._checkSoloMilestonesAndPassport({ stepsNow: steps });
+      if (this.sensors.hasRealGps) {
+        addProgress({ steps: delta });
+        this._checkSoloMilestonesAndPassport({ stepsNow: steps });
+      }
     }
     if (steps !== this._lastDisplayedSteps) {
       const grew = this._lastDisplayedSteps >= 0 && steps > this._lastDisplayedSteps;
@@ -1900,8 +1927,8 @@ class TrailApp {
     const nextWp = this.waypoints[this.activeIndex];
     const distToNext = haversineDistance(pos, nextWp);
 
-    // Check geofence orb collection!
-    if (distToNext <= COLLECT_RADIUS_METERS) {
+    // Check geofence orb collection — strictly require valid live GPS so GPS-denied sessions cannot farm rewards!
+    if (distToNext <= COLLECT_RADIUS_METERS && this.sensors.hasRealGps) {
       const burstOrigin =
         this.ar.isXRActive && this.ar.xrAnchorGps ? this.ar.xrAnchorGps : pos;
       const enu = latLngToLocalENU(burstOrigin, nextWp);
@@ -1983,9 +2010,13 @@ class TrailApp {
     const relAngle = angleDeltaDeg(heading, targetBearing);
     const cue = getTurnCue(relAngle);
 
-    this.dom.cueIcon.textContent = cue.icon;
-    this.dom.cueTitle.textContent = cue.label;
-    this.dom.nextDist.textContent = formatDistance(dNext);
+    this.dom.cueIcon.textContent = this.sensors.hasRealGps ? cue.icon : '📡';
+    this.dom.cueTitle.textContent = this.sensors.hasRealGps
+      ? cue.label
+      : this.sensors.gpsPermissionRevoked
+        ? 'ENABLE GPS'
+        : 'WAITING FOR GPS';
+    this.dom.nextDist.textContent = this.sensors.hasRealGps ? formatDistance(dNext) : '—';
 
     const pct = Math.round((this.activeIndex / this.waypoints.length) * 100);
     this.dom.progressFill.style.width = `${pct}%`;
