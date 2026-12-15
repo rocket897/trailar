@@ -198,6 +198,74 @@
     }
     .chip.pine { background: #e3f5ea; color: #0f4b2b; }
     .chip.cobalt { background: #e6eeff; color: #163b96; }
+    .hero-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 2px;
+    }
+    .dl-card-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 11px 16px;
+      background: var(--blaze);
+      color: var(--paper);
+      border: 2.5px solid var(--ink);
+      border-radius: 12px;
+      box-shadow: 0 4px 0 var(--ink);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+      transition: transform 0.08s ease, box-shadow 0.08s ease;
+    }
+    .dl-card-btn:active { transform: translateY(2px); box-shadow: 0 2px 0 var(--ink); }
+    .dl-card-btn:disabled { opacity: 0.75; cursor: wait; }
+    .share-card-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 11px 14px;
+      background: var(--gold);
+      color: var(--ink);
+      border: 2.5px solid var(--ink);
+      border-radius: 12px;
+      box-shadow: 0 4px 0 var(--ink);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+      transition: transform 0.08s ease, box-shadow 0.08s ease;
+    }
+    .share-card-btn:active { transform: translateY(2px); box-shadow: 0 2px 0 var(--ink); }
+    .share-card-btn.hidden { display: none; }
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: max(22px, env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      z-index: 90;
+      padding: 10px 16px;
+      background: var(--ink);
+      color: var(--paper);
+      border: 2.5px solid var(--gold);
+      border-radius: 12px;
+      box-shadow: 0 6px 20px rgba(20, 25, 20, 0.35);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+      max-width: min(92vw, 420px);
+      text-align: center;
+    }
+    .toast.show { opacity: 1; }
 
     /* Core Telemetry Grid */
     .stats-grid {
@@ -483,6 +551,10 @@
           <span id="chip-wardrobe" class="chip">🎒 0/0 GEAR</span>
           <span id="chip-secrets" class="chip cobalt">✨ 0/0 SECRETS</span>
         </div>
+        <div class="hero-actions">
+          <button id="btn-download-stats" class="dl-card-btn" type="button">⬇ DOWNLOAD STAT CARD</button>
+          <button id="btn-share-stats" class="share-card-btn hidden" type="button">↗ SHARE CARD</button>
+        </div>
       </div>
     </section>
 
@@ -576,6 +648,7 @@
       <span>Contact: <a href="mailto:hello@bibo.run">hello@bibo.run</a></span>
     </footer>
   </div>
+  <div id="stats-toast" class="toast" role="status" aria-live="polite"></div>
 
   <script type="module">
     import {
@@ -778,6 +851,478 @@
     window.addEventListener('storage', () => {
       currentProfile = renderStats();
     });
+
+    // =========================================================================
+    // SHAREABLE 1080x1350 EDGE-BRANDED BIBO.RUN STAT CARD GENERATOR
+    // =========================================================================
+    const toastEl = document.getElementById('stats-toast');
+    let toastTimer = null;
+    function showToast(msg) {
+      if (!toastEl) return;
+      toastEl.textContent = msg;
+      toastEl.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2600);
+    }
+
+    function roundRectPath(ctx, x, y, w, h, r) {
+      const rad = Math.min(r, w / 2, h / 2);
+      ctx.beginPath();
+      ctx.moveTo(x + rad, y);
+      ctx.arcTo(x + w, y, x + w, y + h, rad);
+      ctx.arcTo(x + w, y + h, x, y + h, rad);
+      ctx.arcTo(x, y + h, x, y, rad);
+      ctx.arcTo(x, y, x + w, y, rad);
+      ctx.closePath();
+    }
+
+    function drawHardCard(ctx, x, y, w, h, r, fill, shadow = 8, strokeWidth = 5) {
+      ctx.save();
+      roundRectPath(ctx, x + shadow, y + shadow, w, h, r);
+      ctx.fillStyle = '#141914';
+      ctx.fill();
+      roundRectPath(ctx, x, y, w, h, r);
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.lineWidth = strokeWidth;
+      ctx.strokeStyle = '#141914';
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawEdgeTickerText(ctx, text, spanWidth, fontSize) {
+      ctx.font = `700 ${fontSize}px "Space Mono", ui-monospace, monospace`;
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      const chunk = `${text}   `;
+      const cw = ctx.measureText(chunk).width || 240;
+      let x = -spanWidth / 2 - (cw * 0.25);
+      while (x < spanWidth / 2 + cw) {
+        // Highlight BIBO.RUN in warm paper & stars in blaze/gold
+        const parts = chunk.split('★');
+        let cx = x;
+        for (let i = 0; i < parts.length; i++) {
+          const seg = parts[i];
+          if (seg) {
+            ctx.fillStyle = seg.includes('BIBO.RUN') ? '#f4eee2' : '#ffbf1f';
+            ctx.fillText(seg, cx, 0);
+            cx += ctx.measureText(seg).width;
+          }
+          if (i < parts.length - 1) {
+            ctx.fillStyle = '#ff4d1a';
+            ctx.fillText('★', cx, 0);
+            cx += ctx.measureText('★').width;
+          }
+        }
+        x += cw;
+      }
+    }
+
+    async function renderBrandedStatCardBlob() {
+      if (document.fonts && document.fonts.ready) {
+        await document.fonts.ready;
+      }
+      await loadMarketArtwork();
+
+      const profile = loadProfile();
+      const st = profile.stats;
+      const daily = profile.daily;
+      const streak = profile.streak || { current: 0, best: 0 };
+      const xp =
+        st.steps +
+        st.orbs * 15 +
+        st.quests * 120 +
+        st.duos * 250 +
+        Math.floor(st.activeSeconds / 10) * 5;
+      let rankIdx = 0;
+      for (let i = 0; i < RANKS.length; i++) {
+        if (xp >= RANKS[i].minXp) rankIdx = i;
+      }
+      const curRank = RANKS[rankIdx];
+      const unlockedGear = Math.max(0, profile.claimed.length - 3);
+      const totalGear = Math.max(1, CATALOG.length - 3);
+      const foundEggs = readFoundEggsCount();
+      const distKm = (st.steps * 0.00074).toFixed(2);
+      const pace =
+        st.activeSeconds >= 60 && st.steps > 0
+          ? `${Math.round(st.steps / (st.activeSeconds / 60))} spm`
+          : '—';
+
+      const W = 1080;
+      const H = 1350;
+      const FRAME = 60; // Bold Uniswap-style branded ticker frame along ALL 4 edges
+      const canvas = document.createElement('canvas');
+      canvas.width = W;
+      canvas.height = H;
+      const ctx = canvas.getContext('2d');
+
+      // 1) Outer solid ink border canvas
+      ctx.fillStyle = '#141914';
+      ctx.fillRect(0, 0, W, H);
+
+      // 2) Inner sunlit field-paper card surface
+      const innerX = FRAME;
+      const innerY = FRAME;
+      const innerW = W - FRAME * 2;
+      const innerH = H - FRAME * 2;
+      ctx.save();
+      roundRectPath(ctx, innerX, innerY, innerW, innerH, 26);
+      ctx.fillStyle = '#f4eee2';
+      ctx.fill();
+      ctx.clip();
+
+      // Subtle warm sunlight glow + topographic contour lines
+      const radGrad = ctx.createRadialGradient(W * 0.5, H * 0.28, 40, W * 0.5, H * 0.35, W * 0.72);
+      radGrad.addColorStop(0, 'rgba(255, 248, 224, 0.92)');
+      radGrad.addColorStop(1, 'rgba(231, 222, 203, 0.38)');
+      ctx.fillStyle = radGrad;
+      ctx.fillRect(innerX, innerY, innerW, innerH);
+
+      ctx.strokeStyle = 'rgba(20, 25, 20, 0.08)';
+      ctx.lineWidth = 3;
+      for (let i = 0; i < 6; i++) {
+        ctx.beginPath();
+        const y0 = innerY + 120 + i * 195;
+        ctx.moveTo(innerX - 30, y0);
+        ctx.bezierCurveTo(
+          innerX + innerW * 0.3, y0 - 75,
+          innerX + innerW * 0.65, y0 + 85,
+          innerX + innerW + 30, y0 - 30
+        );
+        ctx.stroke();
+      }
+
+      // Dashed vermilion signature trail arc
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 77, 26, 0.32)';
+      ctx.lineWidth = 7;
+      ctx.setLineDash([18, 16]);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(innerX + 40, innerY + innerH - 120);
+      ctx.bezierCurveTo(
+        innerX + 260, innerY + innerH - 360,
+        innerX + innerW - 140, innerY + 460,
+        innerX + innerW - 40, innerY + 160
+      );
+      ctx.stroke();
+      ctx.restore();
+
+      // 3) Top Brand Header inside frame
+      const pad = 44;
+      const contentX = innerX + pad;
+      const contentW = innerW - pad * 2;
+      let y = innerY + 52;
+
+      ctx.fillStyle = '#141914';
+      ctx.font = '800 66px "Bricolage Grotesque", -apple-system, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText('BIBO', contentX, y + 54);
+      const biboW = ctx.measureText('BIBO').width;
+
+      // Tilted vermilion .RUN stamp
+      ctx.save();
+      ctx.translate(contentX + biboW + 58, y + 32);
+      ctx.rotate(-0.07);
+      drawHardCard(ctx, -56, -26, 114, 52, 12, '#ff4d1a', 5, 4);
+      ctx.fillStyle = '#f4eee2';
+      ctx.font = '800 30px "Bricolage Grotesque", -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('.RUN', 1, 1);
+      ctx.restore();
+
+      // Right-aligned rank + date badge
+      const todayStr = new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }).toUpperCase();
+      ctx.font = '700 20px "Space Mono", ui-monospace, monospace';
+      const rankW = Math.max(220, ctx.measureText(curRank.name).width + 44);
+      drawHardCard(ctx, contentX + contentW - rankW, y + 4, rankW, 46, 12, '#f4b400', 5, 3.5);
+      ctx.fillStyle = '#141914';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(curRank.name, contentX + contentW - rankW / 2, y + 28);
+
+      ctx.fillStyle = '#434b42';
+      ctx.font = '700 18px "Space Mono", ui-monospace, monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(`PLAYER STATS · ${todayStr}`, contentX + contentW, y + 76);
+
+      // 4) Hero Equipped Bibo Medallion + Summary Strip
+      y += 108;
+      const heroH = 266;
+      drawHardCard(ctx, contentX, y, contentW, heroH, 24, '#fffdf8', 9, 5);
+
+      const stageW = 300;
+      const stageH = 222;
+      const stageX = contentX + 22;
+      const stageY = y + 22;
+      drawHardCard(ctx, stageX, stageY, stageW, stageH, 18, '#fbf4e3', 0, 4);
+      const biboOff = document.createElement('canvas');
+      biboOff.width = 480;
+      biboOff.height = 360;
+      drawBiboFittingRoom(biboOff.getContext('2d'), profile.equipped, 480, 360, 0.35);
+      ctx.save();
+      roundRectPath(ctx, stageX + 3, stageY + 3, stageW - 6, stageH - 6, 15);
+      ctx.clip();
+      ctx.drawImage(biboOff, stageX + 3, stageY + 3, stageW - 6, stageH - 6);
+      ctx.restore();
+
+      // Hero text right of Bibo
+      const metaX = stageX + stageW + 30;
+      const metaW = contentX + contentW - metaX - 24;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = '#ff4d1a';
+      ctx.font = '700 20px "Space Mono", ui-monospace, monospace';
+      ctx.fillText('OUTDOOR AR EXPLORER', metaX, y + 58);
+
+      ctx.fillStyle = '#141914';
+      ctx.font = '800 50px "Bricolage Grotesque", -apple-system, sans-serif';
+      ctx.fillText(`${xp.toLocaleString()} XP`, metaX, y + 116);
+
+      ctx.fillStyle = '#434b42';
+      ctx.font = '700 21px "Space Mono", ui-monospace, monospace';
+      ctx.fillText(`🔥 ${streak.current} DAY STREAK (BEST ${streak.best || 0})`, metaX, y + 162);
+      ctx.fillText(`🎒 ${unlockedGear}/${totalGear} GEAR · ✨ ${foundEggs}/${EASTER_EGGS.length} SECRETS`, metaX, y + 198);
+      ctx.fillStyle = '#1f6e43';
+      ctx.fillText(`✓ ${(daily.stamps || []).length}/${DAILY_PASSPORT_TASKS.length} TODAY'S PASSPORT`, metaX, y + 234);
+
+      // 5) 2x2 Big Tactile Stat Tiles
+      y += heroH + 30;
+      const gap = 24;
+      const tileW = (contentW - gap) / 2;
+      const tileH = 196;
+      const tiles = [
+        {
+          kicker: 'ACTIVE TIME',
+          value: fmtDuration(st.activeSeconds),
+          sub: `TODAY: ${fmtDuration(daily.activeSeconds)}`,
+          bg: '#fff1eb',
+          accent: '#ff4d1a',
+        },
+        {
+          kicker: 'TOTAL STEPS',
+          value: st.steps.toLocaleString(),
+          sub: `${distKm} KM · TODAY: ${daily.steps.toLocaleString()}`,
+          bg: '#fffdf8',
+          accent: '#141914',
+        },
+        {
+          kicker: 'ORBS COLLECTED',
+          value: st.orbs.toLocaleString(),
+          sub: `TODAY: ${daily.orbs.toLocaleString()} ORBS`,
+          bg: '#fff8dc',
+          accent: '#b87d00',
+        },
+        {
+          kicker: 'QUESTS & DUOS',
+          value: `${st.quests} · ${st.duos}`,
+          sub: `${st.quests} QUESTS · ${st.duos} DUO MEETUPS`,
+          bg: '#eaf7ef',
+          accent: '#1f6e43',
+        },
+      ];
+
+      tiles.forEach((t, idx) => {
+        const col = idx % 2;
+        const row = Math.floor(idx / 2);
+        const tx = contentX + col * (tileW + gap);
+        const ty = y + row * (tileH + gap);
+        drawHardCard(ctx, tx, ty, tileW, tileH, 22, t.bg, 8, 5);
+
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillStyle = t.accent;
+        ctx.font = '700 20px "Space Mono", ui-monospace, monospace';
+        ctx.fillText(t.kicker, tx + 26, ty + 48);
+
+        ctx.fillStyle = '#141914';
+        ctx.font = '800 62px "Bricolage Grotesque", -apple-system, sans-serif';
+        ctx.fillText(t.value, tx + 26, ty + 124);
+
+        ctx.fillStyle = '#434b42';
+        ctx.font = '700 18px "Space Mono", ui-monospace, monospace';
+        ctx.fillText(t.sub, tx + 26, ty + 166);
+      });
+
+      // 6) Secondary Records Strip (4 compact chips)
+      y += tileH * 2 + gap + 28;
+      const recGap = 16;
+      const recW = (contentW - recGap * 3) / 4;
+      const recH = 104;
+      const recs = [
+        { k: 'LONGEST', v: fmtDuration(st.bestRunSeconds) },
+        { k: 'BEST STEPS', v: st.bestRunSteps.toLocaleString() },
+        { k: 'AVG PACE', v: pace },
+        { k: 'BOOPS', v: st.boops.toLocaleString() },
+      ];
+      recs.forEach((r, idx) => {
+        const rx = contentX + idx * (recW + recGap);
+        drawHardCard(ctx, rx, y, recW, recH, 16, '#fffdf8', 5, 4);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillStyle = '#434b42';
+        ctx.font = '700 15px "Space Mono", ui-monospace, monospace';
+        ctx.fillText(r.k, rx + recW / 2, y + 36);
+        ctx.fillStyle = '#141914';
+        ctx.font = '800 30px "Bricolage Grotesque", -apple-system, sans-serif';
+        ctx.fillText(r.v, rx + recW / 2, y + 80);
+      });
+
+      // 7) Bold Bottom Brand Banner inside card
+      y += recH + 28;
+      const bannerH = innerY + innerH - y - 30;
+      drawHardCard(ctx, contentX, y, contentW, Math.max(76, bannerH), 18, '#141914', 6, 4);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#f4eee2';
+      ctx.font = '700 23px "Space Mono", ui-monospace, monospace';
+      ctx.fillText('STEP OUTSIDE · FOLLOW BIBO · PLAY FREE AT', contentX + contentW / 2, y + Math.max(76, bannerH) * 0.36);
+      ctx.fillStyle = '#ff4d1a';
+      ctx.font = '800 32px "Bricolage Grotesque", -apple-system, sans-serif';
+      ctx.fillText('HTTPS://BIBO.RUN', contentX + contentW / 2, y + Math.max(76, bannerH) * 0.72);
+
+      ctx.restore(); // end inner clip
+
+      // Crisp inner ink border
+      roundRectPath(ctx, innerX, innerY, innerW, innerH, 26);
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = '#ff4d1a';
+      ctx.stroke();
+
+      // 8) ALL FOUR EDGES — Repeating BIBO.RUN Branded Ticker Strips (Uniswap-style!)
+      const topBottomText = 'BIBO.RUN ★ STEP OUTSIDE ★ FOLLOW BIBO ★';
+      const sideText = 'BIBO.RUN ★ OUTDOOR AR TRAIL ★';
+
+      // Top edge
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(FRAME, 0, W - FRAME * 2, FRAME);
+      ctx.clip();
+      ctx.translate(W / 2, FRAME / 2);
+      drawEdgeTickerText(ctx, topBottomText, W - FRAME * 2, 23);
+      ctx.restore();
+
+      // Bottom edge
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(FRAME, H - FRAME, W - FRAME * 2, FRAME);
+      ctx.clip();
+      ctx.translate(W / 2, H - FRAME / 2);
+      drawEdgeTickerText(ctx, topBottomText, W - FRAME * 2, 23);
+      ctx.restore();
+
+      // Left edge (rotated -90 deg)
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, FRAME, FRAME, H - FRAME * 2);
+      ctx.clip();
+      ctx.translate(FRAME / 2, H / 2);
+      ctx.rotate(-Math.PI / 2);
+      drawEdgeTickerText(ctx, sideText, H - FRAME * 2, 23);
+      ctx.restore();
+
+      // Right edge (rotated +90 deg)
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(W - FRAME, FRAME, FRAME, H - FRAME * 2);
+      ctx.clip();
+      ctx.translate(W - FRAME / 2, H / 2);
+      ctx.rotate(Math.PI / 2);
+      drawEdgeTickerText(ctx, sideText, H - FRAME * 2, 23);
+      ctx.restore();
+
+      // 4 Bold Vermilion Corner Brand Stamps
+      const corners = [
+        [0, 0],
+        [W - FRAME, 0],
+        [0, H - FRAME],
+        [W - FRAME, H - FRAME],
+      ];
+      for (const [cx, cy] of corners) {
+        ctx.fillStyle = '#ff4d1a';
+        ctx.fillRect(cx + 8, cy + 8, FRAME - 16, FRAME - 16);
+        ctx.strokeStyle = '#f4eee2';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(cx + 8, cy + 8, FRAME - 16, FRAME - 16);
+        ctx.fillStyle = '#f4eee2';
+        ctx.font = '800 24px "Bricolage Grotesque", -apple-system, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('B', cx + FRAME / 2, cy + FRAME / 2 + 1);
+      }
+
+      return new Promise((resolve, reject) => {
+        canvas.toBlob((blob) => {
+          if (blob) resolve(blob);
+          else reject(new Error('Could not encode stat card PNG'));
+        }, 'image/png');
+      });
+    }
+
+    const btnDownloadStats = document.getElementById('btn-download-stats');
+    const btnShareStats = document.getElementById('btn-share-stats');
+
+    if (navigator.share && navigator.canShare && btnShareStats) {
+      try {
+        const probe = new File([new Uint8Array([1])], 'bibo.png', { type: 'image/png' });
+        if (navigator.canShare({ files: [probe] })) {
+          btnShareStats.classList.remove('hidden');
+        }
+      } catch {
+        // leave hidden
+      }
+    }
+
+    if (btnDownloadStats) {
+      btnDownloadStats.addEventListener('click', async () => {
+        btnDownloadStats.disabled = true;
+        btnDownloadStats.textContent = 'RENDERING CARD…';
+        try {
+          const blob = await renderBrandedStatCardBlob();
+          const day = new Date().toISOString().slice(0, 10);
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `bibo-run-stats-${day}.png`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 5000);
+          showToast('Downloaded bibo.run stat card! (1080×1350 PNG)');
+        } catch (err) {
+          console.warn('[bibo.run] Stat card download failed:', err);
+          showToast('Could not generate stat card right now.');
+        } finally {
+          btnDownloadStats.disabled = false;
+          btnDownloadStats.textContent = '⬇ DOWNLOAD STAT CARD';
+        }
+      });
+    }
+
+    if (btnShareStats) {
+      btnShareStats.addEventListener('click', async () => {
+        btnShareStats.disabled = true;
+        try {
+          const blob = await renderBrandedStatCardBlob();
+          const day = new Date().toISOString().slice(0, 10);
+          const file = new File([blob], `bibo-run-stats-${day}.png`, { type: 'image/png' });
+          await navigator.share({
+            title: 'My bibo.run Explorer Stats',
+            text: 'Check out my outdoor AR trail stats on https://bibo.run!',
+            files: [file],
+          });
+          showToast('Shared your bibo.run stat card!');
+        } catch (err) {
+          if (err && err.name !== 'AbortError') {
+            showToast('Share canceled — use Download Stat Card instead!');
+          }
+        } finally {
+          btnShareStats.disabled = false;
+        }
+      });
+    }
   </script>
 </body>
 </html>
