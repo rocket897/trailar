@@ -21,7 +21,7 @@ import {
   SOLO_CHAPTERS,
 } from './geo.js?v=56';
 import { SensorController } from './sensors.js?v=48';
-import { ARRenderer } from './ar-renderer.js?v=56';
+import { ARRenderer } from './ar-renderer.js?v=57';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
 import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=48';
 import {
@@ -154,6 +154,11 @@ class TrailApp {
     this._titleAnimStartTs = performance.now();
     this._titleEquipped = loadProfile().equipped;
     this._uploadingSnapshot = false;
+    this.runUnlocked = false;
+    this._alignActive = false;
+    this._alignLocked = false;
+    this._alignStartedAt = 0;
+    this._cameraReady = false;
 
     this._bindEvents();
     this._bindTitleEasterEggs();
@@ -230,6 +235,13 @@ class TrailApp {
       btnShareTrail: $('btn-share-trail'),
       btnSnapPostcard: $('btn-snap-postcard'),
       btnObstacle: $('btn-obstacle'),
+      alignStage: $('align-stage'),
+      btnAlignBack: $('btn-align-back'),
+      alignStatusText: $('align-status-text'),
+      alignTiltDot: $('align-tilt-dot'),
+      alignFrameHint: $('align-frame-hint'),
+      alignSnapWrap: $('align-snap-wrap'),
+      btnAlignSnap: $('btn-align-snap'),
       victoryModal: $('victory-modal'),
       victoryArt: $('victory-art'),
       victoryStamp: $('victory-stamp'),
@@ -357,10 +369,14 @@ class TrailApp {
       if (label) label.textContent = 'Starting…';
       this.dom.btnLaunchLive.disabled = true;
 
-      // Pre-spawn Bibo + glowing trail STRAIGHT AHEAD before camera/WebXR opens so frame 0 is never empty!
       this.sensors.setMode('live');
-      if (this.rawCheckpoints.length === 0) {
-        this.spawnDemoTrail({ auto: true, silent: true });
+      if (!this.runUnlocked) {
+        this._enterAlignStage();
+      } else {
+        if (this.rawCheckpoints.length === 0) {
+          this.spawnDemoTrail({ auto: true, silent: true });
+        }
+        this._enterApp();
       }
 
       let xrStarted = false;
@@ -372,35 +388,19 @@ class TrailApp {
         document.documentElement.classList.add('xr-active');
         document.body.classList.add('xr-active');
         this._notifiedGroundLock = false;
-        // Enter HUD immediately while compass/GPS attach in background (no artificial stall!)
-        this._enterApp();
+        this._cameraReady = true;
         this.sensors.startLiveSensors({ skipCamera: true });
       } else {
-        // Show HUD + Bibo immediately while camera stream finishes warming up
-        this._enterApp();
         const res = await this.sensors.startLiveSensors();
         if (res.camera) {
           this.dom.video.classList.add('active');
         }
+        this._cameraReady = true;
       }
 
-      // Disconnect lightweight title counter without blocking launch
-      if (this._stopLiveBiboCounter) {
-        const stopFn = this._stopLiveBiboCounter;
-        this._stopLiveBiboCounter = null;
-        stopFn().catch(() => {});
+      if (this.runUnlocked) {
+        this._startLiveRunServices();
       }
-
-      // Auto-join live 2-player Duo Matchmaking!
-      this.duo.start({
-        lat: this.sensors.position.lat,
-        lng: this.sensors.position.lng,
-        hasGps: this.sensors.hasRealGps,
-        heading: this.sensors.heading,
-        steps: this.sensors.steps,
-        orbs: this.activeIndex,
-        totalOrbs: this.waypoints.length,
-      });
     });
 
     // Tap Duo/Squad/Solo pill: open Golden Beacon Safety/Wave Sheet when matched, else Solo Passport!
@@ -633,6 +633,14 @@ class TrailApp {
         this.showToast('Trail link saved to URL bar — copy & share!');
       }
     });
+
+    // Vertical alignment stage buttons (single SNAP BIBO button + Back)
+    if (this.dom.btnAlignBack) {
+      this.dom.btnAlignBack.addEventListener('click', () => this._exitAlignStage());
+    }
+    if (this.dom.btnAlignSnap) {
+      this.dom.btnAlignSnap.addEventListener('click', () => this._snapToUnlockRun());
+    }
 
     // Bottom dock buttons — 1-tap SHARE SNAP while running (no extra modal); DETOUR switches to nearest live Bibo
     if (this.dom.btnSnapPostcard) {
@@ -1804,6 +1812,165 @@ class TrailApp {
     this.dom.duoText.textContent = `⭐ ${beaconLabel} · ${partner.name} (${band}) · SAFETY`;
   }
 
+  _enterAlignStage() {
+    this._alignActive = true;
+    this._alignLocked = false;
+    this._alignStartedAt = performance.now();
+    this._cameraReady = false;
+    document.body.classList.add('bibo-ar-running');
+    this.dom.splash.classList.add('hidden');
+    this.dom.topHud.classList.add('hidden');
+    this.dom.bottomDock.classList.add('hidden');
+    if (this.dom.alignStage) {
+      this.dom.alignStage.classList.remove('hidden', 'is-aligned');
+    }
+    if (this.dom.alignSnapWrap) {
+      this.dom.alignSnapWrap.classList.add('hidden');
+    }
+    if (this.dom.alignStatusText) {
+      this.dom.alignStatusText.textContent = 'HOLD PHONE UPRIGHT';
+    }
+    if (this.dom.alignFrameHint) {
+      this.dom.alignFrameHint.textContent = 'Tilt phone upright — Bibo appears here';
+    }
+    if (this.dom.btnAlignSnap) {
+      this.dom.btnAlignSnap.disabled = false;
+      const lbl = this.dom.btnAlignSnap.querySelector('span');
+      if (lbl) lbl.textContent = 'SNAP BIBO';
+    }
+  }
+
+  async _exitAlignStage() {
+    this._alignActive = false;
+    this._alignLocked = false;
+    if (this.dom.alignStage) {
+      this.dom.alignStage.classList.add('hidden');
+    }
+    if (this.ar.isXRActive) {
+      await this.ar.stopWebXR();
+    }
+    document.body.classList.remove('bibo-ar-running');
+    this.dom.splash.classList.remove('hidden');
+    const label = this.dom.btnLaunchLive?.querySelector('.cta-label');
+    if (label) label.textContent = 'START RUN';
+    if (this.dom.btnLaunchLive) {
+      this.dom.btnLaunchLive.disabled = false;
+    }
+  }
+
+  _updateAlignmentGuide() {
+    if (!this._alignActive || !this.dom.alignStage) return;
+
+    const pitch =
+      this.ar.isXRActive && this.ar.xrLastPitchDeg !== null
+        ? this.ar.xrLastPitchDeg
+        : this.sensors.pitch;
+
+    // Update live vertical level dot (-50° -> 90%, +40° -> 10%)
+    if (this.dom.alignTiltDot) {
+      const clamped = Math.max(-50, Math.min(40, pitch));
+      const pct = 90 - ((clamped + 50) / 90) * 80;
+      this.dom.alignTiltDot.style.top = `${pct.toFixed(1)}%`;
+    }
+
+    const elapsedMs = performance.now() - this._alignStartedAt;
+    const upright = pitch >= -30 && pitch <= 24;
+    const ready = (this._cameraReady && upright) || elapsedMs > 2600;
+
+    if (!this._alignLocked) {
+      if (ready) {
+        this._alignLocked = true;
+        this.dom.alignStage.classList.add('is-aligned');
+        if (this.dom.alignStatusText) {
+          this.dom.alignStatusText.textContent = 'BIBO SPOTTED!';
+        }
+        if (this.dom.alignSnapWrap) {
+          this.dom.alignSnapWrap.classList.remove('hidden');
+        }
+        // Pre-spawn trail straight ahead right behind Bibo
+        if (this.rawCheckpoints.length === 0) {
+          this.spawnDemoTrail({ auto: true, silent: true });
+        }
+        playBreadcrumbChime();
+      } else if (this.dom.alignFrameHint) {
+        if (!this._cameraReady) {
+          this.dom.alignFrameHint.textContent = 'Hold phone upright — camera starting…';
+        } else if (pitch < -30) {
+          this.dom.alignFrameHint.textContent = 'Tilt phone UP — hold upright ↑';
+        } else if (pitch > 24) {
+          this.dom.alignFrameHint.textContent = 'Tilt phone DOWN slightly ↓';
+        }
+      }
+    }
+  }
+
+  _startLiveRunServices() {
+    if (this._stopLiveBiboCounter) {
+      const stopFn = this._stopLiveBiboCounter;
+      this._stopLiveBiboCounter = null;
+      stopFn().catch(() => {});
+    }
+    this.duo.start({
+      lat: this.sensors.position.lat,
+      lng: this.sensors.position.lng,
+      hasGps: this.sensors.hasRealGps,
+      heading: this.sensors.heading,
+      steps: this.sensors.steps,
+      orbs: this.activeIndex,
+      totalOrbs: this.waypoints.length,
+    });
+  }
+
+  async _snapToUnlockRun() {
+    if (this._uploadingSnapshot) return;
+    this._uploadingSnapshot = true;
+    unlockAudio();
+
+    const btn = this.dom.btnAlignSnap;
+    const lbl = btn?.querySelector('span');
+    if (btn) btn.disabled = true;
+    if (lbl) lbl.textContent = 'SNAPPING…';
+
+    const flash = document.createElement('div');
+    flash.className = 'snap-flash';
+    document.body.appendChild(flash);
+    setTimeout(() => flash.remove(), 300);
+
+    try {
+      const snap = await captureCompressedSnapshot({
+        video: this.dom.video,
+        arCanvas: this.dom.canvas,
+        arRenderer: this.ar,
+        steps: 0,
+        orbs: 0,
+      });
+      await uploadOptInSnapshot({
+        blob: snap.blob,
+        supabaseClient: this.duo?.client || null,
+        accessToken: this.duo?.accessToken || null,
+      });
+
+      this.runUnlocked = true;
+      this._alignActive = false;
+      if (this.dom.alignStage) {
+        this.dom.alignStage.classList.add('hidden');
+      }
+      // Re-anchor trail straight ahead of current facing direction and reveal full HUD
+      this.spawnDemoTrail({ auto: true, silent: true });
+      this._enterApp();
+      this._startLiveRunServices();
+      playBreadcrumbChime();
+      this.showToast('Bibo snapped! Follow Bibo along the trail!');
+    } catch (err) {
+      console.warn('[bibo.run] Align snap upload failed:', err);
+      this.showToast('Could not share snap right now — tap SNAP BIBO to retry.');
+      if (btn) btn.disabled = false;
+      if (lbl) lbl.textContent = 'SNAP BIBO';
+    } finally {
+      this._uploadingSnapshot = false;
+    }
+  }
+
   _enterApp() {
     document.body.classList.add('bibo-ar-running');
     this.dom.splash.classList.add('hidden');
@@ -1823,6 +1990,8 @@ class TrailApp {
     document.documentElement.classList.remove('xr-active');
     document.body.classList.remove('xr-active');
     this.opticalFlow.reset();
+
+    if (!document.body.classList.contains('bibo-ar-running')) return;
 
     // Seamlessly fall back to standard camera + optical flow stabilization
     const ok = await this.sensors.startCamera();
@@ -2142,6 +2311,7 @@ class TrailApp {
   }
 
   _updateGameplayAndHUD() {
+    if (!this.runUnlocked) return;
     const pos = (this.ar.isXRActive && this.ar.xrLastEffectivePos) || this.sensors.position;
     const heading =
       this.ar.isXRActive && this.ar.xrLastEffectiveHeading !== null
@@ -2341,6 +2511,10 @@ class TrailApp {
         });
       }
 
+      if (this._alignActive) {
+        this._updateAlignmentGuide();
+      }
+
       // Render AR scene first so WebXR 6DoF pose & ground-lock are fresh for HUD
       this.ar.render({
         playerPos: this.sensors.position,
@@ -2354,6 +2528,8 @@ class TrailApp {
         duoMode: this.duo.mode,
         goldenBeacon: this.duo.status === 'matched' ? this.duo.beacon : null,
         squadFollowers: this._getAllSquadFollowers(),
+        checkinPose: this._alignActive && this._alignLocked,
+        hideArDuringAlign: this._alignActive && !this._alignLocked,
         xrFrame,
       });
 

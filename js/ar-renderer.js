@@ -57,6 +57,7 @@ export class ARRenderer {
     this.xrAnchorGps = null;
     this.xrLastEffectiveHeading = null;
     this.xrLastEffectivePos = null;
+    this.xrLastPitchDeg = null;
     this._xrTmpPos = new THREE.Vector3();
     this._xrTmpQuat = new THREE.Quaternion();
     this._xrTmpScale = new THREE.Vector3();
@@ -359,6 +360,7 @@ export class ARRenderer {
     this.xrAnchorGps = null;
     this.xrLastEffectiveHeading = null;
     this.xrLastEffectivePos = null;
+    this.xrLastPitchDeg = null;
     this.xrReticle.visible = false;
     this.worldGroup.position.set(0, 0, 0);
     this.worldGroup.rotation.set(0, 0, 0);
@@ -1738,18 +1740,31 @@ export class ARRenderer {
     marker.rotation.y = -elapsed * 2.6;
   }
 
-  _updateCheckinPoseBuddy(headingDeg, elapsed) {
-    // Keep Bibo posing front-and-center in the viewfinder during Check-In Snap,
-    // regardless of GPS lock, compass heading, or phone pitch!
+  _updateCheckinPoseBuddy(headingDeg, elapsed, isXR = false) {
+    // Keep Bibo posing front-and-center in the viewfinder during vertical alignment + SNAP BIBO,
+    // working cleanly in both WebXR 6DoF and standard Camera+Canvas mode!
     this.buddyState.pos = null;
     this.buddy.visible = true;
 
-    this.camera.updateMatrixWorld();
-    const pos = new THREE.Vector3(0, -0.82, -3.1)
-      .applyQuaternion(this.camera.quaternion)
-      .add(this.camera.position);
-    this.buddy.position.copy(pos);
-    this.buddy.rotation.set(0, -headingDeg * DEG2RAD, 0);
+    if (isXR) {
+      const xrCam = this.renderer.xr.getCamera(this.camera);
+      const srcCam = xrCam && xrCam.cameras && xrCam.cameras[0] ? xrCam.cameras[0] : xrCam;
+      srcCam.updateMatrixWorld(true);
+      this.worldGroup.updateMatrixWorld(true);
+      const worldPos = new THREE.Vector3(0, -0.78, -3.0).applyMatrix4(srcCam.matrixWorld);
+      const camWorldPos = new THREE.Vector3().setFromMatrixPosition(srcCam.matrixWorld);
+      const localPos = this.worldGroup.worldToLocal(worldPos.clone());
+      const localCam = this.worldGroup.worldToLocal(camWorldPos.clone());
+      this.buddy.position.copy(localPos);
+      this.buddy.rotation.set(0, Math.atan2(localCam.x - localPos.x, localCam.z - localPos.z), 0);
+    } else {
+      this.camera.updateMatrixWorld();
+      const pos = new THREE.Vector3(0, -0.78, -3.0)
+        .applyQuaternion(this.camera.quaternion)
+        .add(this.camera.position);
+      this.buddy.position.copy(pos);
+      this.buddy.rotation.set(0, -headingDeg * DEG2RAD, 0);
+    }
 
     const chonkMult = this.easterState.megaChonk ? 1.55 : 1.0;
     this.buddy.scale.setScalar(1.18 * chonkMult);
@@ -2138,6 +2153,7 @@ export class ARRenderer {
     goldenBeacon = null,
     squadFollowers = [],
     checkinPose = false,
+    hideArDuringAlign = false,
     xrFrame = null,
   }) {
     const dt = Math.min(this.clock.getDelta(), 0.1);
@@ -2159,6 +2175,7 @@ export class ARRenderer {
 
       // Horizontal forward direction in XR world space
       xrFwd = this._xrTmpFwd.set(0, 0, -1).applyQuaternion(this._xrTmpQuat);
+      this.xrLastPitchDeg = Math.asin(Math.max(-1, Math.min(1, xrFwd.y))) / DEG2RAD;
       xrFwd.y = 0;
       if (xrFwd.lengthSq() > 1e-5) {
         xrFwd.normalize();
@@ -2242,11 +2259,16 @@ export class ARRenderer {
 
     // Update active hand-inked orbs, pavement arrows, Paper-Bibo buddies, guide dart, signs, and comic bursts
     const activePlayerPos = this.xrLastEffectivePos || playerPos;
-    this._updateWaypoints(activePlayerPos, renderOriginPos, waypoints, activeIndex, elapsed);
-    this._updateTrailChevrons(renderOriginPos, waypoints, activeIndex, elapsed);
+    const activeWaypoints = hideArDuringAlign ? [] : waypoints;
+    this._updateWaypoints(activePlayerPos, renderOriginPos, activeWaypoints, activeIndex, elapsed);
+    this._updateTrailChevrons(renderOriginPos, activeWaypoints, activeIndex, elapsed);
     const meetupPartner = duoPartner || this.duoMeetup.partnerSnapshot;
-    if (checkinPose) {
-      this._updateCheckinPoseBuddy(effectiveHeadingDeg, elapsed);
+    if (hideArDuringAlign) {
+      this.buddy.visible = false;
+      this.buddyState.pos = null;
+      this._updatePartnerBuddy(null, null, null, null, [], dt, elapsed);
+    } else if (checkinPose) {
+      this._updateCheckinPoseBuddy(effectiveHeadingDeg, elapsed, isXR);
       this._updatePartnerBuddy(null, null, null, null, [], dt, elapsed);
     } else if (this.duoMeetup.active && meetupPartner) {
       this._updateDuoMeetupAnimation(
@@ -2281,7 +2303,7 @@ export class ARRenderer {
     this._updateGuideArrow(
       activePlayerPos,
       effectiveHeadingDeg,
-      waypoints,
+      hideArDuringAlign || checkinPose ? [] : activeWaypoints,
       activeIndex,
       elapsed,
       obstacleStatus,

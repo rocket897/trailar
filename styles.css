@@ -1125,6 +1125,221 @@ body.xr-active #camera-video {
   100% { opacity: 0; }
 }
 
+/* Vertical Alignment Guide + Single SNAP BIBO Pre-HUD Stage */
+.align-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  padding: max(18px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+}
+
+.align-top-row {
+  width: min(100%, 380px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.align-back-btn {
+  pointer-events: auto;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  border: var(--border);
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--shadow-sm);
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.align-back-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--ink);
+}
+
+.align-spacer {
+  width: 38px;
+  height: 38px;
+}
+
+.align-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  background: var(--paper);
+  color: var(--ink);
+  border: var(--border);
+  border-radius: 999px;
+  box-shadow: var(--shadow-sm);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  transition: background 0.18s ease, color 0.18s ease;
+}
+
+.align-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--gold);
+  border: 2px solid var(--ink);
+}
+
+.align-stage.is-aligned .align-status-pill {
+  background: var(--pine);
+  color: var(--paper);
+}
+
+.align-stage.is-aligned .align-dot {
+  background: #7dffb3;
+}
+
+.align-frame {
+  position: relative;
+  width: min(68vw, 260px);
+  height: min(42vh, 300px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding-bottom: 14px;
+  transition: transform 0.2s ease, opacity 0.2s ease;
+}
+
+.align-corner {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  border-color: rgba(244, 238, 226, 0.92);
+  border-style: solid;
+  border-width: 0;
+  filter: drop-shadow(0 2px 0 rgba(20, 25, 20, 0.85));
+  transition: border-color 0.2s ease;
+}
+
+.align-corner.tl { top: 0; left: 0; border-top-width: 4px; border-left-width: 4px; border-top-left-radius: 10px; }
+.align-corner.tr { top: 0; right: 0; border-top-width: 4px; border-right-width: 4px; border-top-right-radius: 10px; }
+.align-corner.bl { bottom: 0; left: 0; border-bottom-width: 4px; border-left-width: 4px; border-bottom-left-radius: 10px; }
+.align-corner.br { bottom: 0; right: 0; border-bottom-width: 4px; border-right-width: 4px; border-bottom-right-radius: 10px; }
+
+.align-stage.is-aligned .align-corner {
+  border-color: #7dffb3;
+}
+
+.align-tilt-track {
+  position: absolute;
+  right: -22px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 10px;
+  height: 112px;
+  border-radius: 999px;
+  background: rgba(20, 25, 20, 0.55);
+  border: 2px solid var(--paper);
+  overflow: hidden;
+}
+
+.align-tilt-zone {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 34%;
+  height: 32%;
+  background: rgba(125, 255, 179, 0.35);
+}
+
+.align-tilt-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 10px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--gold);
+  transform: translate(-50%, -50%);
+  transition: top 0.08s linear, background 0.15s ease;
+}
+
+.align-stage.is-aligned .align-tilt-dot {
+  background: #7dffb3;
+}
+
+.align-frame-hint {
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(20, 25, 20, 0.72);
+  color: var(--paper);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.align-stage.is-aligned .align-frame-hint {
+  opacity: 0;
+}
+
+.align-snap-wrap {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: min(100%, 300px);
+}
+
+.align-snap-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 16px 22px;
+  background: var(--gold);
+  color: var(--ink);
+  border: 3px solid var(--ink);
+  border-radius: 16px;
+  box-shadow: 0 5px 0 var(--ink);
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: transform 0.08s ease, box-shadow 0.08s ease;
+}
+
+.align-snap-btn:active {
+  transform: translateY(3px);
+  box-shadow: 0 2px 0 var(--ink);
+}
+
+.align-snap-btn:disabled {
+  opacity: 0.85;
+  cursor: wait;
+}
+
+.align-snap-note {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(20, 25, 20, 0.68);
+  color: var(--paper);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  text-align: center;
+}
+
 /* ==========================================================================
    MODALS — Warm Field-Paper Cards
    ========================================================================== */

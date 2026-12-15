@@ -25,7 +25,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Space+Mono:wght@700&display=swap" rel="stylesheet" />
 
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css?v=52" />
+  <link rel="stylesheet" href="./styles.css?v=53" />
 
   <script type="importmap">
     {
@@ -142,6 +142,41 @@
           <button id="btn-safety-block" class="arcade-btn arcade-btn-secondary" type="button">🛡️ Block</button>
           <button id="btn-safety-report" class="arcade-btn arcade-btn-danger" type="button">🚩 Report</button>
         </div>
+      </div>
+    </div>
+
+    <!-- Vertical Alignment Guide + Single SNAP BIBO Stage (shown until first snap completes) -->
+    <div id="align-stage" class="align-stage hidden" role="region" aria-label="Align phone upright to spot and snap Bibo">
+      <div class="align-top-row">
+        <button id="btn-align-back" class="align-back-btn" type="button" aria-label="Back to title">←</button>
+        <div id="align-status-pill" class="align-status-pill">
+          <span class="align-dot" aria-hidden="true"></span>
+          <span id="align-status-text">HOLD PHONE UPRIGHT</span>
+        </div>
+        <span class="align-spacer" aria-hidden="true"></span>
+      </div>
+
+      <div id="align-frame" class="align-frame">
+        <span class="align-corner tl" aria-hidden="true"></span>
+        <span class="align-corner tr" aria-hidden="true"></span>
+        <span class="align-corner bl" aria-hidden="true"></span>
+        <span class="align-corner br" aria-hidden="true"></span>
+        <div class="align-tilt-track" aria-hidden="true">
+          <div class="align-tilt-zone"></div>
+          <div id="align-tilt-dot" class="align-tilt-dot"></div>
+        </div>
+        <div id="align-frame-hint" class="align-frame-hint">Tilt phone upright — Bibo appears here</div>
+      </div>
+
+      <div id="align-snap-wrap" class="align-snap-wrap hidden">
+        <button id="btn-align-snap" class="align-snap-btn" type="button">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h2l1.4-2h4.2l1.4 2h2A2.5 2.5 0 0 1 20 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5v-9Z" />
+            <circle cx="12" cy="13" r="3.2" />
+          </svg>
+          <span>SNAP BIBO</span>
+        </button>
+        <p class="align-snap-note">Shares a compressed snap (no GPS) to begin your run</p>
       </div>
     </div>
 
@@ -371,7 +406,7 @@
         </aside>
 
         <div class="splash-bottom-meta">
-          <span id="splash-version-line" class="splash-version-line">v2.0.34</span>
+          <span id="splash-version-line" class="splash-version-line">v2.0.35</span>
           <span class="splash-meta-sep" aria-hidden="true">·</span>
           <a class="splash-contact-link" href="mailto:hello@bibo.run">hello@bibo.run</a>
           <button id="btn-install-pwa" class="art-pack-link install-link hidden" type="button">＋ INSTALL APP</button>
@@ -380,6 +415,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=56"></script>
+  <script type="module" src="./js/app.js?v=57"></script>
 </body>
 </html>
