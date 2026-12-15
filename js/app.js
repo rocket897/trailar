@@ -19,9 +19,9 @@ import {
   offsetLatLng,
   searchPlace,
   SOLO_CHAPTERS,
-} from './geo.js?v=48';
+} from './geo.js?v=56';
 import { SensorController } from './sensors.js?v=48';
-import { ARRenderer } from './ar-renderer.js?v=55';
+import { ARRenderer } from './ar-renderer.js?v=56';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
 import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=48';
 import {
@@ -133,6 +133,7 @@ class TrailApp {
     this.victoryShown = false;
     this.isAutoStarterQuest = false;
     this.reanchoredStarterToGps = false;
+    this.realignedStarterToHeading = false;
     this.questStartSteps = 0;
     this._lastDisplayedSteps = -1;
     this._syncedSteps = 0;
@@ -356,6 +357,12 @@ class TrailApp {
       if (label) label.textContent = 'Starting…';
       this.dom.btnLaunchLive.disabled = true;
 
+      // Pre-spawn Bibo + glowing trail STRAIGHT AHEAD before camera/WebXR opens so frame 0 is never empty!
+      this.sensors.setMode('live');
+      if (this.rawCheckpoints.length === 0) {
+        this.spawnDemoTrail({ auto: true, silent: true });
+      }
+
       let xrStarted = false;
       if (this.xrSupported) {
         xrStarted = await this.ar.startWebXR(this.dom.xrOverlay, () => this._onWebXREnd());
@@ -365,26 +372,23 @@ class TrailApp {
         document.documentElement.classList.add('xr-active');
         document.body.classList.add('xr-active');
         this._notifiedGroundLock = false;
-        await this.sensors.startLiveSensors({ skipCamera: true });
+        // Enter HUD immediately while compass/GPS attach in background (no artificial stall!)
+        this._enterApp();
+        this.sensors.startLiveSensors({ skipCamera: true });
       } else {
+        // Show HUD + Bibo immediately while camera stream finishes warming up
+        this._enterApp();
         const res = await this.sensors.startLiveSensors();
         if (res.camera) {
           this.dom.video.classList.add('active');
         }
       }
 
-      this.sensors.setMode('live');
-      this._enterApp();
-
-      // Auto-spawn a glowing orb quest immediately so the game starts right away!
-      if (this.rawCheckpoints.length === 0) {
-        this.spawnDemoTrail({ auto: true });
-      }
-
-      // Disconnect lightweight title counter so player isn't double-counted in live lobby
+      // Disconnect lightweight title counter without blocking launch
       if (this._stopLiveBiboCounter) {
-        await this._stopLiveBiboCounter();
+        const stopFn = this._stopLiveBiboCounter;
         this._stopLiveBiboCounter = null;
+        stopFn().catch(() => {});
       }
 
       // Auto-join live 2-player Duo Matchmaking!
@@ -1912,7 +1916,12 @@ class TrailApp {
     this.obstacles = [];
     const chapter = SOLO_CHAPTERS[this._soloChapterIdx % SOLO_CHAPTERS.length];
     this._activeChapterName = chapter.name;
-    this.rawCheckpoints = buildDemoTrail(this.sensors.position, this._soloChapterIdx);
+    const faceHeading =
+      this.ar.isXRActive && this.ar.xrLastEffectiveHeading !== null
+        ? this.ar.xrLastEffectiveHeading
+        : this.sensors.heading;
+    this.rawCheckpoints = buildDemoTrail(this.sensors.position, this._soloChapterIdx, faceHeading);
+    this.realignedStarterToHeading = Boolean(this.sensors.hasCompass);
     this.waypoints = densifyRoute(this.rawCheckpoints, 16);
     this.activeIndex = 0;
     this.victoryShown = false;
@@ -2095,6 +2104,24 @@ class TrailApp {
       }
     }
 
+    // Align auto-spawned starter trail straight ahead once real compass heading arrives
+    if (
+      this.sensors.hasCompass &&
+      this.isAutoStarterQuest &&
+      !this.realignedStarterToHeading &&
+      this.activeIndex === 0 &&
+      !this.duoRouteTarget
+    ) {
+      this.realignedStarterToHeading = true;
+      const faceHeading =
+        this.ar.isXRActive && this.ar.xrLastEffectiveHeading !== null
+          ? this.ar.xrLastEffectiveHeading
+          : this.sensors.heading;
+      this.rawCheckpoints = buildDemoTrail(this.sensors.position, this._soloChapterIdx, faceHeading);
+      this.waypoints = densifyRoute(this.rawCheckpoints, 16);
+      this.ar.resetTrailBuddy();
+    }
+
     // Re-anchor the initial auto-spawned quest onto the player's real GPS location on first fix
     if (
       this.sensors.hasRealGps &&
@@ -2104,7 +2131,11 @@ class TrailApp {
       !this.duoRouteTarget
     ) {
       this.reanchoredStarterToGps = true;
-      this.rawCheckpoints = buildDemoTrail(this.sensors.position, this._soloChapterIdx);
+      const faceHeading =
+        this.ar.isXRActive && this.ar.xrLastEffectiveHeading !== null
+          ? this.ar.xrLastEffectiveHeading
+          : this.sensors.heading;
+      this.rawCheckpoints = buildDemoTrail(this.sensors.position, this._soloChapterIdx, faceHeading);
       this.waypoints = densifyRoute(this.rawCheckpoints, 16);
       this.ar.resetTrailBuddy();
     }

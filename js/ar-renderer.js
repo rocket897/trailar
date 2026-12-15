@@ -291,16 +291,33 @@ export class ARRenderer {
       }
 
       this.xrRefSpace = this.renderer.xr.getReferenceSpace();
-      try {
-        this.xrViewerSpace = await session.requestReferenceSpace('viewer');
-        if (typeof session.requestHitTestSource === 'function') {
-          this.xrHitTestSource = await session.requestHitTestSource({
-            space: this.xrViewerSpace,
-          });
-        }
-      } catch {
-        this.xrHitTestSource = null;
-      }
+      // Initialize hit-test asynchronously so startWebXR never blocks frame 0 rendering!
+      session
+        .requestReferenceSpace('viewer')
+        .then((viewerSpace) => {
+          if (this.xrSession !== session) return;
+          this.xrViewerSpace = viewerSpace;
+          if (typeof session.requestHitTestSource === 'function') {
+            return session.requestHitTestSource({ space: viewerSpace });
+          }
+          return null;
+        })
+        .then((hitTestSource) => {
+          if (this.xrSession !== session) {
+            if (hitTestSource) {
+              try {
+                hitTestSource.cancel();
+              } catch {
+                // ignore
+              }
+            }
+            return;
+          }
+          this.xrHitTestSource = hitTestSource || null;
+        })
+        .catch(() => {
+          this.xrHitTestSource = null;
+        });
 
       return true;
     } catch {
@@ -1792,7 +1809,7 @@ export class ARRenderer {
       const firstTarget = waypoints[st.wpIdx];
       const enu = latLngToLocalENU(playerPos, firstTarget);
       const dist = Math.hypot(enu.east, enu.north);
-      const lead = Math.min(4.5, Math.max(2.0, dist * 0.45));
+      const lead = Math.min(3.6, Math.max(2.2, dist * 0.4));
       if (dist > 0.5) {
         st.pos = offsetLatLng(
           playerPos,

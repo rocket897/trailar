@@ -512,15 +512,25 @@ export const SOLO_CHAPTERS = [
  * Generate a themed solo discovery trail loop around a starting point so playing alone
  * in an empty city feels fresh, varied, and rewarding from step one!
  */
-export function buildDemoTrail(origin, chapterIdx = 0) {
+export function buildDemoTrail(origin, chapterIdx = 0, headingDeg = 0) {
   const chapter = SOLO_CHAPTERS[Math.abs(chapterIdx) % SOLO_CHAPTERS.length];
-  return chapter.offsets.map((o, idx) => ({
-    ...offsetLatLng(origin, o.east, o.north),
-    label: o.label,
-    chapterName: chapter.name,
-    isMilestone: true,
-    id: idx + 1,
-  }));
+  const first = chapter.offsets[0] || { east: 0, north: 1 };
+  const baseAngle = Math.atan2(first.east, first.north);
+  const targetAngle = ((Number.isFinite(headingDeg) ? headingDeg : 0) * Math.PI) / 180;
+  const delta = targetAngle - baseAngle;
+  const cos = Math.cos(delta);
+  const sin = Math.sin(delta);
+  return chapter.offsets.map((o, idx) => {
+    const rotEast = o.east * cos + o.north * sin;
+    const rotNorth = -o.east * sin + o.north * cos;
+    return {
+      ...offsetLatLng(origin, rotEast, rotNorth),
+      label: o.label,
+      chapterName: chapter.name,
+      isMilestone: true,
+      id: idx + 1,
+    };
+  });
 }
 
 function utf8ToBase64(str) {
