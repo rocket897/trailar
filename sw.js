@@ -2,7 +2,7 @@
 // Caches core app shell + Nano Banana sprites/comics/art for fast launches outdoors,
 // while bypassing live Supabase multiplayer, OSRM routing, Nominatim search & GTM.
 
-const CACHE_VERSION = 'bibo-run-v2.0.19';
+const CACHE_VERSION = 'bibo-run-v2.0.20';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const MEDIA_CACHE = `${CACHE_VERSION}-media`;
 

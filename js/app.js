@@ -127,6 +127,9 @@ class TrailApp {
     this._arBoopCount = 0;
     this._stopLiveBiboCounter = null;
     this._lastLiveBiboCount = 1;
+    this._titleAnimStarted = false;
+    this._titleAnimStartTs = performance.now();
+    this._titleEquipped = loadProfile().equipped;
 
     this._bindEvents();
     this._bindTitleEasterEggs();
@@ -497,50 +500,223 @@ class TrailApp {
     });
   }
 
-  _drawTitleBiboToCanvas(canvas, { cheer = false } = {}) {
+  _drawTitleBiboToCanvas(
+    canvas,
+    { cheer = false, t = 0, isHero = false, phaseOffset = 0, equipped = null } = {}
+  ) {
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     const w = canvas.width;
     const h = canvas.height;
     ctx.clearRect(0, 0, w, h);
 
-    const equipped = loadProfile().equipped;
-    const skinId = equipped.skin || 'skin-blaze';
+    const eq = equipped || this._titleEquipped || loadProfile().equipped;
+    const skinId = eq.skin || 'skin-blaze';
     const animSet = getAnimatedSpriteSet(skinId);
+    const lt = t + phaseOffset;
+
+    // Choreographed smooth Paper-Mario behavior cycle on Hero Bibo:
+    // 0..2.8s cheerful trot (walk) -> 2.8..5.4s friendly wave (idle) -> 5.4..6.6s happy hop (cheer)!
+    let state = cheer ? 'cheer' : 'idle';
+    if (!cheer && isHero) {
+      const cycle = lt % 6.6;
+      if (cycle < 2.8) state = 'walk';
+      else if (cycle < 5.4) state = 'idle';
+      else state = 'cheer';
+    }
+
     let spr = getNanoBananaSprite(skinId);
     if (animSet) {
-      spr = cheer
-        ? (Array.isArray(animSet.cheer) ? animSet.cheer[0] : animSet.cheer)
-        : animSet.wait;
+      const pick = (arr, rate) => {
+        if (!Array.isArray(arr) || !arr.length) return animSet.wait || spr;
+        return arr[Math.floor(lt * rate) % arr.length];
+      };
+      if (state === 'cheer') {
+        spr = pick(animSet.cheer, 4.8);
+      } else if (state === 'walk') {
+        const walkRate = animSet.walk && animSet.walk.length > 2 ? 6.5 : 3.4;
+        spr = pick(animSet.walk, walkRate);
+      } else {
+        spr = pick(animSet.idle || [animSet.wait], 2.4);
+      }
     }
     if (!spr) return;
 
     const hatSpr =
-      equipped.headgear && equipped.headgear !== 'hat-none'
-        ? getNanoBananaSprite(equipped.headgear)
+      eq.headgear && eq.headgear !== 'hat-none'
+        ? getNanoBananaSprite(eq.headgear)
         : null;
 
-    // Leave tiny top headroom when an extra Hat is equipped so it never clips!
-    const topPad = hatSpr ? h * 0.14 : h * 0.04;
-    const bodySize = h - topPad - h * 0.02;
-    ctx.drawImage(spr, (w - bodySize) / 2, topPad, bodySize, bodySize);
+    // Smooth 60fps spring physics (grounded at Bibo's feet!)
+    let hopY = 0;
+    let squish = 0;
+    let tilt = 0;
+    let swayX = 0;
+    if (state === 'cheer') {
+      const p = Math.abs(Math.sin(lt * 7.2));
+      hopY = p * (h * 0.11);
+      squish = (0.5 - p) * 0.12;
+      tilt = Math.sin(lt * 7.2) * 0.085;
+    } else if (state === 'walk') {
+      const stride = lt * 6.8;
+      const bounce = Math.abs(Math.sin(stride));
+      hopY = bounce * (h * 0.065);
+      squish = (0.5 - bounce) * 0.095;
+      tilt = Math.sin(stride) * 0.075;
+      swayX = Math.sin(stride * 0.5) * (w * 0.03);
+    } else {
+      // Silky alive idle breathing + curious gentle rock
+      const breath = Math.sin(lt * 3.6);
+      hopY = Math.abs(Math.sin(lt * 1.8)) * (h * 0.025);
+      squish = breath * 0.048;
+      tilt = Math.sin(lt * 2.4) * 0.05;
+    }
 
+    const petId = isHero && eq.pet && eq.pet !== 'pet-none' ? eq.pet : null;
+    const hasPet = Boolean(petId);
+    const baseY = h * (isHero ? 0.91 : 0.96);
+    const centerX = w * (hasPet ? 0.44 : 0.5) + swayX;
+
+    // Soft sunlit ground shadow under Bibo's boots on the Hero badge
+    if (isHero) {
+      const shadowScale = Math.max(0.62, 1 - hopY / (h * 0.24));
+      ctx.fillStyle = 'rgba(20, 25, 20, 0.14)';
+      ctx.beginPath();
+      ctx.ellipse(centerX, baseY, w * 0.26 * shadowScale, h * 0.045 * shadowScale, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const topHeadroom = hatSpr ? 0.22 : 0.12;
+    const bodySize = h * (isHero ? (hasPet ? 0.72 : 0.78) : 1 - topHeadroom - 0.04);
+
+    // Draw Bibo anchored cleanly at the feet for bouncy Nintendo squash & stretch!
+    ctx.save();
+    ctx.translate(centerX, baseY - hopY);
+    ctx.rotate(tilt);
+    ctx.scale(1 + squish, 1 - squish);
+    ctx.drawImage(spr, -bodySize / 2, -bodySize, bodySize, bodySize);
+
+    // Animated Hat perched on Bibo's head with lively spring lag!
     if (hatSpr) {
       const hatW = bodySize * 0.56;
       const hatH = bodySize * 0.46;
-      const hatY = equipped.headgear === 'hat-kitsune' ? topPad - hatH * 0.12 : topPad - hatH * 0.34;
-      ctx.drawImage(hatSpr, (w - hatW) / 2, Math.max(0, hatY), hatW, hatH);
+      const isBeanie = eq.headgear === 'hat-beanie';
+      const hatBounce = Math.sin(lt * (isBeanie ? 14 : 5.2) - 0.4) * (bodySize * 0.015);
+      const hatTilt = Math.sin(lt * (isBeanie ? 14 : 4.2) - 0.5) * (isBeanie ? 0.12 : 0.07);
+      const hatTopY =
+        eq.headgear === 'hat-kitsune'
+          ? -bodySize - hatH * 0.12
+          : -bodySize - hatH * 0.34;
+      ctx.save();
+      ctx.translate(0, hatTopY + hatH * 0.5 + hatBounce);
+      ctx.rotate(hatTilt);
+      ctx.drawImage(hatSpr, -hatW / 2, -hatH / 2, hatW, hatH);
+      ctx.restore();
+    }
+    ctx.restore();
+
+    // If player equipped a Following Pet, let it hop smoothly beside Hero Bibo!
+    if (hasPet) {
+      const petAnim = getAnimatedSpriteSet(petId);
+      let petSpr = getNanoBananaSprite(petId);
+      if (petAnim) {
+        const pick = (arr, rate) => arr[Math.floor((lt + 0.35) * rate) % arr.length];
+        petSpr =
+          state === 'cheer'
+            ? pick(petAnim.cheer, 4.8)
+            : state === 'walk'
+              ? pick(petAnim.walk, petAnim.walk.length > 2 ? 6.5 : 3.2)
+              : pick(petAnim.idle, 2.5);
+      }
+      if (petSpr) {
+        const isOrb = petId === 'pet-wisp';
+        const petBounce = isOrb
+          ? h * 0.06 + Math.sin(lt * 4.6) * (h * 0.04)
+          : Math.abs(Math.sin(lt * 5.6 + 0.8)) * (h * 0.065);
+        const petSquish = Math.sin(lt * 5.6 + 0.8) * 0.05;
+        const px = w * 0.79;
+        const pSize = h * 0.34;
+
+        ctx.fillStyle = 'rgba(20, 25, 20, 0.12)';
+        ctx.beginPath();
+        ctx.ellipse(px, baseY, pSize * 0.36, h * 0.03, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.save();
+        ctx.translate(px, baseY - petBounce);
+        ctx.rotate(Math.sin(lt * 4.8) * 0.08);
+        ctx.scale(1 + petSquish, 1 - petSquish);
+        ctx.drawImage(petSpr, -pSize / 2, -pSize, pSize, pSize);
+        ctx.restore();
+      }
+    }
+
+    // Floating hand-inked sunlit sparkles during cheerful hops!
+    if (isHero && state === 'cheer') {
+      const drawStar = (sx, sy, r, color) => {
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.rotate(lt * 3);
+        ctx.fillStyle = color;
+        ctx.strokeStyle = '#141914';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        for (let i = 0; i < 4; i++) {
+          const a = (i * Math.PI) / 2;
+          ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+          ctx.lineTo(Math.cos(a + Math.PI / 4) * (r * 0.38), Math.sin(a + Math.PI / 4) * (r * 0.38));
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      };
+      const pulse = 0.78 + Math.sin(lt * 10) * 0.22;
+      drawStar(w * 0.16, h * 0.2 + Math.sin(lt * 6) * 5, 11 * pulse, '#f4b400');
+      drawStar(w * 0.85, h * 0.24 + Math.cos(lt * 6.5) * 5, 9 * pulse, '#ff4d1a');
     }
   }
 
   _syncTitleScreenBibo() {
+    this._titleEquipped = loadProfile().equipped;
     loadMarketArtwork().then(() => {
-      const heroCanvas = document.getElementById('hero-bibo-canvas');
-      if (heroCanvas) this._drawTitleBiboToCanvas(heroCanvas, { cheer: false });
-      document.querySelectorAll('.mascot-peek:not(#secret-blue-peek) .mascot-art').forEach((c) => {
-        this._drawTitleBiboToCanvas(c, { cheer: false });
-      });
+      this._titleEquipped = loadProfile().equipped;
+      if (!this._titleAnimStarted) {
+        this._titleAnimStarted = true;
+        this._titleAnimStartTs = performance.now();
+        this._tickTitleBiboAnim(this._titleAnimStartTs);
+      }
     });
+  }
+
+  _tickTitleBiboAnim(now) {
+    const splashVisible =
+      this.dom.splash && !this.dom.splash.classList.contains('hidden') && !document.hidden;
+    if (splashVisible) {
+      const t = (now - this._titleAnimStartTs) / 1000;
+      const heroCanvas = document.getElementById('hero-bibo-canvas');
+      if (heroCanvas) {
+        const heroCheer = Boolean(heroCanvas._cheerUntil && now < heroCanvas._cheerUntil);
+        this._drawTitleBiboToCanvas(heroCanvas, {
+          cheer: heroCheer,
+          t,
+          isHero: true,
+          equipped: this._titleEquipped,
+        });
+      }
+      const peekCanvases = document.querySelectorAll('.mascot-peek:not(#secret-blue-peek) .mascot-art');
+      peekCanvases.forEach((c, idx) => {
+        const isCheering = Boolean(c._cheerUntil && now < c._cheerUntil);
+        this._drawTitleBiboToCanvas(c, {
+          cheer: isCheering,
+          t,
+          isHero: false,
+          phaseOffset: idx * 1.4,
+          equipped: this._titleEquipped,
+        });
+      });
+    }
+    requestAnimationFrame((ts) => this._tickTitleBiboAnim(ts));
   }
 
   _drawSecretBlueBibo(canvas) {
@@ -635,11 +811,7 @@ class TrailApp {
 
         const heroCanvas = document.getElementById('hero-bibo-canvas');
         if (heroCanvas) {
-          this._drawTitleBiboToCanvas(heroCanvas, { cheer: true });
-          clearTimeout(heroCanvas._cheerTimer);
-          heroCanvas._cheerTimer = setTimeout(() => {
-            this._drawTitleBiboToCanvas(heroCanvas, { cheer: false });
-          }, 720);
+          heroCanvas._cheerUntil = performance.now() + 950;
         }
 
         const rect = this.dom.heroTrailMark.getBoundingClientRect();
@@ -962,11 +1134,7 @@ class TrailApp {
         // Trigger jelly squish, 720 helicopter spin, or 2.15x MEGA CHONK inflation + cheer pose!
         const artCanvas = el.querySelector('.mascot-art');
         if (artCanvas) {
-          this._drawTitleBiboToCanvas(artCanvas, { cheer: true });
-          clearTimeout(artCanvas._cheerTimer);
-          artCanvas._cheerTimer = setTimeout(() => {
-            this._drawTitleBiboToCanvas(artCanvas, { cheer: false });
-          }, 720);
+          artCanvas._cheerUntil = performance.now() + 900;
         }
         if (inner) {
           inner.classList.remove('fx-squish', 'fx-spin', 'fx-chonk');
