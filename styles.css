@@ -717,8 +717,21 @@ body.xr-active #camera-video {
 .splash-nav-grid {
   width: 100%;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 8px;
+}
+
+.splash-nav-grid .nav-span-3 {
+  grid-column: span 3;
+}
+
+.splash-nav-grid .nav-span-2 {
+  grid-column: span 2;
+}
+
+.art-pack-link.stats-link {
+  background: var(--gold);
+  color: var(--ink);
 }
 
 .splash-bottom-meta {

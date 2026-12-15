@@ -26,6 +26,12 @@
       "url": "./market.html"
     },
     {
+      "name": "Player Stats",
+      "short_name": "Stats",
+      "description": "View your active time, steps, orbs, streak & recent runs",
+      "url": "./stats.html"
+    },
+    {
       "name": "Bibo Mystery Manga",
       "short_name": "Comics",
       "description": "Read the Six Hidden Beacons manga issues",

@@ -39,7 +39,8 @@ import {
   getNanoBananaSprite,
   loadMarketArtwork,
   loadProfile,
-} from './wardrobe.js?v=49';
+  upsertRunHistory,
+} from './wardrobe.js?v=60';
 import {
   playBeaconChord,
   playBreadcrumbChime,
@@ -154,6 +155,8 @@ class TrailApp {
     this._titleAnimStartTs = performance.now();
     this._titleEquipped = loadProfile().equipped;
     this._uploadingSnapshot = false;
+    this._runSession = null;
+    this._runTimerId = null;
 
     this._bindEvents();
     this._bindTitleEasterEggs();
@@ -383,6 +386,7 @@ class TrailApp {
       }
 
       this._startLiveRunServices();
+      this._beginRunTelemetry();
     });
 
     // Tap Duo/Squad/Solo pill: open Golden Beacon Safety/Wave Sheet when matched, else Solo Passport!
@@ -1803,6 +1807,68 @@ class TrailApp {
     });
   }
 
+  _beginRunTelemetry() {
+    if (this._runSession) return;
+    const now = Date.now();
+    this._runSession = {
+      id: `run-${now}-${Math.random().toString(36).slice(2, 6)}`,
+      startedAt: now,
+      lastTickAt: now,
+      elapsedSec: 0,
+      orbs: 0,
+      quests: 0,
+      startSteps: this.sensors.steps || 0,
+    };
+    addProgress({ runs: 1 });
+    upsertRunHistory({
+      id: this._runSession.id,
+      startedAt: now,
+      durationSec: 0,
+      steps: 0,
+      orbs: 0,
+      quests: 0,
+      chapter: this._activeChapterName || 'Trail Run',
+    });
+
+    const flush = () => this._flushRunTelemetry();
+    clearInterval(this._runTimerId);
+    this._runTimerId = setInterval(flush, 5000);
+    if (!this._boundRunFlush) {
+      this._boundRunFlush = () => {
+        if (document.hidden) flush();
+        else if (this._runSession) this._runSession.lastTickAt = Date.now();
+      };
+      document.addEventListener('visibilitychange', this._boundRunFlush);
+      window.addEventListener('pagehide', flush);
+    }
+  }
+
+  _flushRunTelemetry() {
+    const s = this._runSession;
+    if (!s || !document.body.classList.contains('bibo-ar-running')) return;
+    const now = Date.now();
+    const rawDeltaSec = Math.floor((now - s.lastTickAt) / 1000);
+    // Cap single tick delta at 60s so phone sleep doesn't inflate active time
+    const deltaSec = document.hidden ? 0 : Math.max(0, Math.min(60, rawDeltaSec));
+    if (deltaSec > 0) {
+      s.elapsedSec += deltaSec;
+      s.lastTickAt = now;
+      addProgress({ activeSeconds: deltaSec });
+    } else if (!document.hidden && rawDeltaSec > 60) {
+      s.lastTickAt = now;
+    }
+    const runSteps = Math.max(0, (this.sensors.steps || 0) - s.startSteps);
+    upsertRunHistory({
+      id: s.id,
+      startedAt: s.startedAt,
+      durationSec: s.elapsedSec,
+      steps: runSteps,
+      orbs: s.orbs,
+      quests: s.quests,
+      chapter: this._activeChapterName || 'Trail Run',
+    });
+  }
+
   _enterApp() {
     document.body.classList.add('bibo-ar-running');
     this.dom.splash.classList.add('hidden');
@@ -2200,6 +2266,10 @@ class TrailApp {
 
       this.activeIndex++;
       addProgress({ orbs: 1 });
+      if (this._runSession) {
+        this._runSession.orbs += 1;
+        this._flushRunTelemetry();
+      }
       this._popPill(this.dom.orbPill);
 
       const nowMs = Date.now();
@@ -2232,6 +2302,10 @@ class TrailApp {
           } else {
             const clearedChapter = this._activeChapterName;
             addProgress({ quests: 1 });
+            if (this._runSession) {
+              this._runSession.quests += 1;
+              this._flushRunTelemetry();
+            }
             this._soloChapterIdx += 1;
             const nextChapter =
               SOLO_CHAPTERS[this._soloChapterIdx % SOLO_CHAPTERS.length].name;
@@ -2397,6 +2471,7 @@ class TrailApp {
         supabaseClient: this.duo?.client || null,
         accessToken: this.duo?.accessToken || null,
       });
+      addProgress({ snaps: 1 });
       playBreadcrumbChime();
       const kb = Math.max(1, Math.round(snap.bytes / 1024));
       this.showToast(`Shared Bibo snap! (${kb} KB)`);

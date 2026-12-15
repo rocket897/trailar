@@ -185,6 +185,11 @@ const DEFAULT_PROFILE = {
     boops: 0,
     quests: 0,
     shares: 0,
+    snaps: 0,
+    runs: 0,
+    activeSeconds: 0,
+    bestRunSeconds: 0,
+    bestRunSteps: 0,
   },
   daily: {
     date: '',
@@ -192,8 +197,16 @@ const DEFAULT_PROFILE = {
     orbs: 0,
     quests: 0,
     boops: 0,
+    activeSeconds: 0,
+    runs: 0,
     stamps: [],
   },
+  streak: {
+    current: 0,
+    best: 0,
+    lastActiveDate: '',
+  },
+  history: [],
   claimed: ['skin-blaze', 'hat-none', 'pet-none'],
   equipped: {
     skin: 'skin-blaze',
@@ -204,6 +217,25 @@ const DEFAULT_PROFILE = {
 
 function todayKey() {
   return new Date().toISOString().slice(0, 10);
+}
+
+function yesterdayKey() {
+  return new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+}
+
+function touchActivityStreak(profile) {
+  const today = todayKey();
+  if (!profile.streak) {
+    profile.streak = { current: 0, best: 0, lastActiveDate: '' };
+  }
+  if (profile.streak.lastActiveDate === today) return;
+  if (profile.streak.lastActiveDate === yesterdayKey()) {
+    profile.streak.current = (profile.streak.current || 0) + 1;
+  } else {
+    profile.streak.current = 1;
+  }
+  profile.streak.best = Math.max(profile.streak.best || 0, profile.streak.current);
+  profile.streak.lastActiveDate = today;
 }
 
 export const DAILY_PASSPORT_TASKS = [
@@ -233,6 +265,11 @@ export function loadProfile() {
         boops: Math.max(0, Number(parsed.stats?.boops) || 0),
         quests: Math.max(0, Number(parsed.stats?.quests) || 0),
         shares: Math.max(0, Number(parsed.stats?.shares) || 0),
+        snaps: Math.max(0, Number(parsed.stats?.snaps) || 0),
+        runs: Math.max(0, Number(parsed.stats?.runs) || 0),
+        activeSeconds: Math.max(0, Number(parsed.stats?.activeSeconds) || 0),
+        bestRunSeconds: Math.max(0, Number(parsed.stats?.bestRunSeconds) || 0),
+        bestRunSteps: Math.max(0, Number(parsed.stats?.bestRunSteps) || 0),
       },
       daily: rawDaily
         ? {
@@ -241,9 +278,17 @@ export function loadProfile() {
             orbs: Math.max(0, Number(rawDaily.orbs) || 0),
             quests: Math.max(0, Number(rawDaily.quests) || 0),
             boops: Math.max(0, Number(rawDaily.boops) || 0),
+            activeSeconds: Math.max(0, Number(rawDaily.activeSeconds) || 0),
+            runs: Math.max(0, Number(rawDaily.runs) || 0),
             stamps: Array.isArray(rawDaily.stamps) ? rawDaily.stamps : [],
           }
-        : { date: today, steps: 0, orbs: 0, quests: 0, boops: 0, stamps: [] },
+        : { date: today, steps: 0, orbs: 0, quests: 0, boops: 0, activeSeconds: 0, runs: 0, stamps: [] },
+      streak: {
+        current: Math.max(0, Number(parsed.streak?.current) || 0),
+        best: Math.max(0, Number(parsed.streak?.best) || 0),
+        lastActiveDate: typeof parsed.streak?.lastActiveDate === 'string' ? parsed.streak.lastActiveDate : '',
+      },
+      history: Array.isArray(parsed.history) ? parsed.history.slice(0, 12) : [],
       claimed: Array.from(claimedSet),
       equipped: {
         ...DEFAULT_PROFILE.equipped,
@@ -273,23 +318,80 @@ export function addProgress({
   boops = 0,
   quests = 0,
   shares = 0,
+  snaps = 0,
+  runs = 0,
+  activeSeconds = 0,
   countOrbsTowardDaily = true,
 } = {}) {
   const p = loadProfile();
   p.daily.date = todayKey();
   let changed = false;
-  if (steps > 0) { p.stats.steps += steps; p.daily.steps += steps; changed = true; }
+  let activeActivity = false;
+  if (steps > 0) { p.stats.steps += steps; p.daily.steps += steps; changed = true; activeActivity = true; }
   if (orbs > 0) {
     p.stats.orbs += orbs;
     // Only real trail orbs count toward the Daily "Orb Collector" stamp (never bonus reward orbs!)
-    if (countOrbsTowardDaily) p.daily.orbs += orbs;
+    if (countOrbsTowardDaily) { p.daily.orbs += orbs; activeActivity = true; }
     changed = true;
   }
-  if (duos > 0) { p.stats.duos += duos; changed = true; }
+  if (duos > 0) { p.stats.duos += duos; changed = true; activeActivity = true; }
   if (boops > 0) { p.stats.boops += boops; p.daily.boops += boops; changed = true; }
-  if (quests > 0) { p.stats.quests += quests; p.daily.quests += quests; changed = true; }
+  if (quests > 0) { p.stats.quests += quests; p.daily.quests += quests; changed = true; activeActivity = true; }
   if (shares > 0) { p.stats.shares += shares; changed = true; }
+  if (snaps > 0) { p.stats.snaps += snaps; changed = true; }
+  if (runs > 0) { p.stats.runs += runs; p.daily.runs += runs; changed = true; activeActivity = true; }
+  if (activeSeconds > 0) {
+    const sec = Math.round(activeSeconds);
+    if (sec > 0) {
+      p.stats.activeSeconds += sec;
+      p.daily.activeSeconds += sec;
+      changed = true;
+      if (p.daily.activeSeconds >= 15) activeActivity = true;
+    }
+  }
+  if (activeActivity) touchActivityStreak(p);
   if (changed) saveProfile(p);
+  return p;
+}
+
+/**
+ * Upsert the active run session into the player's recent run history (latest 10 runs)
+ * and update best single-run records.
+ */
+export function upsertRunHistory({
+  id,
+  startedAt,
+  durationSec = 0,
+  steps = 0,
+  orbs = 0,
+  quests = 0,
+  chapter = 'Trail Run',
+} = {}) {
+  if (!id) return loadProfile();
+  const p = loadProfile();
+  const entry = {
+    id,
+    date: todayKey(),
+    startedAt: startedAt || Date.now(),
+    durationSec: Math.max(0, Math.round(durationSec)),
+    steps: Math.max(0, Math.round(steps)),
+    orbs: Math.max(0, Math.round(orbs)),
+    quests: Math.max(0, Math.round(quests)),
+    chapter: String(chapter || 'Trail Run').slice(0, 40),
+  };
+
+  p.stats.bestRunSeconds = Math.max(p.stats.bestRunSeconds || 0, entry.durationSec);
+  p.stats.bestRunSteps = Math.max(p.stats.bestRunSteps || 0, entry.steps);
+
+  const list = Array.isArray(p.history) ? [...p.history] : [];
+  const idx = list.findIndex((r) => r && r.id === id);
+  if (idx >= 0) {
+    list[idx] = entry;
+  } else {
+    list.unshift(entry);
+  }
+  p.history = list.slice(0, 10);
+  saveProfile(p);
   return p;
 }
 
