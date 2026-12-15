@@ -25,7 +25,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Space+Mono:wght@700&display=swap" rel="stylesheet" />
 
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css?v=45" />
+  <link rel="stylesheet" href="./styles.css?v=47" />
 
   <script type="importmap">
     {
@@ -88,6 +88,44 @@
 
     <!-- Compact Arcade Toast -->
     <div id="toast" class="toast hidden"></div>
+
+    <!-- Mutual Consent Golden Beacon Proposal Card -->
+    <div id="beacon-consent-card" class="beacon-consent-card hidden" role="dialog" aria-label="Golden Beacon meetup invite">
+      <div class="beacon-consent-head">
+        <span class="beacon-consent-kicker">⭐ PUBLIC GOLDEN BEACON</span>
+        <span id="beacon-consent-dist" class="beacon-consent-dist">150–300 m · NE</span>
+      </div>
+      <div id="beacon-consent-title" class="beacon-consent-title">Meet GOLD FOX at Public Plaza?</div>
+      <p id="beacon-consent-note" class="beacon-consent-note">
+        Both Bibos walk to this shared public spot. Your exact GPS is never shared.
+      </p>
+      <div class="beacon-consent-actions">
+        <button id="btn-beacon-accept" class="arcade-btn arcade-btn-primary" type="button">✓ Walk There</button>
+        <button id="btn-beacon-decline" class="arcade-btn arcade-btn-secondary" type="button">Skip</button>
+        <button id="btn-beacon-block" class="arcade-btn arcade-btn-danger" type="button" aria-label="Block explorer">Block</button>
+      </div>
+    </div>
+
+    <!-- Safety, Wave, Block & Report Sheet for Active Golden Beacon -->
+    <div id="safety-modal" class="modal-backdrop hidden">
+      <div class="dest-sheet paper-card">
+        <div class="planner-title-row">
+          <h2 id="safety-beacon-name">⭐ GOLDEN BEACON</h2>
+          <button id="btn-close-safety" class="icon-btn" type="button" aria-label="Close">✕</button>
+        </div>
+        <p id="safety-status-text" class="planner-help">
+          Both Bibos walk to this shared public landmark. Exact GPS is never shared.
+        </p>
+        <p id="safety-expiry-text" class="safety-expiry-line">
+          ⏳ Auto-expires in 20m · Ephemeral session ID
+        </p>
+        <div class="safety-actions">
+          <button id="btn-safety-wave" class="arcade-btn arcade-btn-primary" type="button">👋 Wave</button>
+          <button id="btn-safety-block" class="arcade-btn arcade-btn-secondary" type="button">🛡️ Block</button>
+          <button id="btn-safety-report" class="arcade-btn arcade-btn-danger" type="button">🚩 Report &amp; Block</button>
+        </div>
+      </div>
+    </div>
 
     <!-- Full-screen celebratory confetti & hearts layer (works inside WebXR DOM overlay too!) -->
     <div id="hud-fx-layer" class="hud-fx-layer" aria-hidden="true"></div>
@@ -308,13 +346,13 @@
         </aside>
 
         <div class="splash-bottom-meta">
-          <span id="splash-version-line" class="splash-version-line">v2.0.23</span>
+          <span id="splash-version-line" class="splash-version-line">v2.0.24</span>
           <button id="btn-install-pwa" class="art-pack-link install-link hidden" type="button">＋ INSTALL APP</button>
         </div>
       </div>
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=46"></script>
+  <script type="module" src="./js/app.js?v=47"></script>
 </body>
 </html>

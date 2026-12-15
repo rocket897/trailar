@@ -19,11 +19,11 @@ import {
   offsetLatLng,
   searchPlace,
   SOLO_CHAPTERS,
-} from './geo.js?v=46';
-import { SensorController } from './sensors.js?v=46';
-import { ARRenderer } from './ar-renderer.js?v=46';
+} from './geo.js?v=47';
+import { SensorController } from './sensors.js?v=47';
+import { ARRenderer } from './ar-renderer.js?v=47';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
-import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=46';
+import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=47';
 import {
   addProgress,
   countClaimable,
@@ -86,12 +86,13 @@ class TrailApp {
     };
     this.opticalFlow = new OpticalFlowStabilizer(64, 48);
     this.duo = new DuoMatchmaker({
-      onStatusChange: (status, partner, mode) => this._onDuoStatus(status, partner, mode),
+      onStatusChange: (status, partner, beacon) => this._onDuoStatus(status, partner, beacon),
+      onBeaconProposal: (proposal) => this._onBeaconProposal(proposal),
       onMatched: (match) => this._onDuoMatched(match),
-      onPartnerState: (partner, mode) => this._onDuoPartnerState(partner, mode),
+      onPartnerState: (partner, beacon) => this._onDuoPartnerState(partner, beacon),
       onPartnerWave: (wave) => this._onDuoPartnerWave(wave),
       onPartnerLeft: (name, info) => this._onDuoPartnerLeft(name, info),
-      onSquadChange: () => this._onDuoStatus(this.duo.status, this.duo.partner, this.duo.mode),
+      onSquadChange: () => this._onDuoStatus(this.duo.status, this.duo.partner, this.duo.beacon),
       onSquadMeetup: ({ member, squadSize, nextBiboNumber }) => {
         if (!this.duoMeetupCelebrated) {
           this._playSquadJoinCelebration(member, squadSize, nextBiboNumber);
@@ -234,6 +235,21 @@ class TrailApp {
       heroTrailMark: $('hero-trail-mark'),
       secretBluePeek: $('secret-blue-peek'),
       secretBlueCanvas: $('secret-blue-canvas'),
+      beaconConsentCard: $('beacon-consent-card'),
+      beaconConsentDist: $('beacon-consent-dist'),
+      beaconConsentTitle: $('beacon-consent-title'),
+      beaconConsentNote: $('beacon-consent-note'),
+      btnBeaconAccept: $('btn-beacon-accept'),
+      btnBeaconDecline: $('btn-beacon-decline'),
+      btnBeaconBlock: $('btn-beacon-block'),
+      safetyModal: $('safety-modal'),
+      safetyBeaconName: $('safety-beacon-name'),
+      safetyStatusText: $('safety-status-text'),
+      safetyExpiryText: $('safety-expiry-text'),
+      btnCloseSafety: $('btn-close-safety'),
+      btnSafetyWave: $('btn-safety-wave'),
+      btnSafetyBlock: $('btn-safety-block'),
+      btnSafetyReport: $('btn-safety-report'),
     };
   }
 
@@ -361,18 +377,16 @@ class TrailApp {
       });
     });
 
-    // Tap Duo/Squad/Solo pill: wave at squad OR view your Daily Solo Passport & cheer Bibo!
+    // Tap Duo/Squad/Solo pill: open Golden Beacon Safety/Wave Sheet when matched, else Solo Passport!
     this.dom.duoPill.addEventListener('click', () => {
       unlockAudio();
-      if (this.duo.status === 'matched' || this.duo.squadSize > 1) {
+      if (this.duo.status === 'matched' && this.duo.partner) {
+        this._openSafetyModal();
+      } else if (this.duo.squadSize > 1) {
         this.duo.sendWave();
         playMascotBoop(2);
         this._popPill(this.dom.duoPill);
-        if (this.duo.status === 'matched' && this.duo.partner) {
-          this.showToast(`Waved at Bibo #${this.duo.nextBiboNumber} (${this.duo.partner.name})!`);
-        } else {
-          this.showToast(`Squad ×${this.duo.squadSize} waved! Looking for Bibo #${this.duo.nextBiboNumber}…`);
-        }
+        this.showToast(`Squad ×${this.duo.squadSize} waved! Looking for Bibo #${this.duo.nextBiboNumber}…`);
       } else {
         playMascotBoop(2);
         this.ar.triggerBuddyCelebrate();
@@ -382,10 +396,74 @@ class TrailApp {
         const done = d.stamps.length;
         const total = DAILY_PASSPORT_TASKS.length;
         this.showToast(
-          `SOLO PASSPORT (${done}/${total}) · ${d.steps}/50 steps · ${d.orbs}/6 orbs · Nearby radar ON!`
+          `SOLO PASSPORT (${done}/${total}) · ${d.steps}/50 steps · ${d.orbs}/6 orbs · Golden Beacon radar ON!`
         );
       }
     });
+
+    // Golden Beacon Mutual Consent Card buttons
+    if (this.dom.btnBeaconAccept) {
+      this.dom.btnBeaconAccept.addEventListener('click', async () => {
+        unlockAudio();
+        playBreadcrumbChime();
+        await this.duo.acceptBeaconProposal();
+      });
+    }
+    if (this.dom.btnBeaconDecline) {
+      this.dom.btnBeaconDecline.addEventListener('click', () => {
+        unlockAudio();
+        this.duo.declineBeaconProposal('declined');
+        this.showToast('Skipped Golden Beacon — staying on your trail!');
+      });
+    }
+    if (this.dom.btnBeaconBlock) {
+      this.dom.btnBeaconBlock.addEventListener('click', async () => {
+        unlockAudio();
+        await this.duo.blockPeer(null, { reportReason: 'blocked-from-invite' });
+        this.showToast('Explorer blocked — you will not be matched with them again.');
+      });
+    }
+
+    // Active Golden Beacon Safety / Wave / Block / Report Sheet
+    if (this.dom.btnCloseSafety) {
+      this.dom.btnCloseSafety.addEventListener('click', () => {
+        this.dom.safetyModal.classList.add('hidden');
+      });
+    }
+    if (this.dom.safetyModal) {
+      this.dom.safetyModal.addEventListener('click', (e) => {
+        if (e.target === this.dom.safetyModal) this.dom.safetyModal.classList.add('hidden');
+      });
+    }
+    if (this.dom.btnSafetyWave) {
+      this.dom.btnSafetyWave.addEventListener('click', () => {
+        unlockAudio();
+        const sent = this.duo.sendWave();
+        playMascotBoop(2);
+        this.dom.safetyModal.classList.add('hidden');
+        this.showToast(
+          sent
+            ? `Waved at ${this.duo.partner?.name || 'Explorer'}!`
+            : 'Wait a moment before waving again!'
+        );
+      });
+    }
+    if (this.dom.btnSafetyBlock) {
+      this.dom.btnSafetyBlock.addEventListener('click', async () => {
+        unlockAudio();
+        this.dom.safetyModal.classList.add('hidden');
+        await this.duo.blockPeer(null);
+        this.showToast('Explorer blocked & meetup ended safely.');
+      });
+    }
+    if (this.dom.btnSafetyReport) {
+      this.dom.btnSafetyReport.addEventListener('click', async () => {
+        unlockAudio();
+        this.dom.safetyModal.classList.add('hidden');
+        await this.duo.blockPeer(null, { reportReason: 'user-safety-report' });
+        this.showToast('Report logged & explorer permanently blocked.');
+      });
+    }
 
     // Destination sheet open / close
     this.dom.btnOpenRoute.addEventListener('click', () => this.setDestModalOpen(true));
@@ -467,8 +545,8 @@ class TrailApp {
       if (this.duo.status !== 'offline') {
         this.duo.searchForNextBibo();
       }
-      if (this.duo.status === 'matched' && this.duo.partner) {
-        this._routeToPartner(this.duo.partner, { force: true });
+      if (this.duo.status === 'matched' && this.duo.beacon) {
+        this._routeToGoldenBeacon(this.duo.beacon, { force: true });
       } else {
         this.spawnDemoTrail();
       }
@@ -1244,19 +1322,69 @@ class TrailApp {
     return this.duo.squadSize + this.demoSquadFollowers.length;
   }
 
-  _onDuoStatus(status, partner, mode) {
+  _onBeaconProposal(proposal) {
+    if (!this.dom.beaconConsentCard) return;
+    if (!proposal) {
+      this.dom.beaconConsentCard.classList.add('hidden');
+      return;
+    }
+    this.dom.beaconConsentCard.classList.remove('hidden');
+    if (this.dom.beaconConsentDist) {
+      const dir = proposal.direction ? ` · ${proposal.direction}` : '';
+      this.dom.beaconConsentDist.textContent = `${proposal.distanceBand || 'NEARBY'}${dir}`;
+    }
+    if (this.dom.beaconConsentTitle) {
+      this.dom.beaconConsentTitle.textContent = `Meet ${proposal.partnerName} at ${proposal.beacon.name}?`;
+    }
+    if (this.dom.beaconConsentNote) {
+      this.dom.beaconConsentNote.textContent = proposal.myConsent
+        ? `Waiting for ${proposal.partnerName} to confirm… (Exact GPS is never shared)`
+        : 'Both Bibos walk to this shared public landmark. Exact GPS is never shared.';
+    }
+    if (this.dom.btnBeaconAccept) {
+      this.dom.btnBeaconAccept.disabled = Boolean(proposal.myConsent);
+      this.dom.btnBeaconAccept.textContent = proposal.myConsent ? 'Waiting…' : '✓ Walk There';
+    }
+    playBeaconChord();
+  }
+
+  _openSafetyModal() {
+    if (!this.dom.safetyModal || !this.duo.partner) return;
+    const beaconName = this.duo.beacon?.name || 'Public Golden Beacon';
+    const p = this.duo.partner;
+    const band = p.arrivedAtBeacon
+      ? 'AT BEACON NOW!'
+      : `${p.distanceBand || 'ON THE WAY'}${p.direction ? ` · ${p.direction}` : ''}`;
+    if (this.dom.safetyBeaconName) {
+      this.dom.safetyBeaconName.textContent = `⭐ ${beaconName.toUpperCase()}`;
+    }
+    if (this.dom.safetyStatusText) {
+      this.dom.safetyStatusText.textContent =
+        `${p.name} (${band}) — both Bibos walk to this neutral public spot. Exact GPS is never shared.`;
+    }
+    if (this.dom.safetyExpiryText) {
+      const mins = this.duo.getBeaconRemainingMinutes();
+      this.dom.safetyExpiryText.textContent =
+        `⏳ Beacon auto-expires in ${mins}m · Temporary random ID (${this.duo.myName})`;
+    }
+    this.dom.safetyModal.classList.remove('hidden');
+  }
+
+  _onDuoStatus(status, partner, beacon) {
     if (!this.dom.duoPill || !this.dom.duoText) return;
     this.dom.duoPill.classList.remove('hidden');
     const squadSize = this._getTotalSquadSize();
     const nextNum = squadSize + 1;
     if (status === 'matched' && partner) {
       this.dom.duoPill.classList.add('matched');
-      this._refreshDuoLabel(partner, mode);
+      this._refreshDuoLabel(partner, beacon);
+    } else if (status === 'pending_consent') {
+      this.dom.duoPill.classList.add('matched');
+      this.dom.duoText.textContent = '⭐ GOLDEN BEACON INVITE — CONFIRM BELOW';
     } else if (squadSize > 1) {
       this.dom.duoPill.classList.add('matched');
-      this.dom.duoText.textContent = `SQUAD ×${squadSize} · FINDING BIBO #${nextNum}…`;
+      this.dom.duoText.textContent = `SQUAD ×${squadSize} · FINDING BEACON #${nextNum}…`;
     } else {
-      // Solo Adventure mode in an empty city — uplifting & clear while live radar stays active!
       this.dom.duoPill.classList.remove('matched');
       const stamps = loadProfile().daily.stamps.length;
       const total = DAILY_PASSPORT_TASKS.length;
@@ -1264,62 +1392,48 @@ class TrailApp {
     }
   }
 
-  _onDuoMatched({ mode, partner, targetNumber }) {
+  _onDuoMatched({ beacon, partner, targetNumber }) {
     this.duoMeetupCelebrated = false;
     this.duoRouteTarget = null;
     this._lastDuoRouteAt = 0;
     this.ar.clearDuoMeetup();
-    playBreadcrumbChime();
+    playBeaconChord();
     this._popPill(this.dom.duoPill);
 
+    const beaconName = beacon?.name || 'Golden Beacon';
     const squadSize = this._getTotalSquadSize();
     const nextNum = targetNumber || squadSize + 1;
-    if (squadSize > 1) {
-      this.showToast(
-        `SQUAD ×${squadSize} → BIBO #${nextNum} (${partner.name})! Follow your Bibos together!`
-      );
-    } else if (partner.squadSize > 1) {
-      this.showToast(
-        `SQUAD OF ${partner.squadSize} AHEAD (${partner.name})! Walk to join as Bibo #${partner.squadSize + 1}!`
-      );
-    } else {
-      this.showToast(`MATCHED WITH ${partner.name}! Follow Orange Bibo to meet Bibo #2!`);
-    }
-    this._routeToPartner(partner, { force: true });
-    this._refreshDuoLabel(partner, mode);
+    this.showToast(
+      `⭐ GOLDEN BEACON LOCKED: ${beaconName}! Follow Bibo to meet ${partner.name} (#${nextNum})!`
+    );
+    this._routeToGoldenBeacon(beacon, { force: true });
+    this._refreshDuoLabel(partner, beacon);
   }
 
-  _routeToPartner(partner, { force = false } = {}) {
+  _routeToGoldenBeacon(beacon, { force = false } = {}) {
     if (
-      !partner ||
+      !beacon ||
       !this.sensors.hasRealGps ||
-      !partner.hasGps ||
-      typeof partner.lat !== 'number' ||
-      typeof partner.lng !== 'number'
+      typeof beacon.lat !== 'number' ||
+      typeof beacon.lng !== 'number'
     ) {
       return;
     }
     if (this.isRouting) return;
-
-    const now = Date.now();
-    if (!force && this.duoRouteTarget) {
-      const moved = haversineDistance(this.duoRouteTarget, partner);
-      if (moved < 30 || now - this._lastDuoRouteAt < 12000) {
-        return;
-      }
+    if (!force && this.duoRouteTarget && this.duoRouteTarget.id === beacon.id) {
+      return;
     }
 
-    this.duoRouteTarget = { lat: partner.lat, lng: partner.lng };
-    this._lastDuoRouteAt = now;
+    this.duoRouteTarget = { id: beacon.id, lat: beacon.lat, lng: beacon.lng, name: beacon.name };
+    this._lastDuoRouteAt = Date.now();
 
-    const dist = haversineDistance(this.sensors.position, partner);
-    if (dist < 15) {
-      // Very close already — point Orange Bibo straight to Blue Bibo without a street detour
+    const dist = haversineDistance(this.sensors.position, beacon);
+    if (dist < 18) {
       this.plannerMode = 'custom';
       this.isAutoStarterQuest = false;
       this.obstacles = [];
-      this.rawCheckpoints = [{ lat: partner.lat, lng: partner.lng, label: partner.name, isMilestone: true }];
-      this.waypoints = [{ lat: partner.lat, lng: partner.lng, label: partner.name, isMilestone: true }];
+      this.rawCheckpoints = [{ lat: beacon.lat, lng: beacon.lng, label: beacon.name, isMilestone: true }];
+      this.waypoints = [{ lat: beacon.lat, lng: beacon.lng, label: beacon.name, isMilestone: true }];
       this.activeIndex = 0;
       this.victoryShown = false;
       this.questStartSteps = this.sensors.steps;
@@ -1328,46 +1442,33 @@ class TrailApp {
     }
 
     this._setDestination({
-      lat: partner.lat,
-      lng: partner.lng,
-      label: partner.name,
+      lat: beacon.lat,
+      lng: beacon.lng,
+      label: beacon.name || 'Golden Beacon',
     });
   }
 
-  _onDuoPartnerState(partner, mode) {
-    this._refreshDuoLabel(partner, mode);
-    this._routeToPartner(partner);
+  _onDuoPartnerState(partner, beacon) {
+    this._refreshDuoLabel(partner, beacon);
 
-    // Celebrate physical meetup when you arrive within 20m of Blue Bibo!
+    // Celebrate physical meetup ONLY when BOTH players have arrived at the shared Public Golden Beacon!
     if (
       !this.duoMeetupCelebrated &&
-      this.sensors.hasRealGps &&
-      partner.hasGps &&
-      typeof partner.lat === 'number'
+      this.duo.isAtBeacon() &&
+      partner &&
+      partner.arrivedAtBeacon === true
     ) {
-      const d = haversineDistance(this.sensors.position, partner);
-      if (d <= 20) {
-        this._celebrateDuoMeetup(partner);
-      }
+      this._celebrateDuoMeetup(partner);
     }
   }
 
   _celebrateDuoMeetup(partner) {
     if (this.duoMeetupCelebrated) return;
-    // Defense-in-depth: require verified GPS proximity (<= 25m) on BOTH players before awarding a meetup!
-    const pos = (this.ar.isXRActive && this.ar.xrLastEffectivePos) || this.sensors.position;
-    if (
-      !partner ||
-      !this.sensors.hasRealGps ||
-      !partner.hasGps ||
-      typeof partner.lat !== 'number' ||
-      typeof partner.lng !== 'number' ||
-      haversineDistance(pos, partner) > 25
-    ) {
+    // Defense-in-depth: require verified GPS arrival at the shared PUBLIC Golden Beacon on BOTH sides!
+    if (!partner || !this.duo.isAtBeacon() || !partner.arrivedAtBeacon) {
       return;
     }
     const partnerSnapshot = { ...partner };
-    // Promote the newly met Bibo into our growing Squad and start finding Bibo #(N+1)!
     const joined = this.duo.confirmMeetup({ broadcast: true, joinedMember: partnerSnapshot });
     if (!joined) return;
     const squadSize = this._getTotalSquadSize();
@@ -1562,24 +1663,24 @@ class TrailApp {
     if (hadPartnerRoute) {
       this.spawnDemoTrail({ auto: false, silent: true });
     }
-    if (reason === 'too-far') {
-      this.showToast(`${name} was over 5 km away — searching closer Bibos nearby…`);
+    if (reason === 'expired') {
+      this.showToast('Golden Beacon expired after 20m — switched back to solo trail.');
+    } else if (reason === 'blocked') {
+      this.showToast('Meetup ended & explorer blocked.');
+    } else if (reason === 'too-far') {
+      this.showToast(`${name} was over 5 km away — searching closer Golden Beacons…`);
     } else {
       this.showToast(`${name} left — switched back to your nearby solo trail!`);
     }
   }
 
-  _refreshDuoLabel(partner) {
+  _refreshDuoLabel(partner, beacon = this.duo.beacon) {
     if (!this.dom.duoText || !partner) return;
-    const squadSize = this._getTotalSquadSize();
-    const targetNum = partner.targetNumber || squadSize + 1;
-    const prefix = squadSize > 1 ? `SQUAD ×${squadSize} → #${targetNum}` : `BIBO #1 → #${targetNum}`;
-    if (this.sensors.hasRealGps && partner.hasGps && typeof partner.lat === 'number') {
-      const dist = formatDistance(haversineDistance(this.sensors.position, partner));
-      this.dom.duoText.textContent = `${prefix} ${partner.name} · ${dist} · WAVE`;
-    } else {
-      this.dom.duoText.textContent = `${prefix} ${partner.name} · FOLLOW · WAVE`;
-    }
+    const beaconLabel = beacon?.name ? beacon.name.slice(0, 18) : 'BEACON';
+    const band = partner.arrivedAtBeacon
+      ? 'AT BEACON!'
+      : `${partner.distanceBand || 'ON THE WAY'}${partner.direction ? ` ${partner.direction}` : ''}`;
+    this.dom.duoText.textContent = `⭐ ${beaconLabel} · ${partner.name} (${band}) · SAFETY`;
   }
 
   _enterApp() {
@@ -1750,14 +1851,12 @@ class TrailApp {
     });
 
     const nextNum = this._getTotalSquadSize() + 1;
+    if (res.rateLimited) {
+      this.showToast('Easy there! Wait a few seconds before detouring again.');
+      return;
+    }
     if (res.found && res.candidate) {
-      const distStr =
-        typeof res.distanceMeters === 'number'
-          ? ` · ${formatDistance(res.distanceMeters)}`
-          : '';
-      this.showToast(
-        `DETOUR! Locking onto nearest Bibo #${nextNum} (${res.candidate.name}${distStr})…`
-      );
+      this.showToast(`DETOUR! Proposing a nearby Public Golden Beacon with ${res.candidate.name}…`);
       return;
     }
 
@@ -1860,9 +1959,17 @@ class TrailApp {
   }
 
   _onSensorUpdate() {
-    // If matched in Duo mode and our GPS just locked, route Orange Bibo straight to Blue Bibo!
-    if (this.sensors.hasRealGps && this.duo.status === 'matched' && this.duo.partner) {
-      this._routeToPartner(this.duo.partner);
+    // If matched at a Public Golden Beacon and our GPS just locked, route Orange Bibo to the Golden Beacon!
+    if (this.sensors.hasRealGps && this.duo.status === 'matched' && this.duo.beacon) {
+      this._routeToGoldenBeacon(this.duo.beacon);
+      if (
+        !this.duoMeetupCelebrated &&
+        this.duo.isAtBeacon() &&
+        this.duo.partner &&
+        this.duo.partner.arrivedAtBeacon
+      ) {
+        this._celebrateDuoMeetup(this.duo.partner);
+      }
     }
 
     // Re-anchor the initial auto-spawned quest onto the player's real GPS location on first fix
@@ -1950,24 +2057,20 @@ class TrailApp {
 
       if (isFinal) {
         const partner = this.duo.status === 'matched' ? this.duo.partner : null;
-        const verifiedNearPartner =
-          Boolean(
-            partner &&
-              this.sensors.hasRealGps &&
-              partner.hasGps &&
-              typeof partner.lat === 'number' &&
-              typeof partner.lng === 'number' &&
-              haversineDistance(pos, partner) <= 25
-          );
-        if (verifiedNearPartner) {
-          this._celebrateDuoMeetup(partner);
+        if (partner && this.duo.beacon && this.duo.isAtBeacon()) {
+          if (partner.arrivedAtBeacon) {
+            this._celebrateDuoMeetup(partner);
+          } else {
+            playBeaconChord();
+            this.showToast(
+              `Reached ⭐ ${this.duo.beacon.name}! Waiting for ${partner.name} (${partner.distanceBand || 'on the way'})…`
+            );
+          }
         } else {
           playVictoryFanfare();
           this._spawnMeetupHudConfetti();
-          if (partner && partner.hasGps && this.sensors.hasRealGps) {
-            // Partner moved since this trail was created — re-route toward their updated spot!
-            this.showToast(`${partner.name} moved! Updating trail toward them…`);
-            this._routeToPartner(partner, { force: true });
+          if (partner && this.duo.beacon) {
+            this._routeToGoldenBeacon(this.duo.beacon, { force: true });
           } else {
             const clearedChapter = this._activeChapterName;
             addProgress({ quests: 1 });
@@ -2091,6 +2194,7 @@ class TrailApp {
         cameraFeedActive: this.sensors.cameraActive,
         duoPartner: this.duo.status === 'matched' ? this.duo.partner : null,
         duoMode: this.duo.mode,
+        goldenBeacon: this.duo.status === 'matched' ? this.duo.beacon : null,
         squadFollowers: this._getAllSquadFollowers(),
         xrFrame,
       });

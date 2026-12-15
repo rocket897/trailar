@@ -1,10 +1,12 @@
 // Camera, GPS, Compass/Orientation & Step Counter (DeviceMotion + GPS fallback).
 
-import { haversineDistance, offsetLatLng } from './geo.js?v=46';
+import { haversineDistance, offsetLatLng } from './geo.js?v=47';
 
 const DEG2RAD = Math.PI / 180;
 const MAX_VALID_GPS_ACCURACY_M = 100; // Reject coarse cell-tower/WiFi fixes (>100m) even on first fix
 const MAX_GPS_STALE_MS = 45000; // Invalidate GPS lock if no valid update arrives for 45s
+const MAX_WALKING_SPEED_MPS = 16; // > 57 km/h sustained jump indicates GPS spoof or vehicle teleport
+const SPOOF_COOLDOWN_MS = 30000;
 
 // Default fallback location (Central Park, NYC) if GPS isn't granted in simulator mode
 const FALLBACK_POS = { lat: 40.771133, lng: -73.974187, accuracy: 5 };
@@ -25,6 +27,8 @@ export class SensorController {
     this.gpsPermissionRevoked = false;
     this.gpsAccuracy = null;
     this.gpsStatus = 'Waiting for GPS…';
+    this._lastRawFix = null; // { lat, lng, ts } for velocity / teleport spoof detection
+    this.spoofFlagUntil = 0;
 
     this.rawHeading = 0;
     this.smoothHeading = 0;
@@ -66,8 +70,12 @@ export class SensorController {
     return this.livePos || this.simPos;
   }
 
+  get isMovementSuspicious() {
+    return Date.now() < this.spoofFlagUntil;
+  }
+
   get hasRealGps() {
-    if (!this.livePos || this.gpsPermissionRevoked) return false;
+    if (!this.livePos || this.gpsPermissionRevoked || this.isMovementSuspicious) return false;
     if (!Number.isFinite(this.livePos.accuracy) || this.livePos.accuracy > MAX_VALID_GPS_ACCURACY_M) {
       return false;
     }
@@ -206,6 +214,22 @@ export class SensorController {
           this._emit();
           return;
         }
+
+        // Detect impossible teleports / GPS spoofing (e.g. jumping >150m at >16 m/s!)
+        const nowTs = Date.now();
+        if (this._lastRawFix) {
+          const dtSec = Math.max(0.25, (nowTs - this._lastRawFix.ts) / 1000);
+          const jumpM = haversineDistance(this._lastRawFix, { lat: latitude, lng: longitude });
+          const speedMps = jumpM / dtSec;
+          if (jumpM > 150 && speedMps > MAX_WALKING_SPEED_MPS) {
+            this.spoofFlagUntil = nowTs + SPOOF_COOLDOWN_MS;
+            this._lastRawFix = { lat: latitude, lng: longitude, ts: nowTs };
+            this.gpsStatus = 'GPS jump detected — stabilizing…';
+            this._emit();
+            return;
+          }
+        }
+        this._lastRawFix = { lat: latitude, lng: longitude, ts: nowTs };
 
         if (!this.livePos) {
           this.livePos = { lat: latitude, lng: longitude, accuracy: acc };

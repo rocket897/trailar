@@ -4,7 +4,7 @@
 // obstacle hazard rings, and pickup particle bursts in ENU world coordinates.
 
 import * as THREE from 'three';
-import { haversineDistance, latLngToLocalENU, offsetLatLng } from './geo.js?v=46';
+import { haversineDistance, latLngToLocalENU, offsetLatLng } from './geo.js?v=47';
 import { loadBiboSpriteSets } from './bibo-sprites.js?v=25';
 import { createHandInkedPropTextures } from './bibo-props-2d.js?v=29';
 import {
@@ -1468,7 +1468,7 @@ export class ARRenderer {
     applyPose(this.partnerBuddy, 1);
   }
 
-  _updatePartnerBuddy(playerPos, renderOriginPos, partner, waypoints, dt, elapsed) {
+  _updatePartnerBuddy(playerPos, renderOriginPos, partner, goldenBeacon, waypoints, dt, elapsed) {
     if (!partner || !playerPos || !renderOriginPos) {
       this.partnerBuddy.visible = false;
       this.partnerBeam.visible = false;
@@ -1490,11 +1490,10 @@ export class ARRenderer {
     ps.strideEnergy = Math.max(0, ps.strideEnergy - dt * 0.85);
     if (ps.waveTimer > 0) ps.waveTimer = Math.max(0, ps.waveTimer - dt);
 
-    // Blue Bibo ALWAYS stands at the partner's real GPS location (or at the end of the trail
-    // while waiting for GPS) — NEVER beside Orange Bibo! Orange Bibo leads you to Blue Bibo.
+    // PRIVACY: Blue Bibo ALWAYS stands at the shared PUBLIC Golden Beacon (never a player's private GPS!)
     let targetGps = null;
-    if (partner.hasGps && typeof partner.lat === 'number' && typeof partner.lng === 'number') {
-      targetGps = { lat: partner.lat, lng: partner.lng };
+    if (goldenBeacon && typeof goldenBeacon.lat === 'number' && typeof goldenBeacon.lng === 'number') {
+      targetGps = { lat: goldenBeacon.lat, lng: goldenBeacon.lng };
     } else if (waypoints && waypoints.length > 0) {
       const endWp = waypoints[waypoints.length - 1];
       targetGps = { lat: endWp.lat, lng: endWp.lng };
@@ -2056,6 +2055,7 @@ export class ARRenderer {
     obstacleStatus = 'clear',
     duoPartner = null,
     duoMode = null,
+    goldenBeacon = null,
     squadFollowers = [],
     xrFrame = null,
   }) {
@@ -2186,6 +2186,7 @@ export class ARRenderer {
         activePlayerPos,
         renderOriginPos,
         duoPartner,
+        goldenBeacon,
         waypoints,
         dt,
         elapsed

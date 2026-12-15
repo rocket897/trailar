@@ -1,17 +1,21 @@
-// Live Growing-Squad Chain Matchmaking via Supabase Realtime (Presence + Broadcast)
-// How Bibo works:
-//   1. First 2 Bibos meet -> they high-five and form a Squad of 2!
-//   2. Together, those 2 Bibos search for & walk to find the 3rd Bibo -> Squad of 3!
-//   3. Together, those 3 Bibos find the 4th Bibo -> Squad of 4, and so on infinitely!
+// Privacy-First Golden Beacon Matchmaking via Supabase Realtime (Presence + Broadcast)
 //
-// Privacy, Consensus & Fairness Guarantees:
-//   - Public lobby ONLY shares coarse neighborhood coordinates (~1.1km grid), NEVER exact GPS!
-//   - Exact GPS is only exchanged inside the private matched room after both explorers pair.
-//   - Matchmaking strictly verifies <= 5 km radius BOTH coarsely in lobby AND on exact room GPS!
-//   - Single-flight invite locks + duo_cancel prevent split-room simultaneous invitation races.
-//   - 3+ player meetups use canonical union roster sync so every squadmate agrees on squad size.
+// PRIVACY & SAFETY ARCHITECTURE:
+//   - NEVER transmits a player's exact GPS coordinates to other players (not in lobby, NOT even in rooms!).
+//   - Public lobby shares ONLY coarse ~2.2 km neighborhood grid cells to find nearby explorers.
+//   - Matched explorers both walk toward a shared PUBLIC GOLDEN BEACON landmark (park/plaza/café/crossing).
+//   - Room updates share ONLY coarse distance bands ("150–300 m"), general direction ("Northeast"),
+//     and boolean arrival status at the public Golden Beacon.
+//   - Requires MUTUAL CONSENT before activating a Golden Beacon walk.
+//   - Includes ephemeral session IDs, rate limiting, persistent block/report, and 20-min auto-expiry.
 
-import { haversineDistance } from './geo.js?v=46';
+import {
+  bearingDeg,
+  bearingToGeneralDirection,
+  findPublicGoldenBeacon,
+  formatCoarseDistanceBand,
+  haversineDistance,
+} from './geo.js?v=47';
 
 const SUPABASE_URL = 'https://pqrrgnvjocofeazswerw.supabase.co';
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_tOu0bXrFAercs9IBDlPWuQ_xqGnFw8i';
@@ -31,14 +35,25 @@ async function loadCreateClient() {
 }
 
 const LOBBY_CHANNEL = 'bibo-duo-lobby-v1';
-const MAX_MATCH_DISTANCE_METERS = 5000; // Strict 5 km max local radius (verified on exact GPS too!)
-const DETOUR_SKIP_MS = 25000;
-const INVITE_LOCK_MS = 3500;
+const BLOCKLIST_STORAGE_KEY = 'bibo_blocked_peers_v1';
+const REPORTS_STORAGE_KEY = 'bibo_safety_reports_v1';
+
+const MAX_MATCH_DISTANCE_METERS = 5000; // Local walkable radius (<= 5 km)
+const BEACON_ARRIVAL_RADIUS_M = 25; // Must be within 25m of the PUBLIC Golden Beacon
+const DETOUR_SKIP_MS = 30000;
+const INVITE_LOCK_MS = 4500;
+const CONSENT_TTL_MS = 35000; // Mutual consent prompt expires automatically after 35s
+const BEACON_SESSION_TTL_MS = 20 * 60 * 1000; // Beacon sharing auto-expires after 20 minutes!
+
+// Rate limits
+const MIN_INVITE_INTERVAL_MS = 4000;
+const MAX_INVITES_PER_5MIN = 12;
+const MIN_WAVE_INTERVAL_MS = 2500;
+const MIN_DETOUR_INTERVAL_MS = 4000;
 
 const ADJECTIVES = ['RED', 'GOLD', 'PINE', 'SUN', 'SWIFT', 'BOLD', 'WILD', 'MINT'];
 const ANIMALS = ['FOX', 'BEAR', 'OTTER', 'HAWK', 'PANDA', 'LYNX', 'DEER', 'OWL'];
 
-// Distinct cheerful sunlit palette for Bibo #2, #3, #4, #5, #6...
 export const SQUAD_COLORS = [
   0xff4d1a, // #1 Orange Bibo (you)
   0x2155cd, // #2 Blue Bibo
@@ -51,14 +66,14 @@ export const SQUAD_COLORS = [
 ];
 
 /**
- * Round GPS coordinates to ~1.1 km neighborhood grid cell for public lobby privacy.
+ * Coarse ~2.2 km neighborhood grid cell (0.02 deg) — NEVER reveals exact street or home!
  */
 function coarsenCoord(val) {
   if (typeof val !== 'number' || !Number.isFinite(val)) return null;
-  return Math.round(val * 100) / 100;
+  return Math.round(val * 50) / 50;
 }
 
-function makePlayerId() {
+function makeEphemeralId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID().slice(0, 12);
   }
@@ -71,9 +86,40 @@ function makeCallsign() {
   return `${adj} ${ani}`;
 }
 
+function loadBlockedSet() {
+  try {
+    const raw = localStorage.getItem(BLOCKLIST_STORAGE_KEY);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return new Set(Array.isArray(arr) ? arr : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveBlockedSet(set) {
+  try {
+    localStorage.setItem(BLOCKLIST_STORAGE_KEY, JSON.stringify(Array.from(set).slice(-200)));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function appendSafetyReport(entry) {
+  try {
+    const raw = localStorage.getItem(REPORTS_STORAGE_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    list.push(entry);
+    localStorage.setItem(REPORTS_STORAGE_KEY, JSON.stringify(list.slice(-50)));
+  } catch {
+    // ignore
+  }
+}
+
 export class DuoMatchmaker {
   constructor({
     onStatusChange,
+    onBeaconProposal,
     onMatched,
     onPartnerState,
     onPartnerWave,
@@ -82,6 +128,7 @@ export class DuoMatchmaker {
     onSquadMeetup,
   } = {}) {
     this.onStatusChange = onStatusChange || (() => {});
+    this.onBeaconProposal = onBeaconProposal || (() => {});
     this.onMatched = onMatched || (() => {});
     this.onPartnerState = onPartnerState || (() => {});
     this.onPartnerWave = onPartnerWave || (() => {});
@@ -89,7 +136,8 @@ export class DuoMatchmaker {
     this.onSquadChange = onSquadChange || (() => {});
     this.onSquadMeetup = onSquadMeetup || (() => {});
 
-    this.myId = makePlayerId();
+    // Ephemeral random identity per session — zero persistent personal identity!
+    this.myId = makeEphemeralId();
     this.myName = makeCallsign();
 
     this.client = null;
@@ -97,13 +145,15 @@ export class DuoMatchmaker {
     this.room = null;
     this.roomId = null;
 
-    this.status = 'offline'; // 'offline' | 'searching' | 'matched'
-    this.mode = null; // 'meetup'
-    this.midpoint = null;
+    this.status = 'offline'; // 'offline' | 'searching' | 'pending_consent' | 'matched'
+    this.mode = 'golden-beacon';
 
-    // Current target Bibo we (and our existing squad!) are walking to find next
+    // Shared public Golden Beacon ({ id, name, kind, lat, lng, expiresAt }) — NEVER a player's GPS!
+    this.beacon = null;
+    this.pendingProposal = null;
+
+    // Current target Bibo (contains ONLY coarse distanceBand, general direction, arrivedAtBeacon — NEVER lat/lng!)
     this.partner = null;
-    // Squadmates belonging to our current target (so 3-player / squad-merge meetups stay 100% in sync!)
     this._pendingPartnerSquad = [];
 
     // Already-met squadmates marching WITH us (Map<id, member>)
@@ -111,6 +161,7 @@ export class DuoMatchmaker {
     this.metIds = new Set([this.myId]);
     this._processedMeetupIds = new Set();
 
+    // Local-only GPS snapshot (NEVER sent to other players!)
     this._mySnapshot = {
       lat: 0,
       lng: 0,
@@ -122,40 +173,57 @@ export class DuoMatchmaker {
     };
     this._lastTrackedCoarseKey = '';
 
-    // Single-flight invite state & retry guard
+    // Safety, rate limits & single-flight locks
+    this._blockedIds = loadBlockedSet();
+    this._skippedTargets = new Map();
+    this._inviteAttempts = new Map();
+    this._inviteTimestamps = [];
+    this._lastInviteAt = 0;
+    this._lastWaveAt = 0;
+    this._lastDetourAt = 0;
+    this._peerRateMap = new Map();
+
     this._pendingInviteTo = null;
     this._pendingInviteAt = 0;
     this._pendingInviteRoomId = null;
-    this._inviteAttempts = new Map(); // id -> count
-    this._skippedTargets = new Map(); // id -> expireTs (symmetric cooldown after DETOUR / too-far / unresponsive)
+    this._isFindingBeacon = false;
+
     this._heartbeatTimer = null;
     this._lobbyTrackTimer = null;
   }
 
-  /** Total Bibos currently teamed up (1 = solo, 2 = duo, 3 = trio, etc.) */
   get squadSize() {
     return 1 + this.squadMembers.size;
   }
 
-  /** The next Bibo number our squad is searching for / walking to meet (#2, #3, #4...) */
   get nextBiboNumber() {
     return this.squadSize + 1;
   }
 
-  /** Ordered list of already-met squadmates (excluding self) for AR rendering & HUD */
   getSquadFollowers() {
     return Array.from(this.squadMembers.values()).sort(
       (a, b) => (a.order || 2) - (b.order || 2) || String(a.id).localeCompare(String(b.id))
     );
   }
 
-  /** Deterministic leader of our current squad (smallest player ID) coordinates lobby invites */
   isSquadLeader() {
     let minId = this.myId;
     for (const id of this.squadMembers.keys()) {
       if (id < minId) minId = id;
     }
     return minId === this.myId;
+  }
+
+  /** True ONLY when player has verified live GPS within <=25m of the shared Public Golden Beacon */
+  isAtBeacon() {
+    if (!this.beacon || !this._mySnapshot.hasGps) return false;
+    return haversineDistance(this._mySnapshot, this.beacon) <= BEACON_ARRIVAL_RADIUS_M;
+  }
+
+  /** Remaining minutes before this Golden Beacon session auto-expires */
+  getBeaconRemainingMinutes() {
+    if (!this.beacon || !this.beacon.expiresAt) return 0;
+    return Math.max(0, Math.ceil((this.beacon.expiresAt - Date.now()) / 60000));
   }
 
   _pruneSkipped() {
@@ -165,8 +233,9 @@ export class DuoMatchmaker {
     }
   }
 
-  _isSkipped(id) {
-    if (!id) return false;
+  _isBlockedOrSkipped(id) {
+    if (!id) return true;
+    if (this._blockedIds.has(id)) return true;
     this._pruneSkipped();
     return this._skippedTargets.has(id);
   }
@@ -175,6 +244,27 @@ export class DuoMatchmaker {
     if (!id || id === this.myId) return;
     this._skippedTargets.set(id, Date.now() + ms);
     this._inviteAttempts.delete(id);
+  }
+
+  _canSendInviteNow() {
+    const now = Date.now();
+    if (now - this._lastInviteAt < MIN_INVITE_INTERVAL_MS) return false;
+    this._inviteTimestamps = this._inviteTimestamps.filter((ts) => now - ts < 5 * 60 * 1000);
+    return this._inviteTimestamps.length < MAX_INVITES_PER_5MIN;
+  }
+
+  _recordOutboundInvite() {
+    const now = Date.now();
+    this._lastInviteAt = now;
+    this._inviteTimestamps.push(now);
+  }
+
+  _isPeerSpamming(peerId, minGapMs = 1500) {
+    const now = Date.now();
+    const prev = this._peerRateMap.get(peerId) || 0;
+    if (now - prev < minGapMs) return true;
+    this._peerRateMap.set(peerId, now);
+    return false;
   }
 
   _clearPendingInvite() {
@@ -186,7 +276,6 @@ export class DuoMatchmaker {
   _hasActivePendingInvite() {
     if (!this._pendingInviteTo) return false;
     if (Date.now() - this._pendingInviteAt > INVITE_LOCK_MS) {
-      // Unanswered invite expired -> count failure so unresponsive ghosts don't block matchmaking!
       const prevId = this._pendingInviteTo;
       const fails = (this._inviteAttempts.get(prevId) || 0) + 1;
       this._inviteAttempts.set(prevId, fails);
@@ -233,8 +322,7 @@ export class DuoMatchmaker {
       this._setStatus('searching');
       await this._joinLobby();
 
-      // Periodic state sync + stale partner / stuck-search watchdog
-      this._heartbeatTimer = setInterval(() => this._tickHeartbeat(), 1200);
+      this._heartbeatTimer = setInterval(() => this._tickHeartbeat(), 1500);
     } catch (err) {
       console.warn('[DuoMatch] Failed to connect:', err);
       this._setStatus('offline');
@@ -245,8 +333,6 @@ export class DuoMatchmaker {
     const prevHasGps = Boolean(this._mySnapshot.hasGps);
     Object.assign(this._mySnapshot, snapshot);
 
-    // As soon as GPS locks (or moves into a new neighborhood cell), push lobby presence immediately
-    // so searching players never stay stuck waiting!
     if (this.status === 'searching' && this.lobby) {
       const nowHasGps = Boolean(this._mySnapshot.hasGps);
       const coarseKey = nowHasGps
@@ -262,7 +348,11 @@ export class DuoMatchmaker {
   }
 
   sendWave() {
-    if (!this.room) return false;
+    if (!this.room || this.status !== 'matched') return false;
+    const now = Date.now();
+    if (now - this._lastWaveAt < MIN_WAVE_INTERVAL_MS) return false;
+    this._lastWaveAt = now;
+
     this.room.send({
       type: 'broadcast',
       event: 'duo_wave',
@@ -270,16 +360,157 @@ export class DuoMatchmaker {
         from: this.myId,
         name: this.myName,
         squadSize: this.squadSize,
-        ts: Date.now(),
+        ts: now,
       },
     });
     return true;
   }
 
   /**
-   * Called when you physically meet the current target Bibo (<= 20m verified GPS)!
-   * Moves them (and any squadmates they brought!) into your growing Squad, syncs canonical
-   * union roster across all 3+ members, and immediately resumes searching for Bibo #(N+1)!
+   * Safety control: permanently block a peer locally (+ optionally record a safety report)
+   * and immediately sever any pending proposal or active Golden Beacon match with them!
+   */
+  async blockPeer(peerId, { reportReason = null } = {}) {
+    const targetId =
+      peerId ||
+      (this.pendingProposal && this.pendingProposal.partnerId) ||
+      (this.partner && this.partner.id);
+    if (!targetId || targetId === this.myId) return false;
+
+    this._blockedIds.add(targetId);
+    saveBlockedSet(this._blockedIds);
+
+    if (reportReason) {
+      appendSafetyReport({
+        reportedId: targetId,
+        reason: reportReason,
+        beaconName: this.beacon?.name || this.pendingProposal?.beacon?.name || null,
+        ts: Date.now(),
+      });
+    }
+
+    if (this.pendingProposal && this.pendingProposal.partnerId === targetId) {
+      this._sendLobbyCancel(targetId, this.pendingProposal.roomId, 'blocked');
+      this.pendingProposal = null;
+      this.onBeaconProposal(null);
+    }
+
+    if (this.partner && this.partner.id === targetId) {
+      this._sendLobbyCancel(targetId, this.roomId, 'blocked');
+      if (this.room) {
+        try {
+          this.room.send({
+            type: 'broadcast',
+            event: 'squad_detour',
+            payload: { from: this.myId, oldTargetId: targetId, reason: 'blocked', ts: Date.now() },
+          });
+        } catch {
+          // ignore
+        }
+      }
+      await this._onCurrentTargetLeft({ reason: 'blocked' });
+    } else if (this.status === 'pending_consent') {
+      this._setStatus('searching');
+      this._trackLobbyPresence();
+    }
+
+    return true;
+  }
+
+  /**
+   * Player explicitly consents to walk to the proposed shared Public Golden Beacon!
+   */
+  async acceptBeaconProposal() {
+    const prop = this.pendingProposal;
+    if (!prop || this.status !== 'pending_consent') return false;
+    if (Date.now() > prop.expiresAt) {
+      this.declineBeaconProposal('expired');
+      return false;
+    }
+
+    prop.myConsent = true;
+    this.onBeaconProposal({ ...prop });
+
+    if (this.lobby) {
+      this.lobby.send({
+        type: 'broadcast',
+        event: 'beacon_consent',
+        payload: {
+          to: prop.partnerId,
+          from: this.myId,
+          fromName: this.myName,
+          fromSquadSize: this.squadSize,
+          fromSquadMembers: this._serializeSquadList(),
+          roomId: prop.roomId,
+          beacon: prop.beacon,
+          ts: Date.now(),
+        },
+      });
+    }
+
+    // Activate Golden Beacon walk ONLY once BOTH players have given mutual consent!
+    if (prop.myConsent && prop.partnerConsent) {
+      await this._activateConsentedBeacon(prop);
+    }
+    return true;
+  }
+
+  /**
+   * Player declines the proposed Golden Beacon meetup.
+   */
+  declineBeaconProposal(reason = 'declined') {
+    const prop = this.pendingProposal;
+    if (!prop) return;
+    this.pendingProposal = null;
+    this._clearPendingInvite();
+    if (prop.partnerId) {
+      this._skipTarget(prop.partnerId, 60000);
+      this._sendLobbyCancel(prop.partnerId, prop.roomId, reason);
+    }
+    this.onBeaconProposal(null);
+    this._setStatus('searching');
+    this._trackLobbyPresence();
+  }
+
+  async _activateConsentedBeacon(prop) {
+    this.pendingProposal = null;
+    this.onBeaconProposal(null);
+    this._clearPendingInvite();
+
+    const beacon = {
+      ...prop.beacon,
+      expiresAt: Date.now() + BEACON_SESSION_TTL_MS,
+    };
+
+    await this._enterSquadRoom({
+      roomId: prop.roomId,
+      beacon,
+      partnerId: prop.partnerId,
+      partnerName: prop.partnerName,
+      partnerSquadSize: prop.partnerSquadSize,
+      partnerSquadMembers: prop.partnerSquadMembers,
+      targetNumber: prop.targetNumber,
+    });
+
+    // Notify existing squadmates so the whole squad walks to the same Public Golden Beacon!
+    if (this.room && this.squadMembers.size > 0 && this.isSquadLeader()) {
+      this.room.send({
+        type: 'broadcast',
+        event: 'squad_next_target',
+        payload: {
+          from: this.myId,
+          target: this.partner,
+          beacon,
+          partnerSquadMembers: prop.partnerSquadMembers,
+          targetNumber: prop.targetNumber,
+          ts: Date.now(),
+        },
+      });
+    }
+  }
+
+  /**
+   * Confirmed meetup at the Public Golden Beacon (BOTH players verified within <= 25m of Beacon!).
    */
   confirmMeetup({ broadcast = true, joinedMember = null, meetupId = null } = {}) {
     const newcomer = joinedMember || this.partner;
@@ -287,7 +518,6 @@ export class DuoMatchmaker {
       return null;
     }
 
-    // Build full union of our squad + newcomer + newcomer's known squadmates (for 3+ player sync!)
     const incomingGroup = [
       {
         id: newcomer.id,
@@ -308,6 +538,7 @@ export class DuoMatchmaker {
     const newlyAdded = this._mergeSquadRoster(incomingGroup);
     const member = this.squadMembers.get(newcomer.id) || newlyAdded[0] || null;
     this._pendingPartnerSquad = [];
+    this.beacon = null;
 
     if (this.partner && this.metIds.has(this.partner.id)) {
       this.partner = null;
@@ -340,19 +571,14 @@ export class DuoMatchmaker {
       if (this.status === 'searching') {
         this._tryMatchFromLobby();
       }
-    }, 800);
+    }, 1000);
 
     return member;
   }
 
-  /**
-   * Manually resume searching for the next Bibo in the chain (e.g. clicking "Find Bibo #3 →").
-   */
   searchForNextBibo() {
     if (this.status === 'offline') return;
-    if (this.partner && !this.metIds.has(this.partner.id)) {
-      return;
-    }
+    if (this.partner && !this.metIds.has(this.partner.id)) return;
     this._clearPendingInvite();
     this._setStatus('searching');
     this._trackLobbyPresence();
@@ -360,13 +586,22 @@ export class DuoMatchmaker {
   }
 
   /**
-   * DETOUR: Switch away from a far-away Bibo and immediately search for the NEAREST live Bibo
-   * within local range from the player's current GPS location right now!
+   * DETOUR: Rate-limited switch to find a nearer Public Golden Beacon from your current spot!
    */
   async detourToNearest(snapshot = {}) {
     Object.assign(this._mySnapshot, snapshot);
+    const now = Date.now();
+    if (now - this._lastDetourAt < MIN_DETOUR_INTERVAL_MS) {
+      return { found: false, rateLimited: true, prevName: this.partner?.name || null };
+    }
+    this._lastDetourAt = now;
+
     const prevPartner = this.partner;
     const prevName = prevPartner ? prevPartner.name : null;
+
+    if (this.pendingProposal) {
+      this.declineBeaconProposal('detour');
+    }
 
     if (this.status === 'offline' || !this.lobby) {
       return { found: false, offline: true, prevName };
@@ -385,7 +620,7 @@ export class DuoMatchmaker {
             from: this.myId,
             name: this.myName,
             oldTargetId: prevPartner.id,
-            ts: Date.now(),
+            ts: now,
           },
         });
       } catch {
@@ -404,12 +639,13 @@ export class DuoMatchmaker {
     }
 
     this.partner = null;
+    this.beacon = null;
     this._pendingPartnerSquad = [];
     this._clearPendingInvite();
     this._setStatus('searching');
     await this._trackLobbyPresence();
 
-    const scan = this._tryMatchFromLobby({ forceInvite: true });
+    const scan = await this._tryMatchFromLobby({ forceInvite: true });
     return {
       found: Boolean(scan && scan.found),
       candidate: scan ? scan.candidate : null,
@@ -419,9 +655,6 @@ export class DuoMatchmaker {
     };
   }
 
-  /**
-   * Roster metadata shared in room consensus or public invites (NO precise GPS coordinates!).
-   */
   _serializeSquadList() {
     const list = [
       {
@@ -455,13 +688,7 @@ export class DuoMatchmaker {
         const memberObj = {
           id: m.id,
           name: m.name || `BIBO #${order}`,
-          lat: null,
-          lng: null,
-          hasGps: false,
-          heading: 0,
           steps: 0,
-          orbs: 0,
-          totalOrbs: 0,
           order,
           colorHex: m.colorHex || SQUAD_COLORS[(order - 1) % SQUAD_COLORS.length],
           joinedAt: Date.now(),
@@ -505,8 +732,8 @@ export class DuoMatchmaker {
       this._handleInvite(payload);
     });
 
-    ch.on('broadcast', { event: 'duo_accept' }, ({ payload }) => {
-      this._handleAccept(payload);
+    ch.on('broadcast', { event: 'beacon_consent' }, ({ payload }) => {
+      this._handleConsent(payload);
     });
 
     ch.on('broadcast', { event: 'duo_cancel' }, ({ payload }) => {
@@ -531,18 +758,18 @@ export class DuoMatchmaker {
         this._trackLobbyPresence();
         this._tryMatchFromLobby();
       }
-    }, 3500);
+    }, 4000);
   }
 
   async _trackLobbyPresence() {
     if (!this.lobby) return;
     try {
       const hasGps = Boolean(this._mySnapshot.hasGps);
+      // PRIVACY: Only publish ~2.2 km coarse neighborhood grid cell in public lobby!
       const cLat = hasGps ? coarsenCoord(this._mySnapshot.lat) : null;
       const cLng = hasGps ? coarsenCoord(this._mySnapshot.lng) : null;
       this._lastTrackedCoarseKey = hasGps ? `${cLat},${cLng}` : 'none';
 
-      // PRIVACY: Only publish coarse ~1.1km grid coordinates in the public lobby!
       await this.lobby.track({
         id: this.myId,
         name: this.myName,
@@ -553,7 +780,6 @@ export class DuoMatchmaker {
         lat: cLat,
         lng: cLng,
         hasGps,
-        steps: this._mySnapshot.steps || 0,
         ts: Date.now(),
       });
     } catch {
@@ -561,14 +787,11 @@ export class DuoMatchmaker {
     }
   }
 
-  _tryMatchFromLobby({ forceInvite = false } = {}) {
-    if (this.status !== 'searching' || !this.lobby) return { found: false };
+  async _tryMatchFromLobby({ forceInvite = false } = {}) {
+    if (this.status !== 'searching' || !this.lobby || this._isFindingBeacon) return { found: false };
     if (!this.isSquadLeader()) return { found: false };
-
-    // Single-flight invite lock prevents splitting players across two simultaneous invitations!
-    if (!forceInvite && this._hasActivePendingInvite()) {
-      return { found: false };
-    }
+    if (!forceInvite && this._hasActivePendingInvite()) return { found: false };
+    if (!forceInvite && !this._canSendInviteNow()) return { found: false };
 
     const myPos = this._mySnapshot;
     if (!myPos.hasGps || typeof myPos.lat !== 'number' || typeof myPos.lng !== 'number') {
@@ -585,13 +808,12 @@ export class DuoMatchmaker {
       for (const p of entries) {
         if (!p || !p.id || p.id === this.myId) continue;
         if (this.metIds.has(p.id)) continue;
-        if (this._skippedTargets.has(p.id)) continue;
+        if (this._isBlockedOrSkipped(p.id)) continue;
         if (p.status !== 'searching') continue;
         if (!p.hasGps || typeof p.lat !== 'number' || typeof p.lng !== 'number') continue;
         if (p.squadSize > 1 && p.isLeader === false) continue;
 
         const dist = haversineDistance(myCoarse, p);
-        // Coarse pre-filter allows ~1.6km grid slack; exact <= 5km is strictly enforced in room!
         if (dist > MAX_MATCH_DISTANCE_METERS) continue;
 
         candidates.push({ peer: p, dist });
@@ -600,7 +822,6 @@ export class DuoMatchmaker {
     if (candidates.length === 0) return { found: false };
 
     candidates.sort((a, b) => a.dist - b.dist || String(a.peer.id).localeCompare(String(b.peer.id)));
-
     const { peer: target, dist: distanceMeters } = candidates[0];
     const targetSize = Number(target.squadSize) || 1;
 
@@ -609,16 +830,60 @@ export class DuoMatchmaker {
       this.squadSize > targetSize ||
       (this.squadSize === targetSize && this.myId < target.id);
 
-    if (shouldInitiate) {
-      const mode = 'meetup';
+    if (!shouldInitiate) {
+      return { found: true, candidate: target, distanceMeters };
+    }
+
+    this._isFindingBeacon = true;
+    try {
+      // Pick a neutral PUBLIC Golden Beacon landmark near the coarse midpoint!
+      const publicSpot = await findPublicGoldenBeacon(myCoarse, { lat: target.lat, lng: target.lng });
+      if (this.status !== 'searching') return { found: false };
+
+      // Make sure the chosen public landmark is actually within <= 5 km of our true GPS!
+      const distToBeacon = haversineDistance(myPos, publicSpot);
+      if (distToBeacon > MAX_MATCH_DISTANCE_METERS) {
+        this._skipTarget(target.id, 60000);
+        return { found: false };
+      }
+
       const roomId =
         this.roomId ||
-        `${this.myId.slice(0, 5)}-${target.id.slice(0, 5)}-${now.toString(36).slice(-4)}`;
+        `${this.myId.slice(0, 5)}-${target.id.slice(0, 5)}-${Date.now().toString(36).slice(-4)}`;
+      const beacon = {
+        id: `b-${Date.now().toString(36).slice(-5)}`,
+        name: publicSpot.name,
+        kind: publicSpot.kind,
+        lat: publicSpot.lat,
+        lng: publicSpot.lng,
+        expiresAt: Date.now() + BEACON_SESSION_TTL_MS,
+      };
 
+      this._recordOutboundInvite();
       this._pendingInviteTo = target.id;
-      this._pendingInviteAt = now;
+      this._pendingInviteAt = Date.now();
       this._pendingInviteRoomId = roomId;
 
+      // Enter mutual consent state on initiator side too!
+      this.pendingProposal = {
+        roomId,
+        partnerId: target.id,
+        partnerName: target.name || 'EXPLORER',
+        partnerSquadSize: targetSize,
+        partnerSquadMembers: [],
+        beacon,
+        targetNumber: this.nextBiboNumber,
+        distanceBand: formatCoarseDistanceBand(distToBeacon),
+        direction: bearingToGeneralDirection(bearingDeg(myPos, beacon)),
+        myConsent: false,
+        partnerConsent: false,
+        expiresAt: Date.now() + CONSENT_TTL_MS,
+      };
+      this._setStatus('pending_consent');
+      this._trackLobbyPresence();
+      this.onBeaconProposal({ ...this.pendingProposal });
+
+      // PRIVACY: Invite sends ONLY the public Golden Beacon location — NEVER our exact GPS!
       this.lobby.send({
         type: 'broadcast',
         event: 'duo_invite',
@@ -628,164 +893,137 @@ export class DuoMatchmaker {
           fromName: this.myName,
           fromSquadSize: this.squadSize,
           fromSquadMembers: this._serializeSquadList(),
-          fromLat: myCoarse.lat,
-          fromLng: myCoarse.lng,
-          fromHasGps: true,
+          beacon,
           roomId,
-          mode,
           targetNumber: this.nextBiboNumber,
         },
       });
-    }
 
-    return { found: true, candidate: target, distanceMeters };
+      return { found: true, candidate: target, distanceMeters: distToBeacon };
+    } finally {
+      this._isFindingBeacon = false;
+    }
   }
 
-  async _handleInvite(payload) {
+  _handleInvite(payload) {
     if (!payload || payload.to !== this.myId) return;
+    if (this._isPeerSpamming(payload.from, 1200)) return;
 
-    // If we are no longer searching or already met/skipped, tell sender immediately so they aren't stuck!
-    if (this.status !== 'searching' || this.metIds.has(payload.from) || this._isSkipped(payload.from)) {
+    if (
+      this.metIds.has(payload.from) ||
+      this._isBlockedOrSkipped(payload.from) ||
+      !payload.beacon ||
+      typeof payload.beacon.lat !== 'number' ||
+      typeof payload.beacon.lng !== 'number'
+    ) {
       this._sendLobbyCancel(payload.from, payload.roomId, 'busy');
       return;
     }
 
-    // Resolve simultaneous invite race cleanly (zero split rooms!)
-    if (this._hasActivePendingInvite()) {
-      if (this._pendingInviteTo === payload.from) {
-        // Mutual simultaneous invite: smaller ID's roomId wins deterministically!
-        if (this.myId < payload.from) {
-          return; // Ignore theirs; they will accept ours!
-        }
-        // Yield to smaller ID's invite
+    // Handle simultaneous invite race cleanly
+    if (this.status === 'pending_consent' && this.pendingProposal) {
+      if (this.pendingProposal.partnerId === payload.from) {
+        if (this.myId < payload.from) return; // Smaller ID's beacon proposal wins!
+        this.pendingProposal = null;
         this._clearPendingInvite();
       } else {
-        // 3-way race (A->B and B->C): smaller initiator wins, cancel the other!
-        if (payload.from < this.myId) {
-          this._sendLobbyCancel(this._pendingInviteTo, this._pendingInviteRoomId, 'preempted');
-          this._clearPendingInvite();
-        } else {
-          this._sendLobbyCancel(payload.from, payload.roomId, 'busy');
-          return;
-        }
+        this._sendLobbyCancel(payload.from, payload.roomId, 'busy');
+        return;
       }
+    } else if (this.status !== 'searching') {
+      this._sendLobbyCancel(payload.from, payload.roomId, 'busy');
+      return;
     }
 
     const myPos = this._mySnapshot;
-    if (!myPos.hasGps || typeof myPos.lat !== 'number' || typeof myPos.lng !== 'number') {
+    if (!myPos.hasGps) {
       this._sendLobbyCancel(payload.from, payload.roomId, 'no-gps');
       return;
     }
-    const myCoarse = { lat: coarsenCoord(myPos.lat), lng: coarsenCoord(myPos.lng) };
 
-    if (
-      !payload.fromHasGps ||
-      typeof payload.fromLat !== 'number' ||
-      typeof payload.fromLng !== 'number'
-    ) {
-      this._sendLobbyCancel(payload.from, payload.roomId, 'no-gps');
-      return;
-    }
-    const approxDist = haversineDistance(myCoarse, { lat: payload.fromLat, lng: payload.fromLng });
-    if (approxDist > MAX_MATCH_DISTANCE_METERS) {
+    // Verify the proposed PUBLIC Golden Beacon is within <= 5 km of our true GPS!
+    const distToBeacon = haversineDistance(myPos, payload.beacon);
+    if (distToBeacon > MAX_MATCH_DISTANCE_METERS) {
+      this._skipTarget(payload.from, 60000);
       this._sendLobbyCancel(payload.from, payload.roomId, 'too-far');
       return;
     }
 
-    const fromSquadSize = Number(payload.fromSquadSize) || 1;
-    const incomingSquad = Array.isArray(payload.fromSquadMembers) ? payload.fromSquadMembers : [];
-
-    // PRIVACY: Public accept carries ONLY coarse neighborhood coordinates + roster IDs/names
-    this.lobby.send({
-      type: 'broadcast',
-      event: 'duo_accept',
-      payload: {
-        to: payload.from,
-        from: this.myId,
-        fromName: this.myName,
-        fromSquadSize: this.squadSize,
-        fromSquadMembers: this._serializeSquadList(),
-        fromLat: myCoarse.lat,
-        fromLng: myCoarse.lng,
-        fromHasGps: true,
-        roomId: payload.roomId,
-        mode: 'meetup',
-      },
-    });
-
-    await this._enterSquadRoom({
+    this.pendingProposal = {
       roomId: payload.roomId,
-      mode: 'meetup',
       partnerId: payload.from,
       partnerName: payload.fromName || 'EXPLORER',
-      partnerSquadSize: fromSquadSize,
-      partnerSquadMembers: incomingSquad,
+      partnerSquadSize: Number(payload.fromSquadSize) || 1,
+      partnerSquadMembers: Array.isArray(payload.fromSquadMembers) ? payload.fromSquadMembers : [],
+      beacon: payload.beacon,
       targetNumber: payload.targetNumber || this.nextBiboNumber,
-    });
+      distanceBand: formatCoarseDistanceBand(distToBeacon),
+      direction: bearingToGeneralDirection(bearingDeg(myPos, payload.beacon)),
+      myConsent: false,
+      partnerConsent: false,
+      expiresAt: Date.now() + CONSENT_TTL_MS,
+    };
+
+    this._setStatus('pending_consent');
+    this._trackLobbyPresence();
+    this.onBeaconProposal({ ...this.pendingProposal });
   }
 
-  async _handleAccept(payload) {
+  async _handleConsent(payload) {
     if (!payload || payload.to !== this.myId) return;
+    if (this._isBlockedOrSkipped(payload.from)) {
+      this._sendLobbyCancel(payload.from, payload.roomId, 'blocked');
+      return;
+    }
 
-    // If this accept is stale, conflicting, or for a skipped peer, cancel immediately so acceptor doesn't sit in an orphaned room!
     if (
-      this.status !== 'searching' ||
-      this.metIds.has(payload.from) ||
-      this._isSkipped(payload.from) ||
-      (this._pendingInviteRoomId && payload.roomId !== this._pendingInviteRoomId)
+      this.status !== 'pending_consent' ||
+      !this.pendingProposal ||
+      this.pendingProposal.roomId !== payload.roomId ||
+      this.pendingProposal.partnerId !== payload.from
     ) {
       this._sendLobbyCancel(payload.from, payload.roomId, 'stale');
       return;
     }
 
-    this._clearPendingInvite();
-    this._inviteAttempts.delete(payload.from);
+    this.pendingProposal.partnerConsent = true;
+    if (Array.isArray(payload.fromSquadMembers)) {
+      this.pendingProposal.partnerSquadMembers = payload.fromSquadMembers;
+    }
+    this.onBeaconProposal({ ...this.pendingProposal });
 
-    const targetNumber = this.nextBiboNumber;
-    const incomingSquad = Array.isArray(payload.fromSquadMembers) ? payload.fromSquadMembers : [];
-
-    await this._enterSquadRoom({
-      roomId: payload.roomId,
-      mode: 'meetup',
-      partnerId: payload.from,
-      partnerName: payload.fromName || 'EXPLORER',
-      partnerSquadSize: Number(payload.fromSquadSize) || 1,
-      partnerSquadMembers: incomingSquad,
-      targetNumber,
-    });
-
-    // Notify all existing squadmates in the shared room so everyone walks to Bibo #3/#4 together!
-    if (this.room && this.squadMembers.size > 0) {
-      this.room.send({
-        type: 'broadcast',
-        event: 'squad_next_target',
-        payload: {
-          from: this.myId,
-          target: this.partner,
-          partnerSquadMembers: incomingSquad,
-          targetNumber,
-          ts: Date.now(),
-        },
-      });
+    if (this.pendingProposal.myConsent && this.pendingProposal.partnerConsent) {
+      await this._activateConsentedBeacon(this.pendingProposal);
     }
   }
 
   async _handleCancel(payload) {
     if (!payload || payload.to !== this.myId) return;
-    if (this._pendingInviteTo === payload.from) {
+
+    if (
+      this.pendingProposal &&
+      this.pendingProposal.partnerId === payload.from &&
+      (!payload.roomId || this.pendingProposal.roomId === payload.roomId)
+    ) {
+      this.pendingProposal = null;
       this._clearPendingInvite();
-      if (payload.reason === 'too-far') {
+      this.onBeaconProposal(null);
+      if (payload.reason === 'too-far' || payload.reason === 'blocked' || payload.reason === 'declined') {
         this._skipTarget(payload.from, 60000);
       } else {
-        this._skipTarget(payload.from, 5000);
+        this._skipTarget(payload.from, 6000);
       }
-      if (this.status === 'searching') {
-        this._tryMatchFromLobby();
-      }
+      this._setStatus('searching');
+      this._trackLobbyPresence();
       return;
     }
 
-    // If we already entered an orphaned room that the initiator cancelled, leave immediately!
+    if (this._pendingInviteTo === payload.from) {
+      this._clearPendingInvite();
+      this._skipTarget(payload.from, payload.reason === 'too-far' ? 60000 : 6000);
+      return;
+    }
+
     if (
       this.status === 'matched' &&
       this.roomId === payload.roomId &&
@@ -798,7 +1036,7 @@ export class DuoMatchmaker {
 
   async _enterSquadRoom({
     roomId,
-    mode,
+    beacon,
     partnerId,
     partnerName,
     partnerSquadSize = 1,
@@ -807,23 +1045,20 @@ export class DuoMatchmaker {
   }) {
     const colorHex = SQUAD_COLORS[(Math.max(2, targetNumber) - 1) % SQUAD_COLORS.length];
 
-    this.mode = mode || 'meetup';
-    this.midpoint = null;
+    this.beacon = beacon;
     this._pendingPartnerSquad = Array.isArray(partnerSquadMembers) ? partnerSquadMembers : [];
-    // Partner exact GPS begins as null/false until their first private room duo_state arrives!
+
+    // PRIVACY: Partner object NEVER stores partner GPS! Only coarse band + general direction + arrival bool!
     this.partner = {
       id: partnerId,
       name: partnerName,
       squadSize: partnerSquadSize,
       targetNumber,
       colorHex,
-      lat: null,
-      lng: null,
-      hasGps: false,
-      heading: 0,
+      distanceBand: 'ON THE WAY',
+      direction: '',
+      arrivedAtBeacon: false,
       steps: 0,
-      orbs: 0,
-      totalOrbs: 0,
       lastSeen: Date.now(),
     };
 
@@ -848,73 +1083,38 @@ export class DuoMatchmaker {
 
       ch.on('broadcast', { event: 'duo_state' }, ({ payload }) => {
         if (!payload || payload.id === this.myId) return;
-        const validCoords =
-          Boolean(payload.hasGps) &&
-          typeof payload.lat === 'number' &&
-          typeof payload.lng === 'number' &&
-          Number.isFinite(payload.lat) &&
-          Number.isFinite(payload.lng);
+        if (this._blockedIds.has(payload.id)) return;
+
+        // Accept ONLY privacy-safe coarse fields (explicitly ignore any lat/lng if a modified client sends them!)
+        const safeUpdate = {
+          distanceBand:
+            typeof payload.distanceBand === 'string' ? payload.distanceBand.slice(0, 24) : 'NEARBY',
+          direction:
+            typeof payload.direction === 'string' ? payload.direction.slice(0, 16) : '',
+          arrivedAtBeacon: Boolean(payload.arrivedAtBeacon),
+          steps: Math.max(0, Number(payload.steps) || 0),
+          lastSeen: Date.now(),
+        };
 
         if (this.partner && payload.id === this.partner.id) {
-          // STRICT EXACT 5 KM CHECK: Reject players who passed coarse grid check but are >5 km apart!
-          if (validCoords && this._mySnapshot.hasGps) {
-            const exactDist = haversineDistance(this._mySnapshot, {
-              lat: payload.lat,
-              lng: payload.lng,
-            });
-            if (exactDist > MAX_MATCH_DISTANCE_METERS) {
-              this._skipTarget(payload.id, 60000);
-              try {
-                ch.send({
-                  type: 'broadcast',
-                  event: 'squad_detour',
-                  payload: {
-                    from: this.myId,
-                    name: this.myName,
-                    oldTargetId: payload.id,
-                    reason: 'too-far',
-                    ts: Date.now(),
-                  },
-                });
-              } catch {
-                // ignore
-              }
-              this._onCurrentTargetLeft({ reason: 'too-far' });
-              return;
-            }
-          }
-
-          this.partner = {
-            ...this.partner,
-            ...payload,
-            lat: validCoords ? payload.lat : null,
-            lng: validCoords ? payload.lng : null,
-            hasGps: validCoords,
-            lastSeen: Date.now(),
-          };
-          this.onPartnerState(this.partner, this.mode);
+          this.partner = { ...this.partner, ...safeUpdate };
+          this.onPartnerState(this.partner, this.beacon);
         } else if (this.squadMembers.has(payload.id)) {
           const prev = this.squadMembers.get(payload.id);
-          this.squadMembers.set(payload.id, {
-            ...prev,
-            ...payload,
-            lat: validCoords ? payload.lat : prev.lat,
-            lng: validCoords ? payload.lng : prev.lng,
-            hasGps: validCoords,
-            lastSeen: Date.now(),
-          });
+          this.squadMembers.set(payload.id, { ...prev, ...safeUpdate });
         }
       });
 
       ch.on('broadcast', { event: 'duo_wave' }, ({ payload }) => {
         if (!payload || payload.from === this.myId) return;
+        if (this._blockedIds.has(payload.from) || this._isPeerSpamming(payload.from, 2000)) return;
         this.onPartnerWave(payload);
       });
 
       ch.on('broadcast', { event: 'squad_detour' }, ({ payload }) => {
         if (!payload || payload.from === this.myId) return;
         if (this.partner && (payload.from === this.partner.id || payload.oldTargetId === this.partner.id)) {
-          const skipMs = payload.reason === 'too-far' ? 60000 : DETOUR_SKIP_MS;
+          const skipMs = payload.reason === 'too-far' || payload.reason === 'blocked' ? 60000 : DETOUR_SKIP_MS;
           this._skipTarget(payload.from, skipMs);
           if (payload.oldTargetId) this._skipTarget(payload.oldTargetId, skipMs);
           this._onCurrentTargetLeft({ reason: payload.reason || 'detour' });
@@ -922,16 +1122,22 @@ export class DuoMatchmaker {
       });
 
       ch.on('broadcast', { event: 'squad_next_target' }, ({ payload }) => {
-        if (!payload || !payload.target || payload.target.id === this.myId) return;
-        if (this.metIds.has(payload.target.id)) return;
+        if (!payload || !payload.target || !payload.beacon || payload.target.id === this.myId) return;
+        if (this.metIds.has(payload.target.id) || this._blockedIds.has(payload.target.id)) return;
+        this.beacon = payload.beacon;
         this._pendingPartnerSquad = Array.isArray(payload.partnerSquadMembers)
           ? payload.partnerSquadMembers
           : [];
         this.partner = {
-          ...payload.target,
-          lat: null,
-          lng: null,
-          hasGps: false,
+          id: payload.target.id,
+          name: payload.target.name || 'EXPLORER',
+          squadSize: payload.target.squadSize || 1,
+          targetNumber: payload.targetNumber || this.nextBiboNumber,
+          colorHex: payload.target.colorHex || SQUAD_COLORS[(this.nextBiboNumber - 1) % SQUAD_COLORS.length],
+          distanceBand: 'ON THE WAY',
+          direction: '',
+          arrivedAtBeacon: false,
+          steps: 0,
           lastSeen: Date.now(),
         };
         this._setStatus('matched');
@@ -939,14 +1145,13 @@ export class DuoMatchmaker {
         this.onMatched({
           roomId: this.roomId,
           mode: this.mode,
-          midpoint: null,
+          beacon: this.beacon,
           partner: this.partner,
           squadSize: this.squadSize,
-          targetNumber: payload.targetNumber || this.nextBiboNumber,
+          targetNumber: this.partner.targetNumber,
         });
       });
 
-      // Full-union 3+ player meetup consensus handler
       ch.on('broadcast', { event: 'squad_meetup' }, ({ payload }) => {
         if (!payload) return;
 
@@ -963,18 +1168,12 @@ export class DuoMatchmaker {
         const newlyAdded = this._mergeSquadRoster(combined);
         const fullRoster = this._serializeSquadList();
 
-        // If our local union has MORE members than payload.members (e.g. #3 triggered meetup before
-        // learning about #2), broadcast squad_roster_sync so EVERYONE converges to identical squadSize!
         if (fullRoster.length > incomingRoster.length) {
           try {
             ch.send({
               type: 'broadcast',
               event: 'squad_roster_sync',
-              payload: {
-                from: this.myId,
-                members: fullRoster,
-                ts: Date.now(),
-              },
+              payload: { from: this.myId, members: fullRoster, ts: Date.now() },
             });
           } catch {
             // ignore
@@ -996,6 +1195,7 @@ export class DuoMatchmaker {
 
           if (partnerNowMet) {
             this.partner = null;
+            this.beacon = null;
             this._pendingPartnerSquad = [];
           }
           this._clearPendingInvite();
@@ -1010,13 +1210,13 @@ export class DuoMatchmaker {
         }
       });
 
-      // Silent roster convergence for 3+ player squads so every player shows identical squadSize!
       ch.on('broadcast', { event: 'squad_roster_sync' }, ({ payload }) => {
         if (!payload || !Array.isArray(payload.members)) return;
         const added = this._mergeSquadRoster(payload.members);
         if (added.length > 0) {
           if (this.partner && this.metIds.has(this.partner.id)) {
             this.partner = null;
+            this.beacon = null;
             this._pendingPartnerSquad = [];
             this._setStatus('searching');
           }
@@ -1042,7 +1242,6 @@ export class DuoMatchmaker {
         if (state === 'SUBSCRIBED') {
           await ch.track({ id: this.myId, name: this.myName, squadSize: this.squadSize });
           this._broadcastMyState();
-          // Share current squad roster on join so late/3rd joiners stay synced
           if (this.squadMembers.size > 0) {
             ch.send({
               type: 'broadcast',
@@ -1062,47 +1261,75 @@ export class DuoMatchmaker {
     this.onMatched({
       roomId: this.roomId,
       mode: this.mode,
-      midpoint: this.midpoint,
+      beacon: this.beacon,
       partner: this.partner,
       squadSize: this.squadSize,
       targetNumber,
     });
   }
 
+  /**
+   * PRIVACY-SAFE STATE BROADCAST:
+   * Transmits ONLY coarse distance band to the PUBLIC Golden Beacon, general 8-point direction,
+   * and boolean arrival flag — NEVER exact player GPS coordinates or walking history!
+   */
   _broadcastMyState() {
     if (!this.room) return;
-    const hasGps = Boolean(this._mySnapshot.hasGps);
+    let distanceBand = 'ON THE WAY';
+    let direction = '';
+    let arrivedAtBeacon = false;
+
+    if (this.beacon && this._mySnapshot.hasGps) {
+      const distM = haversineDistance(this._mySnapshot, this.beacon);
+      distanceBand = formatCoarseDistanceBand(distM);
+      // General direction from beacon toward our approach sector (never exact coordinates!)
+      direction = bearingToGeneralDirection(bearingDeg(this.beacon, this._mySnapshot));
+      arrivedAtBeacon = distM <= BEACON_ARRIVAL_RADIUS_M;
+    }
+
     this.room.send({
       type: 'broadcast',
       event: 'duo_state',
       payload: {
         id: this.myId,
         name: this.myName,
-        lat: hasGps ? this._mySnapshot.lat : null,
-        lng: hasGps ? this._mySnapshot.lng : null,
-        hasGps,
-        heading: Math.round(this._mySnapshot.heading || 0),
+        distanceBand,
+        direction,
+        arrivedAtBeacon,
         steps: this._mySnapshot.steps || 0,
-        orbs: this._mySnapshot.orbs || 0,
-        totalOrbs: this._mySnapshot.totalOrbs || 0,
+        squadSize: this.squadSize,
       },
     });
   }
 
   _tickHeartbeat() {
+    const now = Date.now();
+
+    // Auto-expire unanswered mutual consent prompts after 35s
+    if (this.status === 'pending_consent' && this.pendingProposal) {
+      if (now > this.pendingProposal.expiresAt) {
+        this.declineBeaconProposal('expired');
+      }
+      return;
+    }
+
     if (this.status === 'searching') {
-      // Unblock expired invites & continuously scan so matchmaking never gets stuck!
       if (!this._hasActivePendingInvite()) {
         this._tryMatchFromLobby();
       }
       return;
     }
 
+    // Auto-expire active Golden Beacon sessions after 20 minutes so sharing never lingers!
+    if (this.status === 'matched' && this.beacon && this.beacon.expiresAt && now > this.beacon.expiresAt) {
+      this._onCurrentTargetLeft({ reason: 'expired' });
+      return;
+    }
+
     if (!this.room) return;
     this._broadcastMyState();
 
-    const now = Date.now();
-    if (this.status === 'matched' && this.partner && now - this.partner.lastSeen > 16000) {
+    if (this.status === 'matched' && this.partner && now - this.partner.lastSeen > 18000) {
       this._onCurrentTargetLeft({ reason: 'timeout' });
     }
   }
@@ -1110,6 +1337,7 @@ export class DuoMatchmaker {
   async _onCurrentTargetLeft({ reason = 'left' } = {}) {
     const prevName = this.partner ? this.partner.name : 'Explorer';
     this.partner = null;
+    this.beacon = null;
     this._pendingPartnerSquad = [];
     this._clearPendingInvite();
 
@@ -1130,20 +1358,19 @@ export class DuoMatchmaker {
 
   _setStatus(next) {
     this.status = next;
-    this.onStatusChange(next, this.partner, this.mode, this.squadSize);
+    this.onStatusChange(next, this.partner, this.beacon, this.squadSize);
   }
 }
 
 /**
  * Lightweight live presence counter for the title screen.
- * Tracks with status: 'lobby' (and NO GPS coordinates!) so browsing players are counted live
- * without ever being matched into active AR walks.
+ * Tracks with status: 'lobby' and ZERO GPS coordinates.
  */
 export function observeLiveBiboCount(onUpdate) {
   let active = true;
   let client = null;
   let channel = null;
-  const viewerId = `v-${makePlayerId()}`;
+  const viewerId = `v-${makeEphemeralId()}`;
 
   const computeAndEmit = () => {
     if (!active || !channel) return;
@@ -1156,7 +1383,7 @@ export function observeLiveBiboCount(onUpdate) {
       const latest = entries[entries.length - 1];
       const pid = (latest && latest.id) || key;
       uniqueIds.add(pid);
-      if (latest && (latest.status === 'searching' || latest.status === 'matched')) {
+      if (latest && (latest.status === 'searching' || latest.status === 'matched' || latest.status === 'pending_consent')) {
         walkingCount += 1;
       }
     }
@@ -1165,7 +1392,7 @@ export function observeLiveBiboCount(onUpdate) {
     try {
       onUpdate({ liveCount, walkingCount });
     } catch {
-      // ignore listener errors
+      // ignore
     }
   };
 
@@ -1174,15 +1401,11 @@ export function observeLiveBiboCount(onUpdate) {
       const createClient = await loadCreateClient();
       if (!active) return;
       client = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
-        realtime: {
-          params: { eventsPerSecond: 4 },
-        },
+        realtime: { params: { eventsPerSecond: 4 } },
       });
 
       channel = client.channel(LOBBY_CHANNEL, {
-        config: {
-          presence: { key: viewerId },
-        },
+        config: { presence: { key: viewerId } },
       });
 
       channel.on('presence', { event: 'sync' }, computeAndEmit);
@@ -1193,13 +1416,9 @@ export function observeLiveBiboCount(onUpdate) {
         if (!active) return;
         if (state === 'SUBSCRIBED') {
           try {
-            await channel.track({
-              id: viewerId,
-              status: 'lobby',
-              ts: Date.now(),
-            });
+            await channel.track({ id: viewerId, status: 'lobby', ts: Date.now() });
           } catch {
-            // ignore transient track errors
+            // ignore
           }
           computeAndEmit();
         }
