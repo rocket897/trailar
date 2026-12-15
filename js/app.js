@@ -20,7 +20,7 @@ import {
   searchPlace,
   SOLO_CHAPTERS,
 } from './geo.js?v=56';
-import { SensorController } from './sensors.js?v=48';
+import { SensorController } from './sensors.js?v=61';
 import { ARRenderer } from './ar-renderer.js?v=58';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
 import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=48';
@@ -64,7 +64,7 @@ import {
 } from './easter-eggs.js?v=49';
 
 const COLLECT_RADIUS_METERS = 11; // Geofence radius to collect an orb/waypoint
-const OFF_ROUTE_THRESHOLD_METERS = 28; // Auto-reroute distance in walking-route mode
+const OFF_ROUTE_THRESHOLD_METERS = 35; // Auto-reroute distance in walking-route mode
 const AUTO_REROUTE_COOLDOWN_MS = 12000;
 
 function isMobileDevice() {
@@ -127,10 +127,15 @@ class TrailApp {
     this.rawCheckpoints = []; // User-selected destination or custom checkpoints
     this.waypoints = []; // Densified AR breadcrumbs
     this.activeIndex = 0; // Next uncollected waypoint index
+    this._collectedOrbOffset = 0; // Preserved orb count across mid-trail reroutes
     this.obstacles = []; // User-flagged blocked spots
     this.isRouting = false;
     this._routeVersion = 0; // Cancels stale in-flight routes if cleared/changed mid-fetch
     this.lastAutoRerouteAt = 0;
+    this._offRouteStreak = 0;
+    this._lastOffRouteCheckAt = 0;
+    this._pendingRouteRetry = null;
+    this._routeRetryTimer = null;
     this.victoryShown = false;
     this.isAutoStarterQuest = false;
     this.reanchoredStarterToGps = false;
@@ -574,6 +579,11 @@ class TrailApp {
     this.dom.btnClearTrail.addEventListener('click', () => {
       this.clearTrail();
       this.setDestModalOpen(false);
+    });
+
+    // Automatically retry any failed walking route as soon as internet reconnects
+    window.addEventListener('online', () => {
+      this._retryPendingRoute({ immediate: true });
     });
 
     this.dom.btnShareTrail.addEventListener('click', async () => {
@@ -1539,6 +1549,8 @@ class TrailApp {
       this.rawCheckpoints = [{ lat: beacon.lat, lng: beacon.lng, label: beacon.name, isMilestone: true }];
       this.waypoints = [{ lat: beacon.lat, lng: beacon.lng, label: beacon.name, isMilestone: true }];
       this.activeIndex = 0;
+      this._collectedOrbOffset = 0;
+      this._clearPendingRouteRetry();
       this.victoryShown = false;
       this.questStartSteps = this.sensors.steps;
       this.ar.resetTrailBuddy();
@@ -1908,19 +1920,76 @@ class TrailApp {
   }
 
   async _setDestination(point) {
+    this._clearPendingRouteRetry();
     this.plannerMode = 'route';
     this.isAutoStarterQuest = false;
     this.rawCheckpoints = [{ ...point, label: point.label || 'Destination', isMilestone: true }];
     this.obstacles = [];
+    this._collectedOrbOffset = 0;
+    this._offRouteStreak = 0;
     this.questStartSteps = this.sensors.steps;
-    await this._rebuildTrail();
+    await this._rebuildTrail({ preserveExistingOnError: this.waypoints.length > 0, preserveProgress: false });
   }
 
-  async _rebuildTrail() {
+  _clearPendingRouteRetry() {
+    this._pendingRouteRetry = null;
+    if (this._routeRetryTimer) {
+      clearTimeout(this._routeRetryTimer);
+      this._routeRetryTimer = null;
+    }
+  }
+
+  _scheduleRouteRetry({ preserveExistingOnError = true, preserveProgress = false } = {}) {
+    if (this.plannerMode !== 'route' || this.rawCheckpoints.length === 0) return;
+    const prevAttempts = this._pendingRouteRetry ? this._pendingRouteRetry.attempts : 0;
+    const attempts = prevAttempts + 1;
+    const delaysMs = [6000, 12000, 20000, 30000];
+    const delayMs = delaysMs[Math.min(attempts - 1, delaysMs.length - 1)];
+
+    this._pendingRouteRetry = {
+      preserveExistingOnError,
+      preserveProgress,
+      attempts,
+      routeVersion: this._routeVersion,
+    };
+    if (this._routeRetryTimer) {
+      clearTimeout(this._routeRetryTimer);
+    }
+    this._routeRetryTimer = setTimeout(() => {
+      this._routeRetryTimer = null;
+      this._retryPendingRoute();
+    }, delayMs);
+  }
+
+  async _retryPendingRoute({ immediate = false } = {}) {
+    const pending = this._pendingRouteRetry;
+    if (!pending || this.isRouting) return;
+    if (pending.routeVersion !== this._routeVersion || this.rawCheckpoints.length === 0) {
+      this._clearPendingRouteRetry();
+      return;
+    }
+    if (immediate && this._routeRetryTimer) {
+      clearTimeout(this._routeRetryTimer);
+      this._routeRetryTimer = null;
+    }
+    await this._rebuildTrail({
+      preserveExistingOnError: pending.preserveExistingOnError,
+      preserveProgress: pending.preserveProgress,
+      isRetry: true,
+    });
+  }
+
+  async _rebuildTrail({
+    preserveExistingOnError = false,
+    preserveProgress = false,
+    isRetry = false,
+  } = {}) {
     const routeVer = ++this._routeVersion;
     if (this.rawCheckpoints.length === 0) {
+      this._clearPendingRouteRetry();
       this.waypoints = [];
       this.activeIndex = 0;
+      this._collectedOrbOffset = 0;
       return;
     }
 
@@ -1942,14 +2011,24 @@ class TrailApp {
         }
 
         if (!result.ok || !result.coordinates || result.coordinates.length === 0) {
-          // Clear stale previous waypoints so we NEVER show misleading directions to an old destination!
-          this.rawCheckpoints = [];
-          this.waypoints = [];
-          this.activeIndex = 0;
-          this.ar.resetTrailBuddy();
-          this.showToast('Walking route unavailable right now — check signal & try again.');
+          // NEVER delete an active trail or hide Bibo when routing fails — keep progress & auto-retry!
+          this._scheduleRouteRetry({
+            preserveExistingOnError: preserveExistingOnError || this.waypoints.length > 0,
+            preserveProgress,
+          });
+          if (!isRetry) {
+            this.showToast(
+              this.waypoints.length > 0
+                ? 'Connection dropped — keeping your trail & retrying route…'
+                : 'Walking route offline — will auto-retry when signal returns.'
+            );
+          }
           return;
         }
+
+        // Route succeeded — cancel any retry timer and preserve collected orb progress on reroute!
+        this._clearPendingRouteRetry();
+        this._offRouteStreak = 0;
 
         // Densify walking route into ~18m AR orbs
         const dense = densifyRoute(result.coordinates, 18);
@@ -1960,14 +2039,30 @@ class TrailApp {
           dense[dense.length - 1].label = lastLabel;
           dense[dense.length - 1].isMilestone = true;
         }
+        if (preserveProgress && this.activeIndex > 0) {
+          this._collectedOrbOffset += this.activeIndex;
+        } else if (!preserveProgress) {
+          this._collectedOrbOffset = 0;
+        }
         this.waypoints = dense;
       } else {
+        this._clearPendingRouteRetry();
+        this._collectedOrbOffset = 0;
         this.waypoints = densifyRoute(checkpointsSnapshot, 22);
       }
 
       this.activeIndex = 0;
-      this.ar.resetTrailBuddy();
-      this.showToast(`${this.waypoints.length} orbs ahead`);
+      if (!preserveProgress) {
+        this.ar.resetTrailBuddy();
+      }
+      const totalOrbs = this._collectedOrbOffset + this.waypoints.length;
+      this.showToast(
+        isRetry
+          ? `Route restored — ${this.waypoints.length} orbs ahead!`
+          : preserveProgress
+            ? `Route updated — ${this.waypoints.length} orbs left (${this._collectedOrbOffset}/${totalOrbs})`
+            : `${this.waypoints.length} orbs ahead`
+      );
     } finally {
       if (routeVer === this._routeVersion) {
         this.isRouting = false;
@@ -1976,11 +2071,14 @@ class TrailApp {
   }
 
   spawnDemoTrail({ auto = false, silent = false } = {}) {
+    this._clearPendingRouteRetry();
     this._routeVersion += 1;
     this.isRouting = false;
     this.plannerMode = 'custom';
     this.isAutoStarterQuest = auto;
     this.obstacles = [];
+    this._collectedOrbOffset = 0;
+    this._offRouteStreak = 0;
     const chapter = SOLO_CHAPTERS[this._soloChapterIdx % SOLO_CHAPTERS.length];
     this._activeChapterName = chapter.name;
     const faceHeading =
@@ -2002,12 +2100,15 @@ class TrailApp {
   }
 
   clearTrail() {
+    this._clearPendingRouteRetry();
     this._routeVersion += 1;
     this.isRouting = false;
     this.rawCheckpoints = [];
     this.waypoints = [];
     this.obstacles = [];
     this.activeIndex = 0;
+    this._collectedOrbOffset = 0;
+    this._offRouteStreak = 0;
     this.victoryShown = false;
     this.isAutoStarterQuest = false;
     this.ar.clearDuoMeetup();
@@ -2106,6 +2207,9 @@ class TrailApp {
         dense[dense.length - 1].label = dest.label || 'Destination';
         dense[dense.length - 1].isMilestone = true;
       }
+      if (this.activeIndex > 0) {
+        this._collectedOrbOffset += this.activeIndex;
+      }
       this.waypoints = dense;
       this.activeIndex = 0;
       this.showToast('Detour ready');
@@ -2123,18 +2227,41 @@ class TrailApp {
       this.waypoints.length < 2 ||
       this.activeIndex >= this.waypoints.length
     ) {
+      this._offRouteStreak = 0;
       return;
     }
+    // Never auto-reroute on stale/dropped GPS or coarse cell-tower fixes!
+    if (
+      !this.sensors.hasRealGps ||
+      (this.sensors.gpsAccuracy !== null && this.sensors.gpsAccuracy > 30)
+    ) {
+      this._offRouteStreak = 0;
+      return;
+    }
+
     const now = Date.now();
     if (now - this.lastAutoRerouteAt < AUTO_REROUTE_COOLDOWN_MS) return;
+    if (now - this._lastOffRouteCheckAt < 1500) return;
+    this._lastOffRouteCheckAt = now;
 
-    const remaining = this.waypoints.slice(this.activeIndex);
-    const offDist = distanceToPolyline(pos, remaining);
+    // Include the previous waypoint (activeIndex - 1) so the segment the player is CURRENTLY
+    // walking along (prev orb -> next orb) is NEVER falsely treated as off-route!
+    const startIdx = Math.max(0, this.activeIndex - 1);
+    const activeSegment = this.waypoints.slice(startIdx);
+    const offDist = distanceToPolyline(pos, activeSegment);
+
     if (offDist > OFF_ROUTE_THRESHOLD_METERS) {
-      this.lastAutoRerouteAt = now;
-      playRerouteChime();
-      this.showToast('Off-trail detected — recalculating walking route…');
-      await this._rebuildTrail();
+      this._offRouteStreak += 1;
+      // Require 2 consecutive off-route readings so a single GPS jitter spike never reroutes
+      if (this._offRouteStreak >= 2) {
+        this._offRouteStreak = 0;
+        this.lastAutoRerouteAt = now;
+        playRerouteChime();
+        this.showToast('Off-trail detected — recalculating walking route…');
+        await this._rebuildTrail({ preserveExistingOnError: true, preserveProgress: true });
+      }
+    } else {
+      this._offRouteStreak = 0;
     }
   }
 
@@ -2233,8 +2360,8 @@ class TrailApp {
     }
 
     if (this.waypoints.length === 0) {
-      this.dom.cueIcon.textContent = '◆';
-      this.dom.cueTitle.textContent = 'TAP TRAIL';
+      this.dom.cueIcon.textContent = this._pendingRouteRetry ? '↻' : '◆';
+      this.dom.cueTitle.textContent = this._pendingRouteRetry ? 'RETRYING ROUTE…' : 'TAP TRAIL';
       this.dom.nextDist.textContent = '';
       this.dom.progressFill.style.width = '0%';
       this.dom.orbCount.textContent = '0/0';
@@ -2243,11 +2370,12 @@ class TrailApp {
     }
 
     if (this.activeIndex >= this.waypoints.length) {
+      const totalCollected = this._collectedOrbOffset + this.waypoints.length;
       this.dom.cueIcon.textContent = '★';
       this.dom.cueTitle.textContent = 'CLEARED';
       this.dom.nextDist.textContent = '0 m';
       this.dom.progressFill.style.width = '100%';
-      this.dom.orbCount.textContent = `${this.waypoints.length}/${this.waypoints.length}`;
+      this.dom.orbCount.textContent = `${totalCollected}/${totalCollected}`;
       this.dom.offscreenCue.classList.add('hidden');
       return;
     }
@@ -2314,7 +2442,7 @@ class TrailApp {
             if (!this.victoryShown) {
               this._showVictoryCard({
                 isDuo: false,
-                orbs: this.waypoints.length,
+                orbs: this._collectedOrbOffset + this.waypoints.length,
                 label: nextWp.label || '',
                 chapterName: clearedChapter,
                 nextChapterName: nextChapter,
@@ -2345,17 +2473,22 @@ class TrailApp {
     const relAngle = angleDeltaDeg(heading, targetBearing);
     const cue = getTurnCue(relAngle);
 
-    this.dom.cueIcon.textContent = this.sensors.hasRealGps ? cue.icon : '📡';
+    const hasAnchorPos = this.sensors.hasRealGps || this.sensors.hasLastKnownPos;
+    this.dom.cueIcon.textContent = hasAnchorPos ? cue.icon : '📡';
     this.dom.cueTitle.textContent = this.sensors.hasRealGps
       ? cue.label
       : this.sensors.gpsPermissionRevoked
         ? 'ENABLE GPS'
-        : 'WAITING FOR GPS';
-    this.dom.nextDist.textContent = this.sensors.hasRealGps ? formatDistance(dNext) : '—';
+        : this.sensors.hasLastKnownPos
+          ? 'GPS RECONNECTING'
+          : 'WAITING FOR GPS';
+    this.dom.nextDist.textContent = hasAnchorPos ? formatDistance(dNext) : '—';
 
-    const pct = Math.round((this.activeIndex / this.waypoints.length) * 100);
+    const collectedTotal = this._collectedOrbOffset + this.activeIndex;
+    const trailTotal = this._collectedOrbOffset + this.waypoints.length;
+    const pct = Math.round((collectedTotal / Math.max(1, trailTotal)) * 100);
     this.dom.progressFill.style.width = `${pct}%`;
-    this.dom.orbCount.textContent = `${this.activeIndex}/${this.waypoints.length}`;
+    this.dom.orbCount.textContent = `${collectedTotal}/${trailTotal}`;
 
     // Edge-of-screen turn cue when next orb is off-screen
     if (Math.abs(relAngle) > 36) {

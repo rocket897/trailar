@@ -23,6 +23,7 @@ export class SensorController {
 
     // Live sensor state
     this.livePos = null;
+    this.lastKnownPos = null;
     this.lastValidGpsAt = 0;
     this.gpsPermissionRevoked = false;
     this.gpsAccuracy = null;
@@ -67,7 +68,11 @@ export class SensorController {
 
   get position() {
     if (this.mode === 'sim') return this.simPos;
-    return this.livePos || this.simPos;
+    return this.livePos || this.lastKnownPos || this.simPos;
+  }
+
+  get hasLastKnownPos() {
+    return Boolean(this.livePos || this.lastKnownPos);
   }
 
   get isMovementSuspicious() {
@@ -86,11 +91,22 @@ export class SensorController {
   }
 
   _invalidateLiveGps(statusText, { revoked = false } = {}) {
+    // Preserve the most recent valid GPS position across temporary signal drops
+    // so the player, Bibo, and trail never snap back to the starting location!
+    if (this.livePos && !revoked) {
+      this.lastKnownPos = { ...this.livePos };
+      this.simPos = {
+        lat: this.livePos.lat,
+        lng: this.livePos.lng,
+        accuracy: this.livePos.accuracy || 6,
+      };
+    }
     this.livePos = null;
     this.lastValidGpsAt = 0;
     this.gpsAccuracy = null;
     this._gpsStepAnchor = null;
     if (revoked) {
+      this.lastKnownPos = null;
       this.gpsPermissionRevoked = true;
       if (this.gpsWatchId !== null && 'geolocation' in navigator) {
         navigator.geolocation.clearWatch(this.gpsWatchId);
@@ -233,6 +249,7 @@ export class SensorController {
 
         if (!this.livePos) {
           this.livePos = { lat: latitude, lng: longitude, accuracy: acc };
+          this.lastKnownPos = { ...this.livePos };
           this.simPos = { lat: latitude, lng: longitude, accuracy: 4 };
           this._gpsStepAnchor = { lat: latitude, lng: longitude };
         } else {
@@ -243,6 +260,8 @@ export class SensorController {
             lng: this.livePos.lng + (longitude - this.livePos.lng) * alpha,
             accuracy: acc,
           };
+          this.lastKnownPos = { ...this.livePos };
+          this.simPos = { lat: this.livePos.lat, lng: this.livePos.lng, accuracy: acc };
 
           // Anchored GPS step fallback when motion sensor isn't firing steps
           if (!this._gpsStepAnchor) {
@@ -276,7 +295,12 @@ export class SensorController {
           // Permission revoked/denied -> immediately invalidate livePos & stop claiming real GPS!
           this._invalidateLiveGps('GPS permission denied', { revoked: true });
         } else {
-          this._invalidateLiveGps('GPS unavailable', { revoked: false });
+          this._invalidateLiveGps(
+            this.lastKnownPos || this.livePos
+              ? 'GPS reconnecting (holding position)'
+              : 'GPS unavailable',
+            { revoked: false }
+          );
         }
       },
       {
