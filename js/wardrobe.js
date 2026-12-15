@@ -25,6 +25,17 @@ export const CATALOG = [
     accentHex: '#f4b400',
   },
   {
+    id: 'skin-courier',
+    slot: 'skin',
+    name: 'Trail Courier',
+    desc: 'Winged postman cap, heart-sealed trail satchel & 8-frame walk/wave/cheer! Share bibo.run to unlock.',
+    reqType: 'shares',
+    reqAmount: 1,
+    tint: '#ffffff',
+    bodyHex: '#ff4d1a',
+    accentHex: '#2155cd',
+  },
+  {
     id: 'skin-matcha',
     slot: 'skin',
     name: 'Matcha Samurai',
@@ -173,6 +184,7 @@ const DEFAULT_PROFILE = {
     duos: 0,
     boops: 0,
     quests: 0,
+    shares: 0,
   },
   daily: {
     date: '',
@@ -220,6 +232,7 @@ export function loadProfile() {
         duos: Math.max(0, Number(parsed.stats?.duos) || 0),
         boops: Math.max(0, Number(parsed.stats?.boops) || 0),
         quests: Math.max(0, Number(parsed.stats?.quests) || 0),
+        shares: Math.max(0, Number(parsed.stats?.shares) || 0),
       },
       daily: rawDaily
         ? {
@@ -259,6 +272,7 @@ export function addProgress({
   duos = 0,
   boops = 0,
   quests = 0,
+  shares = 0,
   countOrbsTowardDaily = true,
 } = {}) {
   const p = loadProfile();
@@ -274,6 +288,7 @@ export function addProgress({
   if (duos > 0) { p.stats.duos += duos; changed = true; }
   if (boops > 0) { p.stats.boops += boops; p.daily.boops += boops; changed = true; }
   if (quests > 0) { p.stats.quests += quests; p.daily.quests += quests; changed = true; }
+  if (shares > 0) { p.stats.shares += shares; changed = true; }
   if (changed) saveProfile(p);
   return p;
 }
@@ -328,6 +343,7 @@ export function getProgressForItem(profile, item) {
     duos: item.reqAmount === 1 ? 'DUO' : 'DUOS',
     boops: 'BOOPS',
     quests: item.reqAmount === 1 ? 'QUEST' : 'QUESTS',
+    shares: item.reqAmount === 1 ? 'SHARE' : 'SHARES',
   };
   const current = profile.stats[item.reqType] || 0;
   const target = item.reqAmount;
@@ -411,6 +427,7 @@ const MARKET_SHEETS = {
 // 8-frame layout: [walk1, walk2, walk3, walk4] / [idle1, idle2, cheer1, cheer2]
 const ANIMATED_SHEETS = {
   'skin-blaze': { url: './assets/art/bibo-sprites.jpg?v=25', key: 'green', cols: 2, rows: 2 },
+  'skin-courier': { url: './assets/market/skin-courier-sprites.jpg?v=49', key: 'magenta', cols: 4, rows: 2 },
   'skin-matcha': { url: './assets/market/skin-matcha-sprites.jpg?v=33', key: 'magenta', cols: 2, rows: 2 },
   'skin-gold': { url: './assets/market/skin-gold-sprites.jpg?v=33', key: 'magenta', cols: 2, rows: 2 },
   'skin-sakura': { url: './assets/market/skin-sakura-sprites.jpg?v=33', key: 'magenta', cols: 2, rows: 2 },

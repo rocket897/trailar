@@ -557,14 +557,14 @@
       getProgressForItem,
       loadMarketArtwork,
       loadProfile,
-    } from './js/wardrobe.js?v=46';
+    } from './js/wardrobe.js?v=49';
     import {
       playBreadcrumbChime,
       playMascotBoop,
       playVictoryFanfare,
       unlockAudio,
     } from './js/sound.js?v=38';
-    import { discoverEgg, initGlobalEasterEggs } from './js/easter-eggs.js?v=46';
+    import { discoverEgg, initGlobalEasterEggs } from './js/easter-eggs.js?v=49';
 
     const fittingHero = document.querySelector('.fitting-hero');
     const previewCanvas = document.getElementById('bibo-preview');
@@ -884,6 +884,73 @@
             renderHeaderStats();
             renderGrid();
             showToast(`Claimed ${item.name}! Bibo is wearing it now!`);
+          });
+        } else if (item.reqType === 'shares') {
+          btn.className = 'action-btn claim';
+          btn.textContent = '📤 SHARE BIBO TO UNLOCK!';
+          btn.addEventListener('click', async (e) => {
+            unlockAudio();
+            const shareUrl = 'https://bibo.run';
+            const shareData = {
+              title: 'bibo.run — Step outside. Follow Bibo.',
+              text: 'Step outside and follow Bibo in AR with me!',
+              url: shareUrl,
+            };
+            let shared = false;
+            if (navigator.share) {
+              try {
+                await navigator.share(shareData);
+                shared = true;
+              } catch (err) {
+                if (err && err.name === 'AbortError') {
+                  showToast('Share canceled — share bibo.run with a friend to unlock!');
+                  return;
+                }
+              }
+            }
+            if (!shared) {
+              try {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                  await navigator.clipboard.writeText(`${shareData.text} ${shareUrl}`);
+                  shared = true;
+                }
+              } catch {
+                shared = false;
+              }
+              if (!shared) {
+                const tmp = document.createElement('textarea');
+                tmp.value = `${shareData.text} ${shareUrl}`;
+                tmp.setAttribute('readonly', '');
+                tmp.style.position = 'fixed';
+                tmp.style.opacity = '0';
+                document.body.appendChild(tmp);
+                tmp.select();
+                try {
+                  shared = document.execCommand('copy');
+                } catch {
+                  shared = false;
+                }
+                tmp.remove();
+              }
+            }
+            if (!shared) {
+              showToast('Could not open share sheet — copy https://bibo.run to share!');
+              return;
+            }
+            addProgress({ shares: 1 });
+            const res = claimItem(item.id);
+            profile = res.profile;
+            if (!res.ok) {
+              showToast('Shared! Could not save unlock — check browser storage.');
+              return;
+            }
+            playVictoryFanfare();
+            burstConfetti(e.clientX, e.clientY);
+            previewOverride = null;
+            miniLbl.textContent = 'LIVE BIBO ↑';
+            renderHeaderStats();
+            renderGrid();
+            showToast(`Shared bibo.run! Unlocked & equipped ${item.name}!`);
           });
         } else {
           btn.className = 'action-btn locked';

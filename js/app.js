@@ -21,7 +21,7 @@ import {
   SOLO_CHAPTERS,
 } from './geo.js?v=48';
 import { SensorController } from './sensors.js?v=48';
-import { ARRenderer } from './ar-renderer.js?v=48';
+import { ARRenderer } from './ar-renderer.js?v=49';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
 import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=48';
 import {
@@ -39,7 +39,7 @@ import {
   getNanoBananaSprite,
   loadMarketArtwork,
   loadProfile,
-} from './wardrobe.js?v=46';
+} from './wardrobe.js?v=49';
 import {
   playBeaconChord,
   playBreadcrumbChime,
@@ -56,7 +56,7 @@ import {
   launchBiboParade,
   markBeaconClaimedToday,
   openSecretFieldTape,
-} from './easter-eggs.js?v=46';
+} from './easter-eggs.js?v=49';
 
 const COLLECT_RADIUS_METERS = 11; // Geofence radius to collect an orb/waypoint
 const OFF_ROUTE_THRESHOLD_METERS = 28; // Auto-reroute distance in walking-route mode
@@ -322,6 +322,10 @@ class TrailApp {
       }
       copyBtn.textContent = copied ? 'COPIED!' : 'BIBO.RUN';
       copyBtn.classList.toggle('copied', copied);
+      if (copied) {
+        addProgress({ shares: 1 });
+        this._refreshMarketBadge();
+      }
       clearTimeout(resetTimer);
       resetTimer = setTimeout(() => {
         copyBtn.textContent = 'COPY LINK';
@@ -584,10 +588,38 @@ class TrailApp {
       const hash = encodeTrailToHash(this.plannerMode, this.rawCheckpoints);
       const url = `${window.location.origin}${window.location.pathname}${hash}`;
       window.history.replaceState(null, '', hash);
-      try {
-        await navigator.clipboard.writeText(url);
-        this.showToast('Trail link copied to clipboard!');
-      } catch {
+      let shared = false;
+      if (navigator.share) {
+        try {
+          await navigator.share({
+            title: 'bibo.run — Walk this Bibo trail!',
+            text: 'Follow Bibo with me on this outdoor AR trail!',
+            url,
+          });
+          shared = true;
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+        }
+      }
+      if (!shared) {
+        try {
+          await navigator.clipboard.writeText(url);
+          shared = true;
+        } catch {
+          shared = false;
+        }
+      }
+      if (shared) {
+        const beforeClaimable = countClaimable(loadProfile());
+        addProgress({ shares: 1 });
+        this._refreshMarketBadge();
+        const afterClaimable = countClaimable(loadProfile());
+        this.showToast(
+          afterClaimable > beforeClaimable
+            ? 'Trail shared! Unlocked Trail Courier Bibo in Market!'
+            : 'Trail link shared!'
+        );
+      } else {
         this.showToast('Trail link saved to URL bar — copy & share!');
       }
     });

@@ -15,7 +15,7 @@ import {
   getNanoBananaSprite,
   loadMarketArtwork,
   loadProfile,
-} from './wardrobe.js?v=46';
+} from './wardrobe.js?v=49';
 import { initPWA } from './pwa.js?v=46';
 
 const EGG_STORAGE_KEY = 'bibo_easter_eggs_v1';
@@ -585,11 +585,11 @@ export function launchBiboParade() {
   const lineup = [
     profile.equipped.skin || 'skin-blaze',
     'pet-duck',
-    'skin-gold',
+    'skin-courier',
     'pet-shiba',
-    'skin-matcha',
+    'skin-gold',
     'pet-kitsune',
-    'skin-sakura',
+    'skin-matcha',
     'pet-tanuki',
   ];
 

@@ -13,7 +13,7 @@ import {
   getItemById,
   loadMarketArtwork,
   loadProfile,
-} from './wardrobe.js?v=46';
+} from './wardrobe.js?v=49';
 
 const DEG2RAD = Math.PI / 180;
 const EYE_HEIGHT = 1.65; // meters
@@ -1029,7 +1029,7 @@ export class ARRenderer {
       const p = this.spriteSets.partner;
       return { walk: [p.walkA, p.walkB], idle: [p.wait], cheer: [p.cheer] };
     }
-    const skinOrder = ['skin-matcha', 'skin-gold', 'skin-sakura', 'skin-manga'];
+    const skinOrder = ['skin-courier', 'skin-matcha', 'skin-gold', 'skin-sakura', 'skin-manga'];
     const skinId = skinOrder[(slotIdx - 1) % skinOrder.length];
     const animSet = getAnimatedSpriteSet(skinId);
     if (animSet) {
