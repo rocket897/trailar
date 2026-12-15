@@ -15,27 +15,25 @@ function randomId() {
   return Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 }
 
-function drawCoverVideo(ctx, video, outW, outH) {
-  const vw = video.videoWidth || 0;
-  const vh = video.videoHeight || 0;
-  if (!vw || !vh) return false;
+function drawCoverSource(ctx, source, sw0, sh0, outW, outH) {
+  if (!sw0 || !sh0) return false;
 
   const targetRatio = outW / outH;
-  const videoRatio = vw / vh;
+  const srcRatio = sw0 / sh0;
   let sx = 0;
   let sy = 0;
-  let sw = vw;
-  let sh = vh;
+  let sw = sw0;
+  let sh = sh0;
 
-  if (videoRatio > targetRatio) {
-    sw = vh * targetRatio;
-    sx = (vw - sw) / 2;
+  if (srcRatio > targetRatio) {
+    sw = sh0 * targetRatio;
+    sx = (sw0 - sw) / 2;
   } else {
-    sh = vw / targetRatio;
-    sy = (vh - sh) / 2;
+    sh = sw0 / targetRatio;
+    sy = (sh0 - sh) / 2;
   }
 
-  ctx.drawImage(video, sx, sy, sw, sh, 0, 0, outW, outH);
+  ctx.drawImage(source, sx, sy, sw, sh, 0, 0, outW, outH);
   return true;
 }
 
@@ -113,24 +111,47 @@ export async function captureCompressedSnapshot({
   const ctx = out.getContext('2d');
   if (!ctx) throw new Error('Canvas 2D unavailable');
 
-  // 1) Camera feed (or sunlit simulator backdrop if no camera stream)
-  const drewCamera =
-    video && video.readyState >= 2 && video.videoWidth > 0
-      ? drawCoverVideo(ctx, video, outW, outH)
-      : false;
+  // 1) Capture WebXR camera + 3D AR layers via render-target (works in WebXR AND standard mode!)
+  let layers = null;
+  if (arRenderer && typeof arRenderer.captureFrameLayers === 'function') {
+    try {
+      layers = await arRenderer.captureFrameLayers(outW, outH);
+    } catch {
+      layers = null;
+    }
+  }
+
+  // 2) Background: WebXR ARCore camera -> standard <video> camera -> sunlit fallback sky
+  let drewCamera = false;
+  if (layers && layers.cameraCanvas && layers.cameraCanvas.width > 0) {
+    drewCamera = drawCoverSource(
+      ctx,
+      layers.cameraCanvas,
+      layers.cameraCanvas.width,
+      layers.cameraCanvas.height,
+      outW,
+      outH
+    );
+  } else if (video && video.readyState >= 2 && video.videoWidth > 0) {
+    drewCamera = drawCoverSource(ctx, video, video.videoWidth, video.videoHeight, outW, outH);
+  }
   if (!drewCamera) {
     drawFallbackSky(ctx, outW, outH);
   }
 
-  // 2) Synchronous AR WebGL render + composite on top of camera frame
-  if (arRenderer && typeof arRenderer.renderNow === 'function') {
-    arRenderer.renderNow();
-  }
-  if (arCanvas && arCanvas.width > 0 && arCanvas.height > 0) {
-    try {
-      ctx.drawImage(arCanvas, 0, 0, outW, outH);
-    } catch {
-      // Ignore tainted or WebXR-owned buffer
+  // 3) 3D AR Bibo + orbs + trail overlay composited cleanly over camera frame
+  if (layers && layers.arCanvas && layers.arCanvas.width > 0) {
+    ctx.drawImage(layers.arCanvas, 0, 0, outW, outH);
+  } else {
+    if (arRenderer && typeof arRenderer.renderNow === 'function') {
+      arRenderer.renderNow();
+    }
+    if (arCanvas && arCanvas.width > 0 && arCanvas.height > 0) {
+      try {
+        ctx.drawImage(arCanvas, 0, 0, outW, outH);
+      } catch {
+        // Ignore tainted or WebXR-owned buffer
+      }
     }
   }
 

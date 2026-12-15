@@ -47,6 +47,9 @@ export class ARRenderer {
     this.xrRefSpace = null;
     this.xrViewerSpace = null;
     this.xrHitTestSource = null;
+    this.xrGlBinding = null;
+    this._pendingSnapRequest = null;
+    this._camBlitProg = null;
     this.xrGroundLocked = false;
     this.xrGroundY = -EYE_HEIGHT;
     this.xrNorthOffsetRad = null;
@@ -253,7 +256,7 @@ export class ARRenderer {
     if (!supported) return false;
 
     const sessionInit = {
-      optionalFeatures: ['hit-test', 'local-floor', 'dom-overlay'],
+      optionalFeatures: ['hit-test', 'local-floor', 'dom-overlay', 'camera-access'],
     };
     if (overlayRoot) {
       sessionInit.domOverlay = { root: overlayRoot };
@@ -278,6 +281,14 @@ export class ARRenderer {
 
       this.renderer.xr.setReferenceSpaceType('local');
       await this.renderer.xr.setSession(session);
+
+      try {
+        if (typeof XRWebGLBinding !== 'undefined') {
+          this.xrGlBinding = new XRWebGLBinding(session, this.renderer.getContext());
+        }
+      } catch {
+        this.xrGlBinding = null;
+      }
 
       this.xrRefSpace = this.renderer.xr.getReferenceSpace();
       try {
@@ -319,6 +330,12 @@ export class ARRenderer {
     this.xrRefSpace = null;
     this.xrViewerSpace = null;
     this.xrHitTestSource = null;
+    this.xrGlBinding = null;
+    if (this._pendingSnapRequest) {
+      const req = this._pendingSnapRequest;
+      this._pendingSnapRequest = null;
+      req.resolve({ cameraCanvas: null, arCanvas: null });
+    }
     this.xrGroundLocked = false;
     this.xrNorthOffsetRad = null;
     this.xrAnchorPos = null;
@@ -2257,6 +2274,23 @@ export class ARRenderer {
     this._updateParticles(dt, activePlayerPos, renderOriginPos);
 
     this.renderer.render(this.scene, this.camera);
+
+    if (isXR && this._pendingSnapRequest) {
+      const req = this._pendingSnapRequest;
+      this._pendingSnapRequest = null;
+      try {
+        const cameraCanvas = this._captureXRCameraCanvas(xrFrame);
+        const xrCam = this.renderer.xr.getCamera(this.camera);
+        const srcCam = xrCam && xrCam.cameras && xrCam.cameras[0] ? xrCam.cameras[0] : xrCam;
+        const arCanvas = this._captureSceneToCanvas(req.outW, req.outH, srcCam, {
+          transparent: Boolean(cameraCanvas),
+        });
+        req.resolve({ cameraCanvas, arCanvas });
+      } catch (err) {
+        console.warn('[ARRenderer] XR snapshot capture failed:', err);
+        req.resolve({ cameraCanvas: null, arCanvas: null });
+      }
+    }
   }
 
   _updateXRGroundLock(xrFrame, xrCamPos, dt) {
@@ -2666,6 +2700,227 @@ export class ARRenderer {
       this.renderer.render(this.scene, this.camera);
     } catch {
       // Ignore if context is unavailable
+    }
+  }
+
+  /**
+   * Captures the live 3D AR overlay (and live ARCore camera pixels when in WebXR)
+   * reliably on both WebXR Android Chrome and standard Camera+Canvas browsers.
+   */
+  captureFrameLayers(outW, outH) {
+    if (this.xrSession) {
+      return new Promise((resolve) => {
+        let done = false;
+        const finish = (res) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          resolve(res);
+        };
+        const timer = setTimeout(() => {
+          if (this._pendingSnapRequest && this._pendingSnapRequest.resolve === finish) {
+            this._pendingSnapRequest = null;
+          }
+          finish({ cameraCanvas: null, arCanvas: null });
+        }, 1200);
+        this._pendingSnapRequest = { outW, outH, resolve: finish };
+      });
+    }
+
+    const arCanvas = this._captureSceneToCanvas(outW, outH, this.camera, { transparent: true });
+    return Promise.resolve({ cameraCanvas: null, arCanvas });
+  }
+
+  _rgbaFlipYToCanvas(pixels, width, height) {
+    const c = document.createElement('canvas');
+    c.width = width;
+    c.height = height;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+    const img = ctx.createImageData(width, height);
+    const dst = img.data;
+    const rowBytes = width * 4;
+    for (let y = 0; y < height; y++) {
+      const srcOff = (height - 1 - y) * rowBytes;
+      const dstOff = y * rowBytes;
+      dst.set(pixels.subarray(srcOff, srcOff + rowBytes), dstOff);
+    }
+    ctx.putImageData(img, 0, 0);
+    return c;
+  }
+
+  _captureSceneToCanvas(outW, outH, srcCam, { transparent = true } = {}) {
+    const renderer = this.renderer;
+    const prevXrEnabled = renderer.xr.enabled;
+    const prevTarget = renderer.getRenderTarget();
+    const prevClearColor = new THREE.Color();
+    renderer.getClearColor(prevClearColor);
+    const prevClearAlpha = renderer.getClearAlpha();
+    const prevBackdropVisible = this.simBackdrop ? this.simBackdrop.visible : false;
+
+    const rt = new THREE.WebGLRenderTarget(outW, outH, {
+      format: THREE.RGBAFormat,
+      type: THREE.UnsignedByteType,
+      depthBuffer: true,
+    });
+
+    try {
+      renderer.xr.enabled = false;
+      if (this.simBackdrop) {
+        this.simBackdrop.visible = !transparent;
+      }
+
+      // Build an exact snapshot camera matching the live eye matrix & projection
+      const snapCam = new THREE.Camera();
+      snapCam.matrixAutoUpdate = false;
+      if (srcCam) {
+        srcCam.updateMatrixWorld(true);
+        snapCam.matrixWorld.copy(srcCam.matrixWorld);
+        snapCam.matrixWorldInverse.copy(srcCam.matrixWorldInverse);
+        snapCam.projectionMatrix.copy(srcCam.projectionMatrix);
+        if (srcCam.projectionMatrixInverse) {
+          snapCam.projectionMatrixInverse.copy(srcCam.projectionMatrixInverse);
+        }
+      }
+
+      renderer.setRenderTarget(rt);
+      renderer.setClearColor(0x000000, 0);
+      renderer.clear(true, true, true);
+      renderer.render(this.scene, snapCam);
+
+      const pixels = new Uint8Array(outW * outH * 4);
+      renderer.readRenderTargetPixels(rt, 0, 0, outW, outH, pixels);
+      return this._rgbaFlipYToCanvas(pixels, outW, outH);
+    } catch (err) {
+      console.warn('[ARRenderer] Scene capture failed:', err);
+      return null;
+    } finally {
+      renderer.setRenderTarget(prevTarget);
+      renderer.setClearColor(prevClearColor, prevClearAlpha);
+      if (this.simBackdrop) {
+        this.simBackdrop.visible = prevBackdropVisible;
+      }
+      renderer.xr.enabled = prevXrEnabled;
+      rt.dispose();
+    }
+  }
+
+  _ensureCamBlitProgram(gl) {
+    if (this._camBlitProg) return this._camBlitProg;
+    const vsSrc = `
+      attribute vec2 a_pos;
+      varying vec2 v_uv;
+      void main() {
+        v_uv = a_pos * 0.5 + 0.5;
+        gl_Position = vec4(a_pos, 0.0, 1.0);
+      }
+    `;
+    const fsSrc = `
+      precision mediump float;
+      uniform sampler2D u_tex;
+      varying vec2 v_uv;
+      void main() {
+        gl_FragColor = texture2D(u_tex, v_uv);
+      }
+    `;
+    const compile = (type, src) => {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      return sh;
+    };
+    const vs = compile(gl.VERTEX_SHADER, vsSrc);
+    const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+
+    const vbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]),
+      gl.STATIC_DRAW
+    );
+
+    this._camBlitProg = {
+      prog,
+      vbo,
+      aPos: gl.getAttribLocation(prog, 'a_pos'),
+      uTex: gl.getUniformLocation(prog, 'u_tex'),
+    };
+    return this._camBlitProg;
+  }
+
+  _captureXRCameraCanvas(xrFrame) {
+    if (!this.xrGlBinding || !this.xrRefSpace || !xrFrame) return null;
+    const pose = xrFrame.getViewerPose(this.xrRefSpace);
+    const view = pose && pose.views && pose.views[0];
+    if (!view || !view.camera) return null;
+
+    const camTex = this.xrGlBinding.getCameraImage(view.camera);
+    const cw = view.camera.width || 0;
+    const ch = view.camera.height || 0;
+    if (!camTex || !cw || !ch) return null;
+
+    const gl = this.renderer.getContext();
+    const prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+    const prevViewport = gl.getParameter(gl.VIEWPORT);
+
+    // 1) Fast path: attach camTex directly to a temp FBO and readPixels
+    const fbo = gl.createFramebuffer();
+    try {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, camTex, 0);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) {
+        const pixels = new Uint8Array(cw * ch * 4);
+        gl.readPixels(0, 0, cw, ch, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        return this._rgbaFlipYToCanvas(pixels, cw, ch);
+      }
+
+      // 2) Fallback for read-only/non-renderable camera textures: blit via shader into an RGBA8 texture
+      const dstTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, dstTex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, cw, ch, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, dstTex, 0);
+
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) {
+        const blit = this._ensureCamBlitProgram(gl);
+        gl.viewport(0, 0, cw, ch);
+        gl.disable(gl.DEPTH_TEST);
+        gl.disable(gl.BLEND);
+        gl.useProgram(blit.prog);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, camTex);
+        gl.uniform1i(blit.uTex, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, blit.vbo);
+        gl.enableVertexAttribArray(blit.aPos);
+        gl.vertexAttribPointer(blit.aPos, 2, gl.FLOAT, false, 0, 0);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+        const pixels = new Uint8Array(cw * ch * 4);
+        gl.readPixels(0, 0, cw, ch, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        gl.deleteTexture(dstTex);
+        return this._rgbaFlipYToCanvas(pixels, cw, ch);
+      }
+      gl.deleteTexture(dstTex);
+      return null;
+    } catch {
+      return null;
+    } finally {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
+      gl.deleteFramebuffer(fbo);
+      if (prevViewport) {
+        gl.viewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
+      }
+      this.renderer.resetState();
     }
   }
 }

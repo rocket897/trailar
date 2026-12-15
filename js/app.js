@@ -21,7 +21,7 @@ import {
   SOLO_CHAPTERS,
 } from './geo.js?v=48';
 import { SensorController } from './sensors.js?v=48';
-import { ARRenderer } from './ar-renderer.js?v=53';
+import { ARRenderer } from './ar-renderer.js?v=55';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
 import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=48';
 import {
@@ -52,7 +52,7 @@ import {
 import {
   captureCompressedSnapshot,
   uploadOptInSnapshot,
-} from './snapshot.js?v=52';
+} from './snapshot.js?v=55';
 import {
   discoverEgg,
   hasClaimedBeaconToday,
