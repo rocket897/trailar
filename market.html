@@ -484,6 +484,27 @@
       0% { transform: translate(-50%, -50%) scale(0.4) rotate(0deg); opacity: 1; }
       100% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(1) rotate(var(--rot)); opacity: 0; }
     }
+    .site-footer {
+      margin-top: 28px;
+      padding-top: 16px;
+      border-top: 2px dashed var(--paper-deep);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--ink-soft);
+    }
+    .site-footer a {
+      color: var(--ink);
+      text-decoration: underline;
+      text-decoration-thickness: 2px;
+      text-underline-offset: 3px;
+    }
+    .site-footer a:hover { color: var(--blaze); }
   </style>
 </head>
 <body>
@@ -532,6 +553,12 @@
 
     <div id="filter-row" class="filter-row" role="tablist" aria-label="Marketplace categories"></div>
     <main id="market-grid" class="grid"></main>
+
+    <footer class="site-footer">
+      <span>BIBO.RUN</span>
+      <span aria-hidden="true">·</span>
+      <span>Contact: <a href="mailto:hello@bibo.run">hello@bibo.run</a></span>
+    </footer>
   </div>
 
   <div id="mini-preview-dock" class="mini-preview-dock" role="button" aria-label="Scroll to top Fitting Room">

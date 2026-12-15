@@ -232,6 +232,27 @@
       cursor: pointer;
     }
     .read-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--ink); }
+    .site-footer {
+      margin-top: 28px;
+      padding-top: 16px;
+      border-top: 2px dashed var(--paper-deep);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--ink-soft);
+    }
+    .site-footer a {
+      color: var(--ink);
+      text-decoration: underline;
+      text-decoration-thickness: 2px;
+      text-underline-offset: 3px;
+    }
+    .site-footer a:hover { color: var(--blaze); }
   </style>
 </head>
 <body>
@@ -444,6 +465,12 @@
         </div>
       </article>
     </main>
+
+    <footer class="site-footer">
+      <span>BIBO.RUN</span>
+      <span aria-hidden="true">·</span>
+      <span>Contact: <a href="mailto:hello@bibo.run">hello@bibo.run</a></span>
+    </footer>
   </div>
 
   <script>

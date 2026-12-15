@@ -369,6 +369,27 @@
       border-radius: 12px;
       box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
     }
+    .site-footer {
+      margin-top: 28px;
+      padding-top: 16px;
+      border-top: 2px dashed var(--paper-deep);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--ink-soft);
+    }
+    .site-footer a {
+      color: var(--ink);
+      text-decoration: underline;
+      text-decoration-thickness: 2px;
+      text-underline-offset: 3px;
+    }
+    .site-footer a:hover { color: var(--blaze); }
   </style>
 </head>
 <body>
@@ -458,6 +479,12 @@
       </div>
       <a class="play-cta" href="./index.html">START RUN →</a>
     </section>
+
+    <footer class="site-footer">
+      <span>BIBO.RUN</span>
+      <span aria-hidden="true">·</span>
+      <span>Contact: <a href="mailto:hello@bibo.run">hello@bibo.run</a></span>
+    </footer>
   </div>
 
   <div id="lightbox" class="lightbox" role="dialog" aria-label="Zoomed manga page">
