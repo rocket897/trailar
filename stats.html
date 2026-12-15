@@ -1075,7 +1075,7 @@
       ctx.textBaseline = 'alphabetic';
       ctx.fillStyle = '#ff4d1a';
       ctx.font = '700 20px "Space Mono", ui-monospace, monospace';
-      ctx.fillText('OUTDOOR AR EXPLORER', metaX, y + 58);
+      ctx.fillText('BIBO.RUN EXPLORER', metaX, y + 58);
 
       ctx.fillStyle = '#141914';
       ctx.font = '800 50px "Bricolage Grotesque", -apple-system, sans-serif';
@@ -1193,7 +1193,7 @@
 
       // 8) ALL FOUR EDGES — Repeating BIBO.RUN Branded Ticker Strips (Uniswap-style!)
       const topBottomText = 'BIBO.RUN ★ STEP OUTSIDE ★ FOLLOW BIBO ★';
-      const sideText = 'BIBO.RUN ★ OUTDOOR AR TRAIL ★';
+      const sideText = 'BIBO.RUN ★ FOLLOW BIBO ★';
 
       // Top edge
       ctx.save();
@@ -1310,7 +1310,7 @@
           const file = new File([blob], `bibo-run-stats-${day}.png`, { type: 'image/png' });
           await navigator.share({
             title: 'My bibo.run Explorer Stats',
-            text: 'Check out my outdoor AR trail stats on https://bibo.run!',
+            text: 'Check out my stats on https://bibo.run!',
             files: [file],
           });
           showToast('Shared your bibo.run stat card!');
