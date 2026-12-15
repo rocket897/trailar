@@ -1,0 +1,18 @@
+# Deploying Server-Enforced Golden Beacon Matchmaking (`bibo.run`)
+
+The `bibo.run` client calls `POST /functions/v1/golden-beacon-match` automatically with a Supabase Anonymous Auth JWT. To activate full server-side enforcement on your Supabase project (`pqrrgnvjocofeazswerw`):
+
+1. **Enable Anonymous Sign-Ins** in Supabase Dashboard:
+   - `Authentication → Providers → Anonymous Sign-Ins → Enable`
+2. **Apply the RLS + Private Realtime Room Migration**:
+   - Paste and run `supabase/migrations/001_golden_beacon_safety.sql` in the Supabase SQL Editor (or run `supabase db push`).
+3. **Deploy the Edge Function**:
+   ```bash
+   supabase functions deploy golden-beacon-match
+   ```
+
+Once deployed:
+- Zero player location coordinates ever touch the global Realtime lobby.
+- Only verified public landmarks (parks, plazas, cafés, libraries, transit stations) can become Golden Beacons.
+- Private Realtime rooms require authenticated JWT + membership in `bibo_beacons.member_ids`.
+- Blocks, abuse reports, 5 km radius, rate limits, anti-spoof checks, and physical QR/6-char handshake rewards are all enforced server-side.

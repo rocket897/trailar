@@ -325,27 +325,43 @@ export function bearingToGeneralDirection(deg) {
   return dirs[idx];
 }
 
-/**
- * Pick a neutral PUBLIC Golden Beacon landmark near the coarse midpoint between two explorers.
- * Neither player's exact GPS is ever used or shared — only coarse neighborhood cells (~2km grid).
- * Queries public OSM landmarks (parks, plazas, cafés, libraries, transit) and falls back to the
- * nearest public pedestrian road intersection via OSRM /nearest.
- */
-export async function findPublicGoldenBeacon(coarseA, coarseB) {
-  const midLat = (coarseA.lat + coarseB.lat) * 0.5;
-  const midLng = (coarseA.lng + coarseB.lng) * 0.5;
+const VERIFIED_PUBLIC_CLASSES = new Set(['leisure', 'amenity', 'tourism', 'shop', 'railway']);
+const VERIFIED_PUBLIC_TYPES = new Set([
+  'park',
+  'garden',
+  'plaza',
+  'square',
+  'cafe',
+  'library',
+  'station',
+  'community_centre',
+  'marketplace',
+  'museum',
+  'playground',
+  'mall',
+  'townhall',
+  'fountain',
+]);
 
-  // 1) Try to snap to a real public landmark near the coarse midpoint via Nominatim
-  const queries = ['park', 'plaza', 'cafe', 'square', 'library', 'station'];
-  const pad = 0.015; // ~1.5 km search box around coarse midpoint
+/**
+ * Pick a STRICTLY VERIFIED public landmark (park, plaza, café, library, station) near the midpoint.
+ * NEVER falls back to unverified raw midpoints, private property, or arbitrary roads!
+ * Returns null if no verified public place exists nearby.
+ */
+export async function findPublicGoldenBeacon(pointA, pointB) {
+  const midLat = (pointA.lat + pointB.lat) * 0.5;
+  const midLng = (pointA.lng + pointB.lng) * 0.5;
+
+  const queries = ['park', 'plaza', 'cafe', 'library', 'square', 'station'];
+  const pad = 0.018; // ~2 km search box
   const viewbox = `${(midLng - pad).toFixed(4)},${(midLat + pad).toFixed(4)},${(midLng + pad).toFixed(4)},${(midLat - pad).toFixed(4)}`;
 
-  for (const q of queries.slice(0, 3)) {
+  for (const q of queries) {
     try {
       const params = new URLSearchParams({
         q,
         format: 'json',
-        limit: '3',
+        limit: '5',
         bounded: '1',
         viewbox,
       });
@@ -358,57 +374,34 @@ export async function findPublicGoldenBeacon(coarseA, coarseB) {
       clearTimeout(timeout);
       if (!res.ok) continue;
       const items = await res.json();
-      if (Array.isArray(items) && items.length > 0) {
-        const best = items[0];
-        const lat = parseFloat(best.lat);
-        const lng = parseFloat(best.lon);
-        if (Number.isFinite(lat) && Number.isFinite(lng)) {
-          const shortName = (best.name || best.display_name?.split(',')[0] || 'Public Plaza').slice(0, 36);
-          return {
-            name: shortName,
-            kind: q,
-            lat: Number(lat.toFixed(5)),
-            lng: Number(lng.toFixed(5)),
-          };
-        }
-      }
-    } catch {
-      // Fall through to next landmark query or OSRM nearest public walkway
-    }
-  }
+      if (!Array.isArray(items)) continue;
 
-  // 2) Fallback: snap coarse midpoint to nearest public pedestrian street via OSRM /nearest
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 4500);
-    const res = await fetch(
-      `https://routing.openstreetmap.de/routed-foot/nearest/v1/foot/${midLng.toFixed(4)},${midLat.toFixed(4)}?number=1`,
-      { signal: controller.signal }
-    );
-    clearTimeout(timeout);
-    if (res.ok) {
-      const data = await res.json();
-      const wp = data?.waypoints?.[0];
-      if (wp && Array.isArray(wp.location) && wp.location.length === 2) {
+      for (const item of items) {
+        const cls = String(item.class || '');
+        const typ = String(item.type || '');
+        if (!VERIFIED_PUBLIC_CLASSES.has(cls) && !VERIFIED_PUBLIC_TYPES.has(typ)) continue;
+        const lat = parseFloat(item.lat);
+        const lng = parseFloat(item.lon);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+        if (haversineDistance({ lat: midLat, lng: midLng }, { lat, lng }) > 2500) continue;
+        const shortName = String(item.name || item.display_name?.split(',')[0] || '').trim();
+        if (!shortName) continue;
         return {
-          name: wp.name ? `${wp.name} Beacon` : 'Golden Trail Crossing',
-          kind: 'walkway',
-          lat: Number(wp.location[1].toFixed(5)),
-          lng: Number(wp.location[0].toFixed(5)),
+          name: shortName.slice(0, 38),
+          kind: typ || q,
+          osmId: `${item.osm_type || 'osm'}:${item.osm_id || ''}`,
+          verified: true,
+          lat: Number(lat.toFixed(5)),
+          lng: Number(lng.toFixed(5)),
         };
       }
+    } catch {
+      // Try next verified public category
     }
-  } catch {
-    // ignore
   }
 
-  // 3) Last-resort neutral coarse grid beacon (still NEVER either player's exact GPS!)
-  return {
-    name: 'Golden Beacon Plaza',
-    kind: 'beacon',
-    lat: Number(midLat.toFixed(4)),
-    lng: Number(midLng.toFixed(4)),
-  };
+  // Strictly refuse unverified raw midpoint meetups!
+  return null;
 }
 
 /**

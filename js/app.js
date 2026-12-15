@@ -19,11 +19,17 @@ import {
   offsetLatLng,
   searchPlace,
   SOLO_CHAPTERS,
-} from './geo.js?v=47';
-import { SensorController } from './sensors.js?v=47';
-import { ARRenderer } from './ar-renderer.js?v=47';
+} from './geo.js?v=48';
+import { SensorController } from './sensors.js?v=48';
+import { ARRenderer } from './ar-renderer.js?v=48';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
-import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=47';
+import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=48';
+import {
+  drawHandshakeQrCanvas,
+  formatHandshakeCode,
+  parseHandshakePayload,
+  scanBiboQrFromVideo,
+} from './qr-handshake.js?v=48';
 import {
   addProgress,
   countClaimable,
@@ -250,6 +256,12 @@ class TrailApp {
       btnSafetyWave: $('btn-safety-wave'),
       btnSafetyBlock: $('btn-safety-block'),
       btnSafetyReport: $('btn-safety-report'),
+      qrHandshakeBox: $('qr-handshake-box'),
+      qrHandshakeCanvas: $('qr-handshake-canvas'),
+      qrHandshakeCode: $('qr-handshake-code'),
+      qrVerifyForm: $('qr-verify-form'),
+      qrCodeInput: $('qr-code-input'),
+      btnScanQr: $('btn-scan-qr'),
     };
   }
 
@@ -461,7 +473,53 @@ class TrailApp {
         unlockAudio();
         this.dom.safetyModal.classList.add('hidden');
         await this.duo.blockPeer(null, { reportReason: 'user-safety-report' });
-        this.showToast('Report logged & explorer permanently blocked.');
+        this.showToast('Report logged on server & explorer permanently blocked.');
+      });
+    }
+
+    // Physical In-Person QR / 6-Char Handshake Verification (anti-GPS-spoof!)
+    if (this.dom.qrVerifyForm) {
+      this.dom.qrVerifyForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        unlockAudio();
+        const parsed = parseHandshakePayload(this.dom.qrCodeInput.value);
+        if (!parsed) {
+          this.showToast('Enter a valid 6-character code (e.g. B7K-4M9).');
+          return;
+        }
+        const res = await this.duo.confirmPhysicalMeetup(parsed);
+        if (res.ok && res.verifiedByServer) {
+          this.dom.qrCodeInput.value = '';
+          this.dom.safetyModal.classList.add('hidden');
+        } else if (res.error === 'invalid-code') {
+          this.showToast('Code did not match — check your teammate’s Bibo screen!');
+        } else if (res.error === 'not-at-beacon') {
+          this.showToast('Walk closer to the Golden Beacon first to confirm meetup!');
+        } else {
+          this.showToast('Could not verify meetup right now — check signal & try again.');
+        }
+      });
+    }
+
+    if (this.dom.btnScanQr) {
+      this.dom.btnScanQr.addEventListener('click', async () => {
+        unlockAudio();
+        this.dom.safetyModal.classList.add('hidden');
+        this.showToast('Point your camera at your teammate’s Bibo QR code…');
+        const scan = await scanBiboQrFromVideo(this.dom.video, { timeoutMs: 12000 });
+        if (scan.ok && scan.code) {
+          const res = await this.duo.confirmPhysicalMeetup(scan.code);
+          if (!res.ok) {
+            this.showToast('QR scanned, but server could not verify meetup — try manual code.');
+            this._openSafetyModal();
+          }
+        } else if (scan.unsupported) {
+          this.showToast('Camera QR scan unsupported here — type the 6-char code instead!');
+          this._openSafetyModal();
+        } else {
+          this.showToast('No Bibo QR detected — enter the 6-char code manually.');
+          this._openSafetyModal();
+        }
       });
     }
 
@@ -1365,7 +1423,21 @@ class TrailApp {
     if (this.dom.safetyExpiryText) {
       const mins = this.duo.getBeaconRemainingMinutes();
       this.dom.safetyExpiryText.textContent =
-        `⏳ Beacon auto-expires in ${mins}m · Temporary random ID (${this.duo.myName})`;
+        `⏳ Auto-expires in ${mins}m · Private authenticated room (${this.duo.myName})`;
+    }
+    if (this.dom.qrHandshakeBox) {
+      const code = this.duo.myHandshakeCode;
+      if (code) {
+        this.dom.qrHandshakeBox.classList.remove('hidden');
+        if (this.dom.qrHandshakeCode) {
+          this.dom.qrHandshakeCode.textContent = formatHandshakeCode(code);
+        }
+        if (this.dom.qrHandshakeCanvas) {
+          drawHandshakeQrCanvas(this.dom.qrHandshakeCanvas, code);
+        }
+      } else {
+        this.dom.qrHandshakeBox.classList.add('hidden');
+      }
     }
     this.dom.safetyModal.classList.remove('hidden');
   }
@@ -1394,6 +1466,7 @@ class TrailApp {
 
   _onDuoMatched({ beacon, partner, targetNumber }) {
     this.duoMeetupCelebrated = false;
+    this._promptedQrAtBeacon = false;
     this.duoRouteTarget = null;
     this._lastDuoRouteAt = 0;
     this.ar.clearDuoMeetup();
@@ -1450,15 +1523,18 @@ class TrailApp {
 
   _onDuoPartnerState(partner, beacon) {
     this._refreshDuoLabel(partner, beacon);
-
-    // Celebrate physical meetup ONLY when BOTH players have arrived at the shared Public Golden Beacon!
+    // When both explorers reach the Golden Beacon, prompt physical QR/code handshake!
     if (
       !this.duoMeetupCelebrated &&
+      !this._promptedQrAtBeacon &&
       this.duo.isAtBeacon() &&
       partner &&
-      partner.arrivedAtBeacon === true
+      partner.arrivedAtBeacon
     ) {
-      this._celebrateDuoMeetup(partner);
+      this._promptedQrAtBeacon = true;
+      playBeaconChord();
+      this.showToast(`Both Bibos at ⭐ ${beacon?.name || 'Golden Beacon'}! Scan QR or enter code to High Five!`);
+      this._openSafetyModal();
     }
   }
 
@@ -1964,11 +2040,17 @@ class TrailApp {
       this._routeToGoldenBeacon(this.duo.beacon);
       if (
         !this.duoMeetupCelebrated &&
+        !this._promptedQrAtBeacon &&
         this.duo.isAtBeacon() &&
         this.duo.partner &&
         this.duo.partner.arrivedAtBeacon
       ) {
-        this._celebrateDuoMeetup(this.duo.partner);
+        this._promptedQrAtBeacon = true;
+        playBeaconChord();
+        this.showToast(
+          `Both Bibos at ⭐ ${this.duo.beacon.name}! Scan QR or enter code to confirm meetup!`
+        );
+        this._openSafetyModal();
       }
     }
 
@@ -2058,10 +2140,13 @@ class TrailApp {
       if (isFinal) {
         const partner = this.duo.status === 'matched' ? this.duo.partner : null;
         if (partner && this.duo.beacon && this.duo.isAtBeacon()) {
+          playBeaconChord();
           if (partner.arrivedAtBeacon) {
-            this._celebrateDuoMeetup(partner);
+            this.showToast(
+              `You & ${partner.name} reached ⭐ ${this.duo.beacon.name}! Scan QR or enter code to verify meetup!`
+            );
+            this._openSafetyModal();
           } else {
-            playBeaconChord();
             this.showToast(
               `Reached ⭐ ${this.duo.beacon.name}! Waiting for ${partner.name} (${partner.distanceBand || 'on the way'})…`
             );
@@ -2176,6 +2261,7 @@ class TrailApp {
           lat: curPos.lat,
           lng: curPos.lng,
           hasGps: this.sensors.hasRealGps,
+          accuracy: this.sensors.gpsAccuracy,
           heading: this.sensors.heading,
           steps: this.sensors.steps,
           orbs: this.activeIndex,

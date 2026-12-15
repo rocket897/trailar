@@ -1,6 +1,6 @@
 // Camera, GPS, Compass/Orientation & Step Counter (DeviceMotion + GPS fallback).
 
-import { haversineDistance, offsetLatLng } from './geo.js?v=47';
+import { haversineDistance, offsetLatLng } from './geo.js?v=48';
 
 const DEG2RAD = Math.PI / 180;
 const MAX_VALID_GPS_ACCURACY_M = 100; // Reject coarse cell-tower/WiFi fixes (>100m) even on first fix

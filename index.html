@@ -25,7 +25,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Space+Mono:wght@700&display=swap" rel="stylesheet" />
 
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css?v=47" />
+  <link rel="stylesheet" href="./styles.css?v=48" />
 
   <script type="importmap">
     {
@@ -106,7 +106,7 @@
       </div>
     </div>
 
-    <!-- Safety, Wave, Block & Report Sheet for Active Golden Beacon -->
+    <!-- Safety, Physical QR Handshake, Wave, Block & Report Sheet -->
     <div id="safety-modal" class="modal-backdrop hidden">
       <div class="dest-sheet paper-card">
         <div class="planner-title-row">
@@ -114,15 +114,33 @@
           <button id="btn-close-safety" class="icon-btn" type="button" aria-label="Close">✕</button>
         </div>
         <p id="safety-status-text" class="planner-help">
-          Both Bibos walk to this shared public landmark. Exact GPS is never shared.
+          Both Bibos walk to this verified public landmark. Exact GPS is never shared.
         </p>
+
+        <!-- Physical In-Person QR + 6-Char Handshake Confirmation (Anti-GPS-Spoof!) -->
+        <div id="qr-handshake-box" class="qr-handshake-box hidden">
+          <div class="qr-box-row">
+            <canvas id="qr-handshake-canvas" class="qr-canvas" width="144" height="144" aria-label="Your Bibo Meetup QR Code"></canvas>
+            <div class="qr-box-info">
+              <span class="qr-kicker">IN-PERSON HANDSHAKE</span>
+              <div id="qr-handshake-code" class="qr-code-text">--- ---</div>
+              <p class="qr-help">Show this QR at the Golden Beacon or enter your teammate’s code to verify physical meetup.</p>
+            </div>
+          </div>
+          <form id="qr-verify-form" class="search-row">
+            <input id="qr-code-input" type="text" maxlength="9" placeholder="Partner code (e.g. B7K-4M9)" autocomplete="off" />
+            <button type="submit">VERIFY</button>
+          </form>
+          <button id="btn-scan-qr" class="arcade-btn arcade-btn-secondary qr-scan-btn" type="button">📷 Scan Teammate QR</button>
+        </div>
+
         <p id="safety-expiry-text" class="safety-expiry-line">
-          ⏳ Auto-expires in 20m · Ephemeral session ID
+          ⏳ Auto-expires in 20m · Private authenticated room
         </p>
         <div class="safety-actions">
           <button id="btn-safety-wave" class="arcade-btn arcade-btn-primary" type="button">👋 Wave</button>
           <button id="btn-safety-block" class="arcade-btn arcade-btn-secondary" type="button">🛡️ Block</button>
-          <button id="btn-safety-report" class="arcade-btn arcade-btn-danger" type="button">🚩 Report &amp; Block</button>
+          <button id="btn-safety-report" class="arcade-btn arcade-btn-danger" type="button">🚩 Report</button>
         </div>
       </div>
     </div>
@@ -346,13 +364,13 @@
         </aside>
 
         <div class="splash-bottom-meta">
-          <span id="splash-version-line" class="splash-version-line">v2.0.24</span>
+          <span id="splash-version-line" class="splash-version-line">v2.0.25</span>
           <button id="btn-install-pwa" class="art-pack-link install-link hidden" type="button">＋ INSTALL APP</button>
         </div>
       </div>
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=47"></script>
+  <script type="module" src="./js/app.js?v=48"></script>
 </body>
 </html>

@@ -4,7 +4,7 @@
 // obstacle hazard rings, and pickup particle bursts in ENU world coordinates.
 
 import * as THREE from 'three';
-import { haversineDistance, latLngToLocalENU, offsetLatLng } from './geo.js?v=47';
+import { haversineDistance, latLngToLocalENU, offsetLatLng } from './geo.js?v=48';
 import { loadBiboSpriteSets } from './bibo-sprites.js?v=25';
 import { createHandInkedPropTextures } from './bibo-props-2d.js?v=29';
 import {
