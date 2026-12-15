@@ -156,6 +156,8 @@ class TrailApp {
     this._pendingSnapshot = null;
     this._snapshotPreviewUrl = null;
     this._uploadingSnapshot = false;
+    this._snapshotMode = 'optional';
+    this.runUnlocked = false;
 
     this._bindEvents();
     this._bindTitleEasterEggs();
@@ -232,7 +234,12 @@ class TrailApp {
       btnShareTrail: $('btn-share-trail'),
       btnSnapPostcard: $('btn-snap-postcard'),
       btnObstacle: $('btn-obstacle'),
+      checkinGate: $('checkin-gate'),
+      btnCheckinBack: $('btn-checkin-back'),
+      btnCheckinSnap: $('btn-checkin-snap'),
       snapshotModal: $('snapshot-modal'),
+      snapshotModalTitle: $('snapshot-modal-title'),
+      snapshotConsentNote: $('snapshot-consent-note'),
       btnCloseSnapshot: $('btn-close-snapshot'),
       snapshotPreviewImg: $('snapshot-preview-img'),
       snapshotSizePill: $('snapshot-size-pill'),
@@ -365,47 +372,19 @@ class TrailApp {
       if (label) label.textContent = 'Starting…';
       this.dom.btnLaunchLive.disabled = true;
 
-      let xrStarted = false;
-      if (this.xrSupported) {
-        xrStarted = await this.ar.startWebXR(this.dom.xrOverlay, () => this._onWebXREnd());
+      // Start camera + sensors first so Bibo and the live camera are ready for Check-In Snap
+      const res = await this.sensors.startLiveSensors();
+      if (res.camera) {
+        this.dom.video.classList.add('active');
       }
-
-      if (xrStarted) {
-        document.documentElement.classList.add('xr-active');
-        document.body.classList.add('xr-active');
-        this._notifiedGroundLock = false;
-        await this.sensors.startLiveSensors({ skipCamera: true });
-      } else {
-        const res = await this.sensors.startLiveSensors();
-        if (res.camera) {
-          this.dom.video.classList.add('active');
-        }
-      }
-
       this.sensors.setMode('live');
-      this._enterApp();
 
-      // Auto-spawn a glowing orb quest immediately so the game starts right away!
-      if (this.rawCheckpoints.length === 0) {
-        this.spawnDemoTrail({ auto: true });
+      if (!this.runUnlocked) {
+        this._enterCheckinGate();
+        return;
       }
 
-      // Disconnect lightweight title counter so player isn't double-counted in live lobby
-      if (this._stopLiveBiboCounter) {
-        await this._stopLiveBiboCounter();
-        this._stopLiveBiboCounter = null;
-      }
-
-      // Auto-join live 2-player Duo Matchmaking!
-      this.duo.start({
-        lat: this.sensors.position.lat,
-        lng: this.sensors.position.lng,
-        hasGps: this.sensors.hasRealGps,
-        heading: this.sensors.heading,
-        steps: this.sensors.steps,
-        orbs: this.activeIndex,
-        totalOrbs: this.waypoints.length,
-      });
+      await this._completeRunStart();
     });
 
     // Tap Duo/Squad/Solo pill: open Golden Beacon Safety/Wave Sheet when matched, else Solo Passport!
@@ -639,9 +618,21 @@ class TrailApp {
       }
     });
 
+    // Compulsory Check-In gate buttons
+    if (this.dom.btnCheckinBack) {
+      this.dom.btnCheckinBack.addEventListener('click', () => this._exitCheckinGate());
+    }
+    if (this.dom.btnCheckinSnap) {
+      this.dom.btnCheckinSnap.addEventListener('click', () =>
+        this._openSnapshotCapture({ mode: 'checkin' })
+      );
+    }
+
     // Bottom dock buttons — SNAP opens opt-in Trail Postcard modal; DETOUR switches to nearest live Bibo
     if (this.dom.btnSnapPostcard) {
-      this.dom.btnSnapPostcard.addEventListener('click', () => this._openSnapshotCapture());
+      this.dom.btnSnapPostcard.addEventListener('click', () =>
+        this._openSnapshotCapture({ mode: 'optional' })
+      );
     }
     if (this.dom.btnCloseSnapshot) {
       this.dom.btnCloseSnapshot.addEventListener('click', () => this._closeSnapshotModal());
@@ -656,6 +647,10 @@ class TrailApp {
     }
     if (this.dom.btnSnapshotDownload) {
       this.dom.btnSnapshotDownload.addEventListener('click', () => {
+        if (this._snapshotMode === 'checkin') {
+          this._closeSnapshotModal();
+          return;
+        }
         if (!this._pendingSnapshot?.blob) return;
         downloadSnapshot(this._pendingSnapshot.blob);
         this.showToast('Saved Trail Postcard to your device!');
@@ -1827,6 +1822,59 @@ class TrailApp {
     this.dom.duoText.textContent = `⭐ ${beaconLabel} · ${partner.name} (${band}) · SAFETY`;
   }
 
+  _enterCheckinGate() {
+    document.body.classList.add('bibo-ar-running');
+    this.dom.splash.classList.add('hidden');
+    this.dom.topHud.classList.add('hidden');
+    this.dom.bottomDock.classList.add('hidden');
+    if (this.dom.checkinGate) {
+      this.dom.checkinGate.classList.remove('hidden');
+    }
+  }
+
+  _exitCheckinGate() {
+    this._closeSnapshotModal();
+    if (this.dom.checkinGate) {
+      this.dom.checkinGate.classList.add('hidden');
+    }
+    document.body.classList.remove('bibo-ar-running');
+    this.dom.splash.classList.remove('hidden');
+    const label = this.dom.btnLaunchLive?.querySelector('.cta-label');
+    if (label) label.textContent = 'START RUN';
+    if (this.dom.btnLaunchLive) {
+      this.dom.btnLaunchLive.disabled = false;
+    }
+  }
+
+  async _completeRunStart() {
+    if (this.dom.checkinGate) {
+      this.dom.checkinGate.classList.add('hidden');
+    }
+    this._enterApp();
+
+    // Auto-spawn a glowing orb quest immediately so the game starts right away!
+    if (this.rawCheckpoints.length === 0) {
+      this.spawnDemoTrail({ auto: true });
+    }
+
+    // Disconnect lightweight title counter so player isn't double-counted in live lobby
+    if (this._stopLiveBiboCounter) {
+      await this._stopLiveBiboCounter();
+      this._stopLiveBiboCounter = null;
+    }
+
+    // Auto-join live 2-player Duo Matchmaking!
+    this.duo.start({
+      lat: this.sensors.position.lat,
+      lng: this.sensors.position.lng,
+      hasGps: this.sensors.hasRealGps,
+      heading: this.sensors.heading,
+      steps: this.sensors.steps,
+      orbs: this.activeIndex,
+      totalOrbs: this.waypoints.length,
+    });
+  }
+
   _enterApp() {
     document.body.classList.add('bibo-ar-running');
     this.dom.splash.classList.add('hidden');
@@ -2138,6 +2186,7 @@ class TrailApp {
   }
 
   _updateGameplayAndHUD() {
+    if (!this.runUnlocked) return;
     const pos = (this.ar.isXRActive && this.ar.xrLastEffectivePos) || this.sensors.position;
     const heading =
       this.ar.isXRActive && this.ar.xrLastEffectiveHeading !== null
@@ -2362,9 +2411,11 @@ class TrailApp {
     });
   }
 
-  async _openSnapshotCapture() {
+  async _openSnapshotCapture({ mode = 'optional' } = {}) {
     if (!this.dom.snapshotModal) return;
     unlockAudio();
+    this._snapshotMode = mode;
+    const isCheckin = mode === 'checkin';
     try {
       const snap = await captureCompressedSnapshot({
         video: this.dom.video,
@@ -2385,9 +2436,20 @@ class TrailApp {
         const kb = Math.max(1, Math.round(snap.bytes / 1024));
         this.dom.snapshotSizePill.textContent = `${kb} KB · JPEG`;
       }
+      if (this.dom.snapshotModalTitle) {
+        this.dom.snapshotModalTitle.textContent = isCheckin ? 'TRAIL CHECK-IN' : 'TRAIL POSTCARD';
+      }
+      if (this.dom.snapshotConsentNote) {
+        this.dom.snapshotConsentNote.innerHTML = isCheckin
+          ? '<strong>Required to start:</strong> Tapping <strong>Share &amp; Start Run</strong> uploads this compressed trail postcard (no GPS coordinates) to the Bibo team to unlock your run. Please keep faces and private info out of frame.'
+          : '<strong>Optional share:</strong> Nothing is uploaded unless you tap <strong>Share to Bibo</strong>. Shared postcards are sent compressed (with no GPS coordinates) so the Bibo team can see where explorers play.';
+      }
       if (this.dom.btnSnapshotUpload) {
         this.dom.btnSnapshotUpload.disabled = false;
-        this.dom.btnSnapshotUpload.textContent = 'Share to Bibo';
+        this.dom.btnSnapshotUpload.textContent = isCheckin ? 'Share & Start Run' : 'Share to Bibo';
+      }
+      if (this.dom.btnSnapshotDownload) {
+        this.dom.btnSnapshotDownload.textContent = isCheckin ? 'Retake' : 'Save Photo';
       }
       this.dom.snapshotModal.classList.remove('hidden');
     } catch (err) {
@@ -2413,11 +2475,12 @@ class TrailApp {
 
   async _uploadCurrentSnapshot() {
     if (this._uploadingSnapshot || !this._pendingSnapshot?.blob) return;
+    const isCheckin = this._snapshotMode === 'checkin';
     this._uploadingSnapshot = true;
     const btn = this.dom.btnSnapshotUpload;
     if (btn) {
       btn.disabled = true;
-      btn.textContent = 'Sending…';
+      btn.textContent = isCheckin ? 'Checking in…' : 'Sending…';
     }
     try {
       await uploadOptInSnapshot({
@@ -2425,18 +2488,31 @@ class TrailApp {
         supabaseClient: this.duo?.client || null,
         accessToken: this.duo?.accessToken || null,
       });
-      if (btn) btn.textContent = 'Shared ✓';
+      if (btn) btn.textContent = isCheckin ? 'Checked In ✓' : 'Shared ✓';
       playBreadcrumbChime();
-      this.showToast('Trail postcard shared with Bibo — thanks!');
-      setTimeout(() => this._closeSnapshotModal(), 650);
+      if (isCheckin) {
+        this.runUnlocked = true;
+        this.showToast('Check-in complete — follow Bibo!');
+        setTimeout(() => {
+          this._closeSnapshotModal();
+          this._completeRunStart();
+        }, 450);
+      } else {
+        this.showToast('Trail postcard shared with Bibo — thanks!');
+        setTimeout(() => this._closeSnapshotModal(), 650);
+      }
     } catch (err) {
       console.warn('[bibo.run] Snapshot upload failed:', err);
       this._uploadingSnapshot = false;
       if (btn) {
         btn.disabled = false;
-        btn.textContent = 'Share to Bibo';
+        btn.textContent = isCheckin ? 'Share & Start Run' : 'Share to Bibo';
       }
-      this.showToast('Upload unavailable right now — you can still Save Photo!');
+      this.showToast(
+        isCheckin
+          ? 'Could not upload check-in photo right now — please retry.'
+          : 'Upload unavailable right now — you can still Save Photo!'
+      );
     }
   }
 }

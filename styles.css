@@ -1110,7 +1110,66 @@ body.xr-active #camera-video {
   color: var(--blaze-dark);
 }
 
-/* Opt-In Trail Postcard Snapshot Modal */
+/* Compulsory Bibo Snap Check-In Gate */
+.checkin-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  padding: max(18px, env(safe-area-inset-top)) 16px max(22px, env(safe-area-inset-bottom));
+}
+
+.checkin-banner {
+  pointer-events: auto;
+  width: min(100%, 380px);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.checkin-pill {
+  align-self: flex-start;
+  padding: 3px 8px;
+  background: var(--gold);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  border-radius: 7px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.checkin-copy {
+  font-size: 13.5px;
+  line-height: 1.4;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+
+.checkin-copy strong {
+  color: var(--ink);
+}
+
+.checkin-bar {
+  pointer-events: auto;
+  width: min(100%, 344px);
+  display: grid;
+  grid-template-columns: 0.9fr 1.6fr;
+  gap: 10px;
+}
+
+.checkin-snap-btn {
+  padding: 15px 12px;
+  font-size: 13px;
+}
+
+/* Opt-In / Check-In Trail Postcard Snapshot Modal */
 .snapshot-sheet {
   max-width: 390px;
 }

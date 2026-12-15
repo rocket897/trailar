@@ -25,7 +25,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Space+Mono:wght@700&display=swap" rel="stylesheet" />
 
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css?v=50" />
+  <link rel="stylesheet" href="./styles.css?v=51" />
 
   <script type="importmap">
     {
@@ -200,7 +200,25 @@
       </button>
     </footer>
 
-    <!-- Opt-In Trail Postcard Snapshot Modal -->
+    <!-- Compulsory Bibo Snap Check-In Gate (shown before run unlocks) -->
+    <div id="checkin-gate" class="checkin-gate hidden" role="region" aria-label="Bibo Check-In Snap">
+      <div class="checkin-banner paper-card">
+        <span class="checkin-pill">CHECK IN TO START</span>
+        <p class="checkin-copy">Frame <strong>Bibo</strong> and tap <strong>SNAP BIBO</strong> to take your trail postcard and begin the run.</p>
+      </div>
+      <div class="checkin-bar">
+        <button id="btn-checkin-back" class="dock-btn" type="button">← BACK</button>
+        <button id="btn-checkin-snap" class="dock-btn dock-btn-snap checkin-snap-btn" type="button">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h2l1.4-2h4.2l1.4 2h2A2.5 2.5 0 0 1 20 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5v-9Z" />
+            <circle cx="12" cy="13" r="3.2" />
+          </svg>
+          <span>SNAP BIBO</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Opt-In / Check-In Trail Postcard Snapshot Modal -->
     <div id="snapshot-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="snapshot-modal-title">
       <div class="dest-sheet paper-card snapshot-sheet">
         <div class="planner-title-row">
@@ -213,7 +231,7 @@
           <span id="snapshot-size-pill" class="snapshot-size-pill">JPEG</span>
         </div>
 
-        <p class="snapshot-consent-note">
+        <p id="snapshot-consent-note" class="snapshot-consent-note">
           <strong>Optional share:</strong> Nothing is uploaded unless you tap <strong>Share to Bibo</strong>. Shared postcards are sent compressed (with no GPS coordinates) so the Bibo team can see where explorers play.
         </p>
 
@@ -395,7 +413,7 @@
         </aside>
 
         <div class="splash-bottom-meta">
-          <span id="splash-version-line" class="splash-version-line">v2.0.28</span>
+          <span id="splash-version-line" class="splash-version-line">v2.0.29</span>
           <span class="splash-meta-sep" aria-hidden="true">·</span>
           <a class="splash-contact-link" href="mailto:hello@bibo.run">hello@bibo.run</a>
           <button id="btn-install-pwa" class="art-pack-link install-link hidden" type="button">＋ INSTALL APP</button>
@@ -404,6 +422,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=50"></script>
+  <script type="module" src="./js/app.js?v=51"></script>
 </body>
 </html>
