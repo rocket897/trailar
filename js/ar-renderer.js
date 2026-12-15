@@ -2609,4 +2609,13 @@ export class ARRenderer {
       p.mesh.material.opacity = Math.max(0, 1 - p.life / p.maxLife);
     }
   }
+
+  renderNow() {
+    if (this.xrSession) return;
+    try {
+      this.renderer.render(this.scene, this.camera);
+    } catch {
+      // Ignore if context is unavailable
+    }
+  }
 }

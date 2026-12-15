@@ -25,7 +25,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Space+Mono:wght@700&display=swap" rel="stylesheet" />
 
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css?v=49" />
+  <link rel="stylesheet" href="./styles.css?v=50" />
 
   <script type="importmap">
     {
@@ -174,7 +174,7 @@
       </div>
     </div>
 
-    <!-- Tactile 2-Button Game Dock -->
+    <!-- Tactile 3-Button Game Dock -->
     <footer id="bottom-dock" class="bottom-dock hidden">
       <button id="btn-open-route" class="dock-btn" type="button">
         <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -182,6 +182,13 @@
           <circle cx="12" cy="11" r="2.2" />
         </svg>
         <span>TRAIL</span>
+      </button>
+      <button id="btn-snap-postcard" class="dock-btn dock-btn-snap" type="button" aria-label="Snap an opt-in trail postcard">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h2l1.4-2h4.2l1.4 2h2A2.5 2.5 0 0 1 20 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5v-9Z" />
+          <circle cx="12" cy="13" r="3.2" />
+        </svg>
+        <span>SNAP</span>
       </button>
       <button id="btn-obstacle" class="dock-btn dock-btn-warn" type="button" aria-label="Detour to nearest Bibo">
         <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -192,6 +199,30 @@
         <span>DETOUR</span>
       </button>
     </footer>
+
+    <!-- Opt-In Trail Postcard Snapshot Modal -->
+    <div id="snapshot-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="snapshot-modal-title">
+      <div class="dest-sheet paper-card snapshot-sheet">
+        <div class="planner-title-row">
+          <h2 id="snapshot-modal-title">TRAIL POSTCARD</h2>
+          <button id="btn-close-snapshot" class="icon-btn" type="button" aria-label="Close">✕</button>
+        </div>
+
+        <div class="snapshot-preview-wrap">
+          <img id="snapshot-preview-img" class="snapshot-preview-img" src="" alt="Preview of your captured trail postcard" />
+          <span id="snapshot-size-pill" class="snapshot-size-pill">JPEG</span>
+        </div>
+
+        <p class="snapshot-consent-note">
+          <strong>Optional share:</strong> Nothing is uploaded unless you tap <strong>Share to Bibo</strong>. Shared postcards are sent compressed (with no GPS coordinates) so the Bibo team can see where explorers play.
+        </p>
+
+        <div class="snapshot-actions">
+          <button id="btn-snapshot-upload" class="arcade-btn arcade-btn-primary" type="button">Share to Bibo</button>
+          <button id="btn-snapshot-download" class="arcade-btn arcade-btn-secondary" type="button">Save Photo</button>
+        </div>
+      </div>
+    </div>
 
     <!-- Quest Complete Modal -->
     <div id="victory-modal" class="modal-backdrop hidden">
@@ -364,7 +395,7 @@
         </aside>
 
         <div class="splash-bottom-meta">
-          <span id="splash-version-line" class="splash-version-line">v2.0.27</span>
+          <span id="splash-version-line" class="splash-version-line">v2.0.28</span>
           <span class="splash-meta-sep" aria-hidden="true">·</span>
           <a class="splash-contact-link" href="mailto:hello@bibo.run">hello@bibo.run</a>
           <button id="btn-install-pwa" class="art-pack-link install-link hidden" type="button">＋ INSTALL APP</button>
@@ -373,6 +404,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=49"></script>
+  <script type="module" src="./js/app.js?v=50"></script>
 </body>
 </html>

@@ -21,7 +21,7 @@ import {
   SOLO_CHAPTERS,
 } from './geo.js?v=48';
 import { SensorController } from './sensors.js?v=48';
-import { ARRenderer } from './ar-renderer.js?v=49';
+import { ARRenderer } from './ar-renderer.js?v=50';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
 import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=48';
 import {
@@ -49,6 +49,11 @@ import {
   playVictoryFanfare,
   unlockAudio,
 } from './sound.js?v=38';
+import {
+  captureCompressedSnapshot,
+  downloadSnapshot,
+  uploadOptInSnapshot,
+} from './snapshot.js?v=50';
 import {
   discoverEgg,
   hasClaimedBeaconToday,
@@ -148,6 +153,9 @@ class TrailApp {
     this._titleAnimStarted = false;
     this._titleAnimStartTs = performance.now();
     this._titleEquipped = loadProfile().equipped;
+    this._pendingSnapshot = null;
+    this._snapshotPreviewUrl = null;
+    this._uploadingSnapshot = false;
 
     this._bindEvents();
     this._bindTitleEasterEggs();
@@ -222,7 +230,14 @@ class TrailApp {
       btnDemoTrail: $('btn-demo-trail'),
       btnClearTrail: $('btn-clear-trail'),
       btnShareTrail: $('btn-share-trail'),
+      btnSnapPostcard: $('btn-snap-postcard'),
       btnObstacle: $('btn-obstacle'),
+      snapshotModal: $('snapshot-modal'),
+      btnCloseSnapshot: $('btn-close-snapshot'),
+      snapshotPreviewImg: $('snapshot-preview-img'),
+      snapshotSizePill: $('snapshot-size-pill'),
+      btnSnapshotUpload: $('btn-snapshot-upload'),
+      btnSnapshotDownload: $('btn-snapshot-download'),
       victoryModal: $('victory-modal'),
       victoryArt: $('victory-art'),
       victoryStamp: $('victory-stamp'),
@@ -624,7 +639,28 @@ class TrailApp {
       }
     });
 
-    // Bottom dock buttons — DETOUR switches to the nearest live Bibo from your current location!
+    // Bottom dock buttons — SNAP opens opt-in Trail Postcard modal; DETOUR switches to nearest live Bibo
+    if (this.dom.btnSnapPostcard) {
+      this.dom.btnSnapPostcard.addEventListener('click', () => this._openSnapshotCapture());
+    }
+    if (this.dom.btnCloseSnapshot) {
+      this.dom.btnCloseSnapshot.addEventListener('click', () => this._closeSnapshotModal());
+    }
+    if (this.dom.snapshotModal) {
+      this.dom.snapshotModal.addEventListener('click', (e) => {
+        if (e.target === this.dom.snapshotModal) this._closeSnapshotModal();
+      });
+    }
+    if (this.dom.btnSnapshotUpload) {
+      this.dom.btnSnapshotUpload.addEventListener('click', () => this._uploadCurrentSnapshot());
+    }
+    if (this.dom.btnSnapshotDownload) {
+      this.dom.btnSnapshotDownload.addEventListener('click', () => {
+        if (!this._pendingSnapshot?.blob) return;
+        downloadSnapshot(this._pendingSnapshot.blob);
+        this.showToast('Saved Trail Postcard to your device!');
+      });
+    }
     this.dom.btnObstacle.addEventListener('click', () => this.detourToNearestBibo());
 
     // Victory modal buttons
@@ -2324,6 +2360,84 @@ class TrailApp {
 
       this._updateGameplayAndHUD();
     });
+  }
+
+  async _openSnapshotCapture() {
+    if (!this.dom.snapshotModal) return;
+    unlockAudio();
+    try {
+      const snap = await captureCompressedSnapshot({
+        video: this.dom.video,
+        arCanvas: this.dom.canvas,
+        arRenderer: this.ar,
+        steps: Math.max(0, Math.round(this.sensors.steps || 0)),
+        orbs: this.activeIndex || 0,
+      });
+      if (this._snapshotPreviewUrl) {
+        URL.revokeObjectURL(this._snapshotPreviewUrl);
+      }
+      this._pendingSnapshot = snap;
+      this._snapshotPreviewUrl = URL.createObjectURL(snap.blob);
+      if (this.dom.snapshotPreviewImg) {
+        this.dom.snapshotPreviewImg.src = this._snapshotPreviewUrl;
+      }
+      if (this.dom.snapshotSizePill) {
+        const kb = Math.max(1, Math.round(snap.bytes / 1024));
+        this.dom.snapshotSizePill.textContent = `${kb} KB · JPEG`;
+      }
+      if (this.dom.btnSnapshotUpload) {
+        this.dom.btnSnapshotUpload.disabled = false;
+        this.dom.btnSnapshotUpload.textContent = 'Share to Bibo';
+      }
+      this.dom.snapshotModal.classList.remove('hidden');
+    } catch (err) {
+      console.warn('[bibo.run] Snapshot capture failed:', err);
+      this.showToast('Could not capture postcard frame right now.');
+    }
+  }
+
+  _closeSnapshotModal() {
+    if (this.dom.snapshotModal) {
+      this.dom.snapshotModal.classList.add('hidden');
+    }
+    if (this.dom.snapshotPreviewImg) {
+      this.dom.snapshotPreviewImg.src = '';
+    }
+    if (this._snapshotPreviewUrl) {
+      URL.revokeObjectURL(this._snapshotPreviewUrl);
+      this._snapshotPreviewUrl = null;
+    }
+    this._pendingSnapshot = null;
+    this._uploadingSnapshot = false;
+  }
+
+  async _uploadCurrentSnapshot() {
+    if (this._uploadingSnapshot || !this._pendingSnapshot?.blob) return;
+    this._uploadingSnapshot = true;
+    const btn = this.dom.btnSnapshotUpload;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Sending…';
+    }
+    try {
+      await uploadOptInSnapshot({
+        blob: this._pendingSnapshot.blob,
+        supabaseClient: this.duo?.client || null,
+        accessToken: this.duo?.accessToken || null,
+      });
+      if (btn) btn.textContent = 'Shared ✓';
+      playBreadcrumbChime();
+      this.showToast('Trail postcard shared with Bibo — thanks!');
+      setTimeout(() => this._closeSnapshotModal(), 650);
+    } catch (err) {
+      console.warn('[bibo.run] Snapshot upload failed:', err);
+      this._uploadingSnapshot = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Share to Bibo';
+      }
+      this.showToast('Upload unavailable right now — you can still Save Photo!');
+    }
   }
 }
 
