@@ -4,7 +4,7 @@
 
 const SUPABASE_URL = 'https://pqrrgnvjocofeazswerw.supabase.co';
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_tOu0bXrFAercs9IBDlPWuQ_xqGnFw8i';
-const SNAPSHOT_BUCKET = 'trail-snapshots';
+const SNAPSHOT_BUCKET = 'bibo-snap';
 const MAX_EDGE_PX = 960;
 const TARGET_MAX_BYTES = 220 * 1024;
 

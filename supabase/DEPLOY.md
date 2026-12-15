@@ -7,7 +7,7 @@ The `bibo.run` client calls `POST /functions/v1/golden-beacon-match` automatical
 2. **Apply the RLS + Private Realtime Room Migration**:
    - Paste and run `supabase/migrations/001_golden_beacon_safety.sql` in the Supabase SQL Editor (or run `supabase db push`).
 3. **Create the Opt-In Trail Snapshots Bucket**:
-   - Paste and run `supabase/migrations/002_trail_snapshots.sql` in the Supabase SQL Editor to create the private `trail-snapshots` Storage bucket (512 KB limit, JPEG/WebP only, insert-only policy for players; view submissions in **Supabase Dashboard → Storage → trail-snapshots**).
+   - Paste and run `supabase/migrations/002_trail_snapshots.sql` in the Supabase SQL Editor to configure the private `bibo-snap` Storage bucket (512 KB limit, JPEG/WebP only, insert-only policy for players; view submissions in **Supabase Dashboard → Storage → bibo-snap**).
 4. **Deploy the Edge Function**:
    ```bash
    supabase functions deploy golden-beacon-match

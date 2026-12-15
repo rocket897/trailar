@@ -53,7 +53,7 @@ import {
   captureCompressedSnapshot,
   downloadSnapshot,
   uploadOptInSnapshot,
-} from './snapshot.js?v=50';
+} from './snapshot.js?v=52';
 import {
   discoverEgg,
   hasClaimedBeaconToday,
