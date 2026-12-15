@@ -109,6 +109,8 @@ export const CATALOG = [
     desc: 'Mystical red-and-cream kitsune festival mask worn jauntily on top.',
     reqType: 'duos',
     reqAmount: 1,
+    altReqType: 'quests',
+    altReqAmount: 3,
   },
 
   // ===================== FOLLOWING PETS =====================
@@ -159,6 +161,8 @@ export const CATALOG = [
     desc: 'Playful raccoon-dog balancing a lucky green leaf on its head.',
     reqType: 'duos',
     reqAmount: 1,
+    altReqType: 'quests',
+    altReqAmount: 2,
   },
 ];
 
@@ -168,6 +172,15 @@ const DEFAULT_PROFILE = {
     orbs: 0,
     duos: 0,
     boops: 0,
+    quests: 0,
+  },
+  daily: {
+    date: '',
+    steps: 0,
+    orbs: 0,
+    quests: 0,
+    boops: 0,
+    stamps: [],
   },
   claimed: ['skin-blaze', 'hat-none', 'pet-none'],
   equipped: {
@@ -177,19 +190,42 @@ const DEFAULT_PROFILE = {
   },
 };
 
+function todayKey() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export const DAILY_PASSPORT_TASKS = [
+  { id: 'daily-steps', title: 'Warm-Up Walk', desc: 'Take 50 steps today', stat: 'steps', target: 50, bonusOrbs: 2 },
+  { id: 'daily-orbs', title: 'Orb Collector', desc: 'Collect 6 trail orbs today', stat: 'orbs', target: 6, bonusOrbs: 2 },
+  { id: 'daily-quest', title: 'Trail Finisher', desc: 'Clear 1 quest (or 5 boops) today', stat: 'quests', target: 1, altStat: 'boops', altTarget: 5, bonusOrbs: 3 },
+];
+
 export function loadProfile() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return structuredClone(DEFAULT_PROFILE);
     const parsed = JSON.parse(raw);
     const claimedSet = new Set([...DEFAULT_PROFILE.claimed, ...(parsed.claimed || [])]);
+    const today = todayKey();
+    const rawDaily = parsed.daily && parsed.daily.date === today ? parsed.daily : null;
     return {
       stats: {
         steps: Math.max(0, Number(parsed.stats?.steps) || 0),
         orbs: Math.max(0, Number(parsed.stats?.orbs) || 0),
         duos: Math.max(0, Number(parsed.stats?.duos) || 0),
         boops: Math.max(0, Number(parsed.stats?.boops) || 0),
+        quests: Math.max(0, Number(parsed.stats?.quests) || 0),
       },
+      daily: rawDaily
+        ? {
+            date: today,
+            steps: Math.max(0, Number(rawDaily.steps) || 0),
+            orbs: Math.max(0, Number(rawDaily.orbs) || 0),
+            quests: Math.max(0, Number(rawDaily.quests) || 0),
+            boops: Math.max(0, Number(rawDaily.boops) || 0),
+            stamps: Array.isArray(rawDaily.stamps) ? rawDaily.stamps : [],
+          }
+        : { date: today, steps: 0, orbs: 0, quests: 0, boops: 0, stamps: [] },
       claimed: Array.from(claimedSet),
       equipped: {
         ...DEFAULT_PROFILE.equipped,
@@ -212,15 +248,51 @@ export function saveProfile(profile) {
   }
 }
 
-export function addProgress({ steps = 0, orbs = 0, duos = 0, boops = 0 } = {}) {
+export function addProgress({ steps = 0, orbs = 0, duos = 0, boops = 0, quests = 0 } = {}) {
   const p = loadProfile();
   let changed = false;
-  if (steps > 0) { p.stats.steps += steps; changed = true; }
-  if (orbs > 0) { p.stats.orbs += orbs; changed = true; }
+  if (steps > 0) { p.stats.steps += steps; p.daily.steps += steps; changed = true; }
+  if (orbs > 0) { p.stats.orbs += orbs; p.daily.orbs += orbs; changed = true; }
   if (duos > 0) { p.stats.duos += duos; changed = true; }
-  if (boops > 0) { p.stats.boops += boops; changed = true; }
+  if (boops > 0) { p.stats.boops += boops; p.daily.boops += boops; changed = true; }
+  if (quests > 0) { p.stats.quests += quests; p.daily.quests += quests; changed = true; }
   if (changed) saveProfile(p);
   return p;
+}
+
+/**
+ * Evaluate today's 3-stamp Solo Explorer Passport and award bonus Orbs for newly earned stamps!
+ */
+export function evaluateDailyPassport() {
+  const p = loadProfile();
+  const newlyEarned = [];
+  let bonusOrbs = 0;
+
+  for (const task of DAILY_PASSPORT_TASKS) {
+    if (p.daily.stamps.includes(task.id)) continue;
+    const primaryMet = (p.daily[task.stat] || 0) >= task.target;
+    const altMet = task.altStat ? (p.daily[task.altStat] || 0) >= task.altTarget : false;
+    if (primaryMet || altMet) {
+      p.daily.stamps.push(task.id);
+      bonusOrbs += task.bonusOrbs;
+      newlyEarned.push(task);
+    }
+  }
+
+  if (newlyEarned.length > 0) {
+    p.stats.orbs += bonusOrbs;
+    p.daily.orbs += bonusOrbs;
+    saveProfile(p);
+  }
+
+  return {
+    profile: p,
+    newlyEarned,
+    bonusOrbs,
+    stampsCount: p.daily.stamps.length,
+    totalStamps: DAILY_PASSPORT_TASKS.length,
+    allComplete: p.daily.stamps.length >= DAILY_PASSPORT_TASKS.length,
+  };
 }
 
 export function getItemById(id) {
@@ -231,20 +303,39 @@ export function getProgressForItem(profile, item) {
   if (!item || item.reqType === 'free') {
     return { current: 1, target: 1, met: true, pct: 100, label: 'FREE' };
   }
-  const current = profile.stats[item.reqType] || 0;
-  const target = item.reqAmount;
-  const pct = Math.min(100, Math.round((current / target) * 100));
   const unitMap = {
     steps: 'STEPS',
     orbs: 'ORBS',
-    duos: target === 1 ? 'DUO MEETUP' : 'DUO MEETUPS',
+    duos: item.reqAmount === 1 ? 'DUO' : 'DUOS',
     boops: 'BOOPS',
+    quests: item.reqAmount === 1 ? 'QUEST' : 'QUESTS',
   };
+  const current = profile.stats[item.reqType] || 0;
+  const target = item.reqAmount;
+  const primaryPct = Math.min(100, Math.round((current / target) * 100));
+
+  // Optional solo alternative path (e.g. 1 DUO or 2 SOLO QUESTS) so solo players can earn everything!
+  if (item.altReqType && item.altReqAmount) {
+    const altCur = profile.stats[item.altReqType] || 0;
+    const altTarget = item.altReqAmount;
+    const altPct = Math.min(100, Math.round((altCur / altTarget) * 100));
+    const met = current >= target || altCur >= altTarget;
+    const useAlt = altPct > primaryPct;
+    const altUnit = altTarget === 1 ? 'QUEST' : 'QUESTS';
+    return {
+      current: useAlt ? altCur : current,
+      target: useAlt ? altTarget : target,
+      met,
+      pct: Math.max(primaryPct, altPct),
+      label: `${target} ${unitMap[item.reqType]} OR ${altTarget} ${altUnit}`,
+    };
+  }
+
   return {
     current,
     target,
     met: current >= target,
-    pct,
+    pct: primaryPct,
     label: `${target.toLocaleString()} ${unitMap[item.reqType] || ''}`,
   };
 }

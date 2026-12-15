@@ -328,21 +328,91 @@ export async function searchPlace(query, nearPos = null) {
   }));
 }
 
+export const SOLO_CHAPTERS = [
+  {
+    name: 'SUNLIT MEADOW LOOP',
+    beaconNum: 1,
+    offsets: [
+      { east: 8, north: 20, label: 'Start Gate' },
+      { east: 24, north: 42, label: 'Sunlit Bend' },
+      { east: 50, north: 44, label: 'Golden Orb' },
+      { east: 62, north: 18, label: 'Hidden Cache' },
+      { east: 38, north: -6, label: 'Final Stretch' },
+      { east: 14, north: -12, label: 'Meadow Beacon' },
+    ],
+  },
+  {
+    name: 'HARBOR MIST CIRCUIT',
+    beaconNum: 2,
+    offsets: [
+      { east: -10, north: 18, label: 'Pier Steps' },
+      { east: -34, north: 34, label: 'Sea Lantern' },
+      { east: -46, north: 6, label: 'Mist Marker' },
+      { east: -28, north: -22, label: 'Tide Pool' },
+      { east: 4, north: -26, label: 'Harbor Turn' },
+      { east: 16, north: -4, label: 'Harbor Beacon' },
+    ],
+  },
+  {
+    name: 'BAMBOO MAZE SPRINT',
+    beaconNum: 3,
+    offsets: [
+      { east: 14, north: 16, label: 'Bamboo Gate' },
+      { east: -12, north: 34, label: 'Whispering Turn' },
+      { east: 20, north: 52, label: 'Moss Marker' },
+      { east: -6, north: 70, label: 'Emerald Orb' },
+      { east: 24, north: 84, label: 'Grove Crossing' },
+      { east: 10, north: 58, label: 'Bamboo Beacon' },
+    ],
+  },
+  {
+    name: 'KITSUNE LANTERN WALK',
+    beaconNum: 4,
+    offsets: [
+      { east: 18, north: 12, label: 'Torii Lantern' },
+      { east: 36, north: 30, label: 'Fox Shrine' },
+      { east: 14, north: 46, label: 'Spirit Bridge' },
+      { east: -18, north: 32, label: 'Twilight Bend' },
+      { east: -10, north: 6, label: 'Lantern Glow' },
+      { east: 8, north: 24, label: 'Kitsune Beacon' },
+    ],
+  },
+  {
+    name: 'SUNRISE CLUB STROLL',
+    beaconNum: 5,
+    offsets: [
+      { east: 0, north: 22, label: '6:30 AM Start' },
+      { east: 26, north: 28, label: 'Morning Ridge' },
+      { east: 40, north: 4, label: 'Coffee Corner' },
+      { east: 22, north: -20, label: 'Sunny Overlook' },
+      { east: -8, north: -18, label: 'Park Bench' },
+      { east: -14, north: 8, label: 'Sunrise Beacon' },
+    ],
+  },
+  {
+    name: 'SUMMIT CROWN LOOP',
+    beaconNum: 6,
+    offsets: [
+      { east: 10, north: 24, label: 'Base Camp' },
+      { east: 34, north: 48, label: 'Skyline Step' },
+      { east: 12, north: 72, label: 'Cloud Crest' },
+      { east: -20, north: 60, label: 'Wind Chime' },
+      { east: -28, north: 28, label: 'Golden Ridge' },
+      { east: -4, north: 10, label: 'Summit Beacon' },
+    ],
+  },
+];
+
 /**
- * Generate a fun nearby demo trail loop around a starting point for instant testing.
+ * Generate a themed solo discovery trail loop around a starting point so playing alone
+ * in an empty city feels fresh, varied, and rewarding from step one!
  */
-export function buildDemoTrail(origin) {
-  const offsets = [
-    { east: 8, north: 22, label: 'Start Gate' },
-    { east: 26, north: 48, label: 'Orb Cluster' },
-    { east: 58, north: 52, label: 'Turn Beacon' },
-    { east: 72, north: 22, label: 'Hidden Cache' },
-    { east: 48, north: -8, label: 'Final Stretch' },
-    { east: 18, north: -16, label: 'Treasure Goal' },
-  ];
-  return offsets.map((o, idx) => ({
+export function buildDemoTrail(origin, chapterIdx = 0) {
+  const chapter = SOLO_CHAPTERS[Math.abs(chapterIdx) % SOLO_CHAPTERS.length];
+  return chapter.offsets.map((o, idx) => ({
     ...offsetLatLng(origin, o.east, o.north),
     label: o.label,
+    chapterName: chapter.name,
     isMilestone: true,
     id: idx + 1,
   }));

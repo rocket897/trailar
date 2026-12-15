@@ -15,7 +15,7 @@ import {
   getNanoBananaSprite,
   loadMarketArtwork,
   loadProfile,
-} from './wardrobe.js?v=44';
+} from './wardrobe.js?v=45';
 import { initPWA } from './pwa.js?v=42';
 
 const EGG_STORAGE_KEY = 'bibo_easter_eggs_v1';

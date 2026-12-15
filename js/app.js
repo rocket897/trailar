@@ -18,19 +18,22 @@ import {
   latLngToLocalENU,
   offsetLatLng,
   searchPlace,
-} from './geo.js?v=44';
+  SOLO_CHAPTERS,
+} from './geo.js?v=45';
 import { SensorController } from './sensors.js?v=44';
-import { ARRenderer } from './ar-renderer.js?v=44';
+import { ARRenderer } from './ar-renderer.js?v=45';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
 import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=44';
 import {
   addProgress,
   countClaimable,
+  DAILY_PASSPORT_TASKS,
+  evaluateDailyPassport,
   getAnimatedSpriteSet,
   getNanoBananaSprite,
   loadMarketArtwork,
   loadProfile,
-} from './wardrobe.js?v=44';
+} from './wardrobe.js?v=45';
 import {
   playBeaconChord,
   playBreadcrumbChime,
@@ -122,6 +125,13 @@ class TrailApp {
     this.questStartSteps = 0;
     this._lastDisplayedSteps = -1;
     this._syncedSteps = 0;
+    this._soloChapterIdx = loadProfile().stats.quests || 0;
+    this._activeChapterName =
+      SOLO_CHAPTERS[this._soloChapterIdx % SOLO_CHAPTERS.length].name;
+    this._orbStreak = 0;
+    this._lastOrbAt = 0;
+    this._stepMilestones = [25, 50, 100, 200, 350, 500, 750, 1000, 1500, 2000];
+    this._nextStepMilestoneIdx = 0;
 
     this._lastFrameTime = performance.now();
     this._toastTimer = null;
@@ -351,7 +361,7 @@ class TrailApp {
       });
     });
 
-    // Tap Duo/Squad pill to wave at your matched Bibo or squad!
+    // Tap Duo/Squad/Solo pill: wave at squad OR view your Daily Solo Passport & cheer Bibo!
     this.dom.duoPill.addEventListener('click', () => {
       unlockAudio();
       if (this.duo.status === 'matched' || this.duo.squadSize > 1) {
@@ -364,7 +374,16 @@ class TrailApp {
           this.showToast(`Squad ×${this.duo.squadSize} waved! Looking for Bibo #${this.duo.nextBiboNumber}…`);
         }
       } else {
-        this.showToast(`Looking for Bibo #${this.duo.nextBiboNumber} to meet up with…`);
+        playMascotBoop(2);
+        this.ar.triggerBuddyCelebrate();
+        this._popPill(this.dom.duoPill);
+        const p = loadProfile();
+        const d = p.daily;
+        const done = d.stamps.length;
+        const total = DAILY_PASSPORT_TASKS.length;
+        this.showToast(
+          `SOLO PASSPORT (${done}/${total}) · ${d.steps}/50 steps · ${d.orbs}/6 orbs · Nearby radar ON!`
+        );
       }
     });
 
@@ -1225,22 +1244,21 @@ class TrailApp {
 
   _onDuoStatus(status, partner, mode) {
     if (!this.dom.duoPill || !this.dom.duoText) return;
-    if (status === 'offline') {
-      this.dom.duoPill.classList.add('hidden');
-      return;
-    }
     this.dom.duoPill.classList.remove('hidden');
     const squadSize = this._getTotalSquadSize();
     const nextNum = squadSize + 1;
-    if (status === 'searching') {
-      this.dom.duoPill.classList.toggle('matched', squadSize > 1);
-      this.dom.duoText.textContent =
-        squadSize > 1
-          ? `SQUAD ×${squadSize} · FINDING BIBO #${nextNum}…`
-          : 'BIBO #1 · FINDING BIBO #2…';
-    } else if (status === 'matched' && partner) {
+    if (status === 'matched' && partner) {
       this.dom.duoPill.classList.add('matched');
       this._refreshDuoLabel(partner, mode);
+    } else if (squadSize > 1) {
+      this.dom.duoPill.classList.add('matched');
+      this.dom.duoText.textContent = `SQUAD ×${squadSize} · FINDING BIBO #${nextNum}…`;
+    } else {
+      // Solo Adventure mode in an empty city — uplifting & clear while live radar stays active!
+      this.dom.duoPill.classList.remove('matched');
+      const stamps = loadProfile().daily.stamps.length;
+      const total = DAILY_PASSPORT_TASKS.length;
+      this.dom.duoText.textContent = `SOLO · ${this._activeChapterName} · ${stamps}/${total} ★`;
     }
   }
 
@@ -1419,6 +1437,47 @@ class TrailApp {
     }
   }
 
+  _checkSoloMilestonesAndPassport({ stepsNow = null } = {}) {
+    // 1) Celebrate outdoor step milestones so walking alone always feels cheered on!
+    if (typeof stepsNow === 'number') {
+      while (
+        this._nextStepMilestoneIdx < this._stepMilestones.length &&
+        stepsNow >= this._stepMilestones[this._nextStepMilestoneIdx]
+      ) {
+        const target = this._stepMilestones[this._nextStepMilestoneIdx];
+        this._nextStepMilestoneIdx += 1;
+        addProgress({ orbs: 1 });
+        playBeaconChord();
+        this.ar.triggerBuddyCelebrate();
+        this._popPill(this.dom.stepPill);
+        this._popPill(this.dom.orbPill);
+        this.showToast(`${target.toLocaleString()} STEPS!! Bibo cheered & dropped +1 Bonus Orb!`);
+      }
+    }
+
+    // 2) Evaluate today's 3-stamp Solo Explorer Passport!
+    const pass = evaluateDailyPassport();
+    if (pass.newlyEarned.length > 0) {
+      this._refreshMarketBadge();
+      this._onDuoStatus(this.duo.status, this.duo.partner, this.duo.mode);
+      this._popPill(this.dom.duoPill);
+      this.ar.triggerBuddyCelebrate();
+      if (pass.allComplete) {
+        playVictoryFanfare();
+        this._spawnMeetupHudConfetti();
+        this.showToast(
+          `DAILY PASSPORT COMPLETE (3/3 ★)!! +${pass.bonusOrbs} Bonus Orbs earned!`
+        );
+      } else {
+        playBeaconChord();
+        const names = pass.newlyEarned.map((t) => t.title).join(' & ');
+        this.showToast(
+          `PASSPORT STAMP (${pass.stampsCount}/${pass.totalStamps} ★): ${names}! +${pass.bonusOrbs} Orbs`
+        );
+      }
+    }
+  }
+
   _showVictoryCard({
     isDuo = false,
     partnerName = '',
@@ -1426,6 +1485,8 @@ class TrailApp {
     nextBiboNumber = 3,
     orbs = 0,
     label = '',
+    chapterName = '',
+    nextChapterName = '',
   } = {}) {
     this.victoryShown = true;
     const questSteps = Math.max(0, this.sensors.steps - this.questStartSteps);
@@ -1448,17 +1509,23 @@ class TrailApp {
         this.dom.btnVictoryNew.textContent = `Find Bibo #${nextBiboNumber} →`;
       }
     } else {
+      const stamps = loadProfile().daily.stamps.length;
       if (this.dom.victoryArt) this.dom.victoryArt.src = './assets/art/bibo-victory-badge.jpg';
       if (this.dom.victoryStamp) {
-        this.dom.victoryStamp.textContent = 'CLEARED';
+        this.dom.victoryStamp.textContent =
+          stamps >= DAILY_PASSPORT_TASKS.length ? '3/3 DAILY STAMPS ★' : 'CHAPTER CLEARED!';
         this.dom.victoryStamp.classList.remove('duo');
       }
-      if (this.dom.victoryTitle) this.dom.victoryTitle.textContent = 'QUEST COMPLETE';
-      this.dom.victorySummary.textContent = label
-        ? `Reached ${label}.`
-        : 'Every orb on the trail collected.';
+      if (this.dom.victoryTitle) {
+        this.dom.victoryTitle.textContent = chapterName || 'QUEST COMPLETE';
+      }
+      this.dom.victorySummary.textContent = nextChapterName
+        ? `Every orb collected! Next solo walk: ${nextChapterName}.`
+        : label
+          ? `Reached ${label}.`
+          : 'Every orb on the trail collected.';
       if (this.dom.btnVictoryNew) {
-        this.dom.btnVictoryNew.textContent = 'New Quest';
+        this.dom.btnVictoryNew.textContent = nextChapterName ? 'Next Chapter →' : 'New Quest';
       }
     }
     this.dom.victoryModal.classList.remove('hidden');
@@ -1601,15 +1668,18 @@ class TrailApp {
     this.plannerMode = 'custom';
     this.isAutoStarterQuest = auto;
     this.obstacles = [];
-    this.rawCheckpoints = buildDemoTrail(this.sensors.position);
+    const chapter = SOLO_CHAPTERS[this._soloChapterIdx % SOLO_CHAPTERS.length];
+    this._activeChapterName = chapter.name;
+    this.rawCheckpoints = buildDemoTrail(this.sensors.position, this._soloChapterIdx);
     this.waypoints = densifyRoute(this.rawCheckpoints, 16);
     this.activeIndex = 0;
     this.victoryShown = false;
     this.questStartSteps = this.sensors.steps;
     this.ar.clearDuoMeetup();
     this.ar.resetTrailBuddy();
+    this._onDuoStatus(this.duo.status, this.duo.partner, this.duo.mode);
     if (!silent) {
-      this.showToast(`${this.waypoints.length} orbs spawned nearby`);
+      this.showToast(`${chapter.name} · ${this.waypoints.length} orbs ahead!`);
     }
   }
 
@@ -1780,7 +1850,7 @@ class TrailApp {
       !this.duoRouteTarget
     ) {
       this.reanchoredStarterToGps = true;
-      this.rawCheckpoints = buildDemoTrail(this.sensors.position);
+      this.rawCheckpoints = buildDemoTrail(this.sensors.position, this._soloChapterIdx);
       this.waypoints = densifyRoute(this.rawCheckpoints, 16);
       this.ar.resetTrailBuddy();
     }
@@ -1793,11 +1863,12 @@ class TrailApp {
         ? this.ar.xrLastEffectiveHeading
         : this.sensors.heading;
 
-    // Live step counter with subtle bounce on increment + persist steps for Marketplace claims!
+    // Live step counter with subtle bounce on increment + persist steps & check milestones!
     const steps = this.sensors.steps;
     if (steps > this._syncedSteps) {
       addProgress({ steps: steps - this._syncedSteps });
       this._syncedSteps = steps;
+      this._checkSoloMilestonesAndPassport({ stepsNow: steps });
     }
     if (steps !== this._lastDisplayedSteps) {
       const grew = this._lastDisplayedSteps >= 0 && steps > this._lastDisplayedSteps;
@@ -1842,6 +1913,14 @@ class TrailApp {
       addProgress({ orbs: 1 });
       this._popPill(this.dom.orbPill);
 
+      const nowMs = Date.now();
+      if (this._lastOrbAt && nowMs - this._lastOrbAt <= 65000) {
+        this._orbStreak += 1;
+      } else {
+        this._orbStreak = 1;
+      }
+      this._lastOrbAt = nowMs;
+
       if (isFinal) {
         const partner = this.duo.status === 'matched' ? this.duo.partner : null;
         const verifiedNearPartner =
@@ -1857,22 +1936,38 @@ class TrailApp {
           this._celebrateDuoMeetup(partner);
         } else {
           playVictoryFanfare();
+          this._spawnMeetupHudConfetti();
           if (partner && partner.hasGps && this.sensors.hasRealGps) {
             // Partner moved since this trail was created — re-route toward their updated spot!
             this.showToast(`${partner.name} moved! Updating trail toward them…`);
             this._routeToPartner(partner, { force: true });
-          } else if (!this.victoryShown) {
-            this._showVictoryCard({
-              isDuo: false,
-              orbs: this.waypoints.length,
-              label: nextWp.label || '',
-            });
+          } else {
+            const clearedChapter = this._activeChapterName;
+            addProgress({ quests: 1 });
+            this._soloChapterIdx += 1;
+            const nextChapter =
+              SOLO_CHAPTERS[this._soloChapterIdx % SOLO_CHAPTERS.length].name;
+            this._activeChapterName = nextChapter;
+            this._checkSoloMilestonesAndPassport();
+            if (!this.victoryShown) {
+              this._showVictoryCard({
+                isDuo: false,
+                orbs: this.waypoints.length,
+                label: nextWp.label || '',
+                chapterName: clearedChapter,
+                nextChapterName: nextChapter,
+              });
+            }
           }
         }
         return;
       } else {
         playBreadcrumbChime();
-        const label = nextWp.label ? `${nextWp.label} reached` : `+1 ORB (${this.activeIndex}/${this.waypoints.length})`;
+        this._checkSoloMilestonesAndPassport();
+        const streakTag = this._orbStreak >= 2 ? ` · STREAK ×${this._orbStreak}!` : '';
+        const label = nextWp.label
+          ? `${nextWp.label} reached${streakTag}`
+          : `+1 ORB (${this.activeIndex}/${this.waypoints.length})${streakTag}`;
         this.showToast(label);
       }
     }

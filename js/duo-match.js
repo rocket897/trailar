@@ -9,7 +9,7 @@
 //   - Exact GPS is only exchanged inside the private matched room after both explorers pair.
 //   - Matchmaking strictly enforces a local walkable radius (<= 5 km) and requires valid GPS.
 
-import { haversineDistance } from './geo.js?v=44';
+import { haversineDistance } from './geo.js?v=45';
 
 const SUPABASE_URL = 'https://pqrrgnvjocofeazswerw.supabase.co';
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_tOu0bXrFAercs9IBDlPWuQ_xqGnFw8i';

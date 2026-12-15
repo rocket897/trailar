@@ -25,7 +25,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Space+Mono:wght@700&display=swap" rel="stylesheet" />
 
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css?v=44" />
+  <link rel="stylesheet" href="./styles.css?v=45" />
 
   <script type="importmap">
     {
@@ -257,19 +257,40 @@
       </div>
 
       <div class="splash-hero">
-        <div id="hero-trail-mark" class="trail-mark" role="button" aria-label="Tickle Bibo">
-          <canvas id="hero-bibo-canvas" class="hero-icon-art" width="240" height="240" aria-label="Animated Bibo"></canvas>
-        </div>
-
         <h1 class="game-title">
           BIBO<span class="title-stamp">.RUN</span>
         </h1>
         <p class="splash-tagline">
           Step outside. Follow Bibo.
         </p>
+
+        <div id="hero-trail-mark" class="trail-mark" role="button" aria-label="Tickle Bibo">
+          <canvas id="hero-bibo-canvas" class="hero-icon-art" width="280" height="280" aria-label="Animated Bibo"></canvas>
+        </div>
+
+        <div class="splash-chain-pill" aria-label="How Bibo works">
+          <span>🧡 #1</span>
+          <span class="chain-arrow">→</span>
+          <span>💙 #2</span>
+          <span class="chain-arrow">→</span>
+          <span>💚 #3+</span>
+          <span class="chain-caption">MEET &amp; GROW SQUAD</span>
+        </div>
       </div>
 
       <div class="splash-footer">
+        <button id="btn-launch-live" class="play-btn" type="button">
+          <span class="cta-label">START RUN</span>
+          <span class="play-arrow" aria-hidden="true">→</span>
+        </button>
+
+        <nav class="splash-nav-grid" aria-label="Explore bibo.run">
+          <a class="art-pack-link market-link" href="./market.html">MARKET <span id="market-badge" class="market-badge hidden">0</span></a>
+          <a class="art-pack-link comics-link" href="./comics.html">COMICS</a>
+          <a class="art-pack-link blog-link" href="./blog.html">BLOG</a>
+          <a class="art-pack-link" href="./art.html">ART</a>
+        </nav>
+
         <aside id="pc-mobile-notice" class="pc-mobile-notice hidden" role="note" aria-label="Mobile availability notice">
           <div class="pc-notice-head">
             <span class="pc-notice-badge">
@@ -285,24 +306,15 @@
             <strong>bibo.run</strong> is available for <strong>Android</strong> &amp; <strong>iOS</strong> — open it on your phone to follow Bibo outdoors in AR.
           </p>
         </aside>
-        <button id="btn-launch-live" class="play-btn" type="button">
-          <span class="cta-label">START RUN</span>
-          <span class="play-arrow" aria-hidden="true">→</span>
-        </button>
+
         <div class="splash-bottom-meta">
-          <span id="splash-version-line" class="splash-version-line">v2.0.21</span>
-          <div class="splash-meta-links">
-            <button id="btn-install-pwa" class="art-pack-link install-link hidden" type="button">INSTALL</button>
-            <a class="art-pack-link market-link" href="./market.html">MARKET <span id="market-badge" class="market-badge hidden">0</span></a>
-            <a class="art-pack-link comics-link" href="./comics.html">COMICS</a>
-            <a class="art-pack-link blog-link" href="./blog.html">BLOG</a>
-            <a class="art-pack-link" href="./art.html">ART</a>
-          </div>
+          <span id="splash-version-line" class="splash-version-line">v2.0.22</span>
+          <button id="btn-install-pwa" class="art-pack-link install-link hidden" type="button">＋ INSTALL APP</button>
         </div>
       </div>
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=44"></script>
+  <script type="module" src="./js/app.js?v=45"></script>
 </body>
 </html>
