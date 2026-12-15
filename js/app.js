@@ -21,7 +21,7 @@ import {
   SOLO_CHAPTERS,
 } from './geo.js?v=48';
 import { SensorController } from './sensors.js?v=48';
-import { ARRenderer } from './ar-renderer.js?v=50';
+import { ARRenderer } from './ar-renderer.js?v=53';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
 import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=48';
 import {
@@ -2399,6 +2399,7 @@ class TrailApp {
         duoMode: this.duo.mode,
         goldenBeacon: this.duo.status === 'matched' ? this.duo.beacon : null,
         squadFollowers: this._getAllSquadFollowers(),
+        checkinPose: !this.runUnlocked && !this.dom.checkinGate?.classList.contains('hidden'),
         xrFrame,
       });
 

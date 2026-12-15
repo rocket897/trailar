@@ -1704,6 +1704,52 @@ export class ARRenderer {
     marker.rotation.y = -elapsed * 2.6;
   }
 
+  _updateCheckinPoseBuddy(headingDeg, elapsed) {
+    // Keep Bibo posing front-and-center in the viewfinder during Check-In Snap,
+    // regardless of GPS lock, compass heading, or phone pitch!
+    this.buddyState.pos = null;
+    this.buddy.visible = true;
+
+    this.camera.updateMatrixWorld();
+    const pos = new THREE.Vector3(0, -0.82, -3.1)
+      .applyQuaternion(this.camera.quaternion)
+      .add(this.camera.position);
+    this.buddy.position.copy(pos);
+    this.buddy.rotation.set(0, -headingDeg * DEG2RAD, 0);
+
+    const chonkMult = this.easterState.megaChonk ? 1.55 : 1.0;
+    this.buddy.scale.setScalar(1.18 * chonkMult);
+
+    const { spritePivot, spriteMesh, spriteFrames, marker, groundRing, hatOverlay } =
+      this.buddy.userData;
+    if (spriteFrames && spritePivot && spritePivot.visible) {
+      const pick = (v, rate) =>
+        Array.isArray(v) ? v[Math.floor(elapsed * rate) % v.length] : v;
+      const tex = pick(spriteFrames.cheer || spriteFrames.idle || spriteFrames.wait, 2.8);
+      const bounce = Math.abs(Math.sin(elapsed * 4.2));
+      spritePivot.position.y = bounce * 0.14;
+      spritePivot.rotation.z = Math.sin(elapsed * 4.2) * 0.08;
+      spritePivot.scale.set(1 + (1 - bounce) * 0.05, 1 - (1 - bounce) * 0.04, 1);
+      if (spriteMesh && spriteMesh.material.map !== tex) {
+        spriteMesh.material.map = tex;
+        spriteMesh.material.needsUpdate = true;
+      }
+    }
+    if (hatOverlay && hatOverlay.visible) {
+      const baseY = this._equippedHatId === 'hat-kitsune' ? 1.54 : 1.64;
+      hatOverlay.position.y = baseY + Math.sin(elapsed * 5.5) * 0.025;
+      hatOverlay.rotation.z = Math.sin(elapsed * 4.5) * 0.06;
+    }
+    if (marker) {
+      marker.position.y = 2.02 + Math.sin(elapsed * 3.8) * 0.1;
+      marker.rotation.y = elapsed * 2.6;
+      marker.scale.setScalar(1.15);
+    }
+    if (groundRing) {
+      groundRing.scale.setScalar(1.08 + Math.sin(elapsed * 4.5) * 0.12);
+    }
+  }
+
   _updateTrailBuddy(playerPos, renderOriginPos, waypoints, activeIndex, dt, elapsed) {
     const hasTrail =
       playerPos && renderOriginPos && waypoints && waypoints.length > 0;
@@ -2057,6 +2103,7 @@ export class ARRenderer {
     duoMode = null,
     goldenBeacon = null,
     squadFollowers = [],
+    checkinPose = false,
     xrFrame = null,
   }) {
     const dt = Math.min(this.clock.getDelta(), 0.1);
@@ -2164,7 +2211,10 @@ export class ARRenderer {
     this._updateWaypoints(activePlayerPos, renderOriginPos, waypoints, activeIndex, elapsed);
     this._updateTrailChevrons(renderOriginPos, waypoints, activeIndex, elapsed);
     const meetupPartner = duoPartner || this.duoMeetup.partnerSnapshot;
-    if (this.duoMeetup.active && meetupPartner) {
+    if (checkinPose) {
+      this._updateCheckinPoseBuddy(effectiveHeadingDeg, elapsed);
+      this._updatePartnerBuddy(null, null, null, null, [], dt, elapsed);
+    } else if (this.duoMeetup.active && meetupPartner) {
       this._updateDuoMeetupAnimation(
         activePlayerPos,
         renderOriginPos,
