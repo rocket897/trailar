@@ -1110,120 +1110,19 @@ body.xr-active #camera-video {
   color: var(--blaze-dark);
 }
 
-/* Compulsory Bibo Snap Check-In Gate */
-.checkin-gate {
+.snap-flash {
   position: fixed;
   inset: 0;
-  z-index: 40;
+  z-index: 95;
   pointer-events: none;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  align-items: center;
-  padding: max(18px, env(safe-area-inset-top)) 16px max(22px, env(safe-area-inset-bottom));
+  background: #fffdf8;
+  opacity: 0;
+  animation: snapShutterFlash 260ms ease-out forwards;
 }
 
-.checkin-banner {
-  pointer-events: auto;
-  width: min(100%, 380px);
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.checkin-pill {
-  align-self: flex-start;
-  padding: 3px 8px;
-  background: var(--gold);
-  color: var(--ink);
-  border: 2px solid var(--ink);
-  border-radius: 7px;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-}
-
-.checkin-copy {
-  font-size: 13.5px;
-  line-height: 1.4;
-  font-weight: 700;
-  color: var(--ink-soft);
-}
-
-.checkin-copy strong {
-  color: var(--ink);
-}
-
-.checkin-bar {
-  pointer-events: auto;
-  width: min(100%, 344px);
-  display: grid;
-  grid-template-columns: 0.9fr 1.6fr;
-  gap: 10px;
-}
-
-.checkin-snap-btn {
-  padding: 15px 12px;
-  font-size: 13px;
-}
-
-/* Opt-In / Check-In Trail Postcard Snapshot Modal */
-.snapshot-sheet {
-  max-width: 390px;
-}
-
-.snapshot-preview-wrap {
-  position: relative;
-  width: 100%;
-  max-height: 46vh;
-  overflow: hidden;
-  border: 2.5px solid var(--ink);
-  border-radius: 14px;
-  background: var(--ink);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.snapshot-preview-img {
-  display: block;
-  width: 100%;
-  max-height: 46vh;
-  object-fit: contain;
-}
-
-.snapshot-size-pill {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  padding: 3px 8px;
-  background: var(--paper);
-  color: var(--ink);
-  border: 2px solid var(--ink);
-  border-radius: 8px;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-}
-
-.snapshot-consent-note {
-  font-size: 12.5px;
-  line-height: 1.45;
-  color: var(--ink-soft);
-  font-weight: 700;
-}
-
-.snapshot-consent-note strong {
-  color: var(--ink);
-}
-
-.snapshot-actions {
-  display: grid;
-  grid-template-columns: 1.25fr 1fr;
-  gap: 8px;
+@keyframes snapShutterFlash {
+  0% { opacity: 0.72; }
+  100% { opacity: 0; }
 }
 
 /* ==========================================================================
