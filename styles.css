@@ -761,19 +761,18 @@ body.xr-active #camera-video {
 }
 
 .splash-contact-link {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px;
   color: var(--ink-soft);
-  text-decoration: underline;
-  text-decoration-thickness: 1.5px;
-  text-underline-offset: 3px;
-  transition: color 0.12s ease;
+  text-decoration: none;
+  transition: color 0.12s ease, transform 0.12s ease;
 }
 
 .splash-contact-link:hover {
   color: var(--blaze);
+  transform: translateY(-1px);
 }
 
 .art-pack-link {
