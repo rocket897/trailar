@@ -89,6 +89,7 @@ export class DuoMatchmaker {
 
     this._pendingInviteTo = null;
     this._pendingInviteAt = 0;
+    this._skippedTargets = new Map(); // id -> expireTs (temporarily skip far-away Bibo after Detour)
     this._heartbeatTimer = null;
     this._lobbyTrackTimer = null;
   }
@@ -242,6 +243,68 @@ export class DuoMatchmaker {
     this._tryMatchFromLobby();
   }
 
+  /**
+   * DETOUR: Switch away from a far-away Bibo and immediately search for the NEAREST live Bibo
+   * from the player's current GPS location right now!
+   */
+  async detourToNearest(snapshot = {}) {
+    Object.assign(this._mySnapshot, snapshot);
+    const prevPartner = this.partner;
+    const prevName = prevPartner ? prevPartner.name : null;
+
+    if (this.status === 'offline' || !this.lobby) {
+      return { found: false, offline: true, prevName };
+    }
+
+    // Temporarily skip the far-away Bibo we just detoured away from (25s cooldown)
+    if (prevPartner && prevPartner.id) {
+      this._skippedTargets.set(prevPartner.id, Date.now() + 25000);
+    }
+
+    // Let the previous target (or squad) know we're re-targeting from a new location
+    if (this.room && prevPartner) {
+      try {
+        this.room.send({
+          type: 'broadcast',
+          event: 'squad_detour',
+          payload: {
+            from: this.myId,
+            name: this.myName,
+            oldTargetId: prevPartner.id,
+            ts: Date.now(),
+          },
+        });
+      } catch {
+        // ignore
+      }
+    }
+
+    // If we were solo (no met squadmates yet), leave the old 1-on-1 room cleanly
+    if (this.squadMembers.size === 0 && this.room) {
+      try {
+        await this.client.removeChannel(this.room);
+      } catch {
+        // ignore
+      }
+      this.room = null;
+      this.roomId = null;
+    }
+
+    this.partner = null;
+    this._pendingInviteTo = null;
+    this._setStatus('searching');
+    await this._trackLobbyPresence();
+
+    const scan = this._tryMatchFromLobby({ forceInvite: true });
+    return {
+      found: Boolean(scan && scan.found),
+      candidate: scan ? scan.candidate : null,
+      distanceMeters: scan ? scan.distanceMeters : null,
+      prevName,
+      offline: false,
+    };
+  }
+
   _serializeSquadList() {
     const list = [
       {
@@ -372,10 +435,16 @@ export class DuoMatchmaker {
     }
   }
 
-  _tryMatchFromLobby() {
-    if (this.status !== 'searching' || !this.lobby) return;
+  _tryMatchFromLobby({ forceInvite = false } = {}) {
+    if (this.status !== 'searching' || !this.lobby) return { found: false };
     // Only the Squad Leader initiates invites so Squad #1+#2 never splits into two separate hunts!
-    if (!this.isSquadLeader()) return;
+    if (!this.isSquadLeader()) return { found: false };
+
+    const now = Date.now();
+    // Prune expired Detour skip cooldowns
+    for (const [id, exp] of this._skippedTargets.entries()) {
+      if (exp <= now) this._skippedTargets.delete(id);
+    }
 
     const state = this.lobby.presenceState();
     const candidates = [];
@@ -383,15 +452,16 @@ export class DuoMatchmaker {
       for (const p of entries) {
         if (!p || !p.id || p.id === this.myId) continue;
         if (this.metIds.has(p.id)) continue; // Already in our squad!
+        if (this._skippedTargets.has(p.id)) continue; // Recently detoured away from this far Bibo
         if (p.status !== 'searching') continue;
         // Only target solo players or another squad's leader so we don't invite non-leader followers
         if (p.squadSize > 1 && p.isLeader === false) continue;
         candidates.push(p);
       }
     }
-    if (candidates.length === 0) return;
+    if (candidates.length === 0) return { found: false };
 
-    // Sort closest real-GPS peer first
+    // Sort strictly by closest real-GPS peer from user's CURRENT location!
     const myPos = this._mySnapshot;
     candidates.sort((a, b) => {
       const da = myPos.hasGps && a.hasGps ? haversineDistance(myPos, a) : 1e9;
@@ -401,16 +471,18 @@ export class DuoMatchmaker {
 
     const target = candidates[0];
     const targetSize = Number(target.squadSize) || 1;
+    const distanceMeters =
+      myPos.hasGps && target.hasGps ? haversineDistance(myPos, target) : null;
 
-    // Larger squad leads the invite; tie-break by smaller ID to avoid dual-room races!
+    // Larger squad leads the invite; tie-break by smaller ID (or immediate on explicit Detour!)
     const shouldInitiate =
+      forceInvite ||
       this.squadSize > targetSize ||
       (this.squadSize === targetSize && this.myId < target.id);
 
     if (shouldInitiate) {
-      const now = Date.now();
-      if (this._pendingInviteTo === target.id && now - this._pendingInviteAt < 2800) {
-        return;
+      if (!forceInvite && this._pendingInviteTo === target.id && now - this._pendingInviteAt < 2800) {
+        return { found: true, candidate: target, distanceMeters };
       }
       this._pendingInviteTo = target.id;
       this._pendingInviteAt = now;
@@ -439,6 +511,8 @@ export class DuoMatchmaker {
         },
       });
     }
+
+    return { found: true, candidate: target, distanceMeters };
   }
 
   async _handleInvite(payload) {
@@ -585,6 +659,14 @@ export class DuoMatchmaker {
       ch.on('broadcast', { event: 'duo_wave' }, ({ payload }) => {
         if (!payload || payload.from === this.myId) return;
         this.onPartnerWave(payload);
+      });
+
+      // Handle a peer detouring to a nearer Bibo from their new location
+      ch.on('broadcast', { event: 'squad_detour' }, ({ payload }) => {
+        if (!payload || payload.from === this.myId) return;
+        if (this.partner && (payload.from === this.partner.id || payload.oldTargetId === this.partner.id)) {
+          this._onCurrentTargetLeft();
+        }
       });
 
       // Squad Leader announces Bibo #3, #4, #5... to all existing squadmates!

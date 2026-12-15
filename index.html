@@ -121,11 +121,11 @@
         </svg>
         <span>TRAIL</span>
       </button>
-      <button id="btn-obstacle" class="dock-btn dock-btn-warn" type="button">
+      <button id="btn-obstacle" class="dock-btn dock-btn-warn" type="button" aria-label="Detour to nearest Bibo">
         <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M4 18h16L12 5 4 18Z" />
-          <path d="M12 10v3.5" />
-          <circle cx="12" cy="15.8" r="0.6" fill="currentColor" />
+          <circle cx="12" cy="12" r="7" />
+          <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />
+          <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
         </svg>
         <span>DETOUR</span>
       </button>
@@ -277,7 +277,7 @@
           <span class="play-arrow" aria-hidden="true">→</span>
         </button>
         <div class="splash-bottom-meta">
-          <span id="splash-version-line" class="splash-version-line">v2.0.15</span>
+          <span id="splash-version-line" class="splash-version-line">v2.0.16</span>
           <div class="splash-meta-links">
             <a class="art-pack-link market-link" href="./market.html">MARKET <span id="market-badge" class="market-badge hidden">0</span></a>
             <a class="art-pack-link comics-link" href="./comics.html">COMICS</a>
@@ -289,6 +289,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=39"></script>
+  <script type="module" src="./js/app.js?v=40"></script>
 </body>
 </html>

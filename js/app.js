@@ -22,7 +22,7 @@ import {
 import { SensorController } from './sensors.js?v=19';
 import { ARRenderer } from './ar-renderer.js?v=39';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
-import { DuoMatchmaker, SQUAD_COLORS } from './duo-match.js?v=39';
+import { DuoMatchmaker, SQUAD_COLORS } from './duo-match.js?v=40';
 import {
   addProgress,
   countClaimable,
@@ -401,8 +401,8 @@ class TrailApp {
       }
     });
 
-    // Bottom dock buttons
-    this.dom.btnObstacle.addEventListener('click', () => this.markPathBlockedAndReroute());
+    // Bottom dock buttons — DETOUR switches to the nearest live Bibo from your current location!
+    this.dom.btnObstacle.addEventListener('click', () => this.detourToNearestBibo());
 
     // Victory modal buttons
     this.dom.btnVictoryNew.addEventListener('click', () => {
@@ -1366,7 +1366,7 @@ class TrailApp {
     }
   }
 
-  spawnDemoTrail({ auto = false } = {}) {
+  spawnDemoTrail({ auto = false, silent = false } = {}) {
     this.plannerMode = 'custom';
     this.isAutoStarterQuest = auto;
     this.obstacles = [];
@@ -1377,7 +1377,9 @@ class TrailApp {
     this.questStartSteps = this.sensors.steps;
     this.ar.clearDuoMeetup();
     this.ar.resetTrailBuddy();
-    this.showToast(`${this.waypoints.length} orbs spawned nearby`);
+    if (!silent) {
+      this.showToast(`${this.waypoints.length} orbs spawned nearby`);
+    }
   }
 
   clearTrail() {
@@ -1390,6 +1392,60 @@ class TrailApp {
     this.ar.clearDuoMeetup();
     this.ar.resetTrailBuddy();
     this.showToast('Trail cleared');
+  }
+
+  /**
+   * User tapped "DETOUR" — switches away from any far-away Bibo and immediately searches
+   * for the NEAREST live Bibo from the player's current GPS location right now!
+   */
+  async detourToNearestBibo() {
+    unlockAudio();
+    playRerouteChime();
+    this._popPill(this.dom.btnObstacle);
+    if (this.dom.duoPill) this._popPill(this.dom.duoPill);
+
+    const curPos =
+      (this.ar.isXRActive && this.ar.xrLastEffectivePos) || this.sensors.position;
+
+    this.duoMeetupCelebrated = false;
+    this.duoRouteTarget = null;
+    this._lastDuoRouteAt = 0;
+    this.ar.clearDuoMeetup();
+
+    const res = await this.duo.detourToNearest({
+      lat: curPos.lat,
+      lng: curPos.lng,
+      hasGps: this.sensors.hasRealGps,
+      heading: this.sensors.heading,
+      steps: this.sensors.steps,
+      orbs: this.activeIndex,
+      totalOrbs: this.waypoints.length,
+    });
+
+    const nextNum = this._getTotalSquadSize() + 1;
+    if (res.found && res.candidate) {
+      const distStr =
+        typeof res.distanceMeters === 'number'
+          ? ` · ${formatDistance(res.distanceMeters)}`
+          : '';
+      this.showToast(
+        `DETOUR! Locking onto nearest Bibo #${nextNum} (${res.candidate.name}${distStr})…`
+      );
+      return;
+    }
+
+    // No closer live Bibo immediately waiting — re-anchor a fresh trail right at your current spot
+    // while continuing to scan for the nearest live Bibo from where you are right now!
+    this.spawnDemoTrail({ auto: false, silent: true });
+    if (res.offline) {
+      this.showToast('DETOUR! Fresh Bibo trail dropped at your current location!');
+    } else if (res.prevName) {
+      this.showToast(
+        `DETOUR! Left ${res.prevName} — finding nearest Bibo #${nextNum} from here…`
+      );
+    } else {
+      this.showToast(`DETOUR! Scanning for the nearest Bibo #${nextNum} from where you are…`);
+    }
   }
 
   /**
