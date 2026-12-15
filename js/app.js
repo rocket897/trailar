@@ -21,7 +21,7 @@ import {
   SOLO_CHAPTERS,
 } from './geo.js?v=56';
 import { SensorController } from './sensors.js?v=48';
-import { ARRenderer } from './ar-renderer.js?v=57';
+import { ARRenderer } from './ar-renderer.js?v=58';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
 import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=48';
 import {
@@ -29,7 +29,7 @@ import {
   formatHandshakeCode,
   parseHandshakePayload,
   scanBiboQrFromVideo,
-} from './qr-handshake.js?v=48';
+} from './qr-handshake.js?v=58';
 import {
   addProgress,
   countClaimable,
@@ -52,7 +52,7 @@ import {
 import {
   captureCompressedSnapshot,
   uploadOptInSnapshot,
-} from './snapshot.js?v=55';
+} from './snapshot.js?v=58';
 import {
   discoverEgg,
   hasClaimedBeaconToday,
@@ -1943,6 +1943,7 @@ class TrailApp {
         arRenderer: this.ar,
         steps: 0,
         orbs: 0,
+        requireCamera: true,
       });
       await uploadOptInSnapshot({
         blob: snap.blob,
@@ -1962,10 +1963,23 @@ class TrailApp {
       playBreadcrumbChime();
       this.showToast('Bibo snapped! Follow Bibo along the trail!');
     } catch (err) {
-      console.warn('[bibo.run] Align snap upload failed:', err);
-      this.showToast('Could not share snap right now — tap SNAP BIBO to retry.');
-      if (btn) btn.disabled = false;
-      if (lbl) lbl.textContent = 'SNAP BIBO';
+      console.warn('[bibo.run] Align snap failed:', err);
+      if (err && err.code === 'NO_CAMERA_FRAME') {
+        // Never upload a placeholder image — let player enter trail if device has no live camera capture
+        this.runUnlocked = true;
+        this._alignActive = false;
+        if (this.dom.alignStage) {
+          this.dom.alignStage.classList.add('hidden');
+        }
+        this.spawnDemoTrail({ auto: true, silent: true });
+        this._enterApp();
+        this._startLiveRunServices();
+        this.showToast('Live camera capture unavailable here — starting trail without snap.');
+      } else {
+        this.showToast('Could not share snap right now — tap SNAP BIBO to retry.');
+        if (btn) btn.disabled = false;
+        if (lbl) lbl.textContent = 'SNAP BIBO';
+      }
     } finally {
       this._uploadingSnapshot = false;
     }
@@ -2565,6 +2579,7 @@ class TrailApp {
         arRenderer: this.ar,
         steps: Math.max(0, Math.round(this.sensors.steps || 0)),
         orbs: this.activeIndex || 0,
+        requireCamera: true,
       });
       await uploadOptInSnapshot({
         blob: snap.blob,
@@ -2576,7 +2591,11 @@ class TrailApp {
       this.showToast(`Shared Bibo snap! (${kb} KB)`);
     } catch (err) {
       console.warn('[bibo.run] In-run snap share failed:', err);
-      this.showToast('Could not share Bibo snap right now.');
+      if (err && err.code === 'NO_CAMERA_FRAME') {
+        this.showToast('Live camera frame unavailable — no snap was uploaded.');
+      } else {
+        this.showToast('Could not share Bibo snap right now.');
+      }
     } finally {
       this._uploadingSnapshot = false;
       if (btn) btn.disabled = false;

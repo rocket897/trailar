@@ -160,20 +160,32 @@ export function encodeQrMatrixV2L(text) {
   }
 
   // Format bits for EC Level L (01) + Mask 0 (000) -> 15-bit BCH string = 0x77c4 (111011111000100)
+  // Bit 14 is MSB, Bit 0 is LSB (ISO/IEC 18004 Figure 25):
+  //   Copy 1 (top-left):
+  //     Row 8, cols [0, 1, 2, 3, 4, 5, 7, 8] -> bits 14..7
+  //     Col 8, rows [7, 5, 4, 3, 2, 1, 0]    -> bits 6..0
+  //   Copy 2 (bottom-left + top-right):
+  //     Col 8, rows [size-1 .. size-7]       -> bits 14..8  (row size-8 is always-dark module!)
+  //     Row 8, cols [size-8 .. size-1]       -> bits 7..0
   const fmt = 0x77c4;
   const fBit = (idx) => (fmt >> idx) & 1;
-  // Top-left horizontal & vertical
+
   const topLeftH = [0, 1, 2, 3, 4, 5, 7, 8];
-  const topLeftV = [8, 7, 5, 4, 3, 2, 1, 0];
   for (let i = 0; i < 8; i++) {
     mat[8][topLeftH[i]] = fBit(14 - i);
-    mat[size - 1 - i][8] = fBit(i);
   }
+  const topLeftV = [7, 5, 4, 3, 2, 1, 0];
   for (let i = 0; i < 7; i++) {
-    mat[topLeftV[i]][8] = fBit(i);
+    mat[topLeftV[i]][8] = fBit(6 - i);
+  }
+
+  for (let i = 0; i < 7; i++) {
+    mat[size - 1 - i][8] = fBit(14 - i);
+  }
+  mat[size - 8][8] = 1; // Always-dark module (4*V + 9, 8) = (17, 8)
+  for (let i = 0; i < 8; i++) {
     mat[8][size - 8 + i] = fBit(7 - i);
   }
-  mat[8][size - 1] = fBit(0);
 
   return mat;
 }
@@ -188,7 +200,7 @@ export function drawHandshakeQrCanvas(canvas, code) {
   const h = canvas.height;
   const mat = encodeQrMatrixV2L(`BIBO:${code}`);
   const n = mat.length;
-  const quiet = 3;
+  const quiet = 4;
   const cell = Math.floor(Math.min(w, h) / (n + quiet * 2));
   const total = cell * (n + quiet * 2);
   const offX = Math.floor((w - total) / 2);

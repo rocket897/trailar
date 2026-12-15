@@ -2316,16 +2316,22 @@ export class ARRenderer {
 
     if (isXR && this._pendingSnapRequest) {
       const req = this._pendingSnapRequest;
-      this._pendingSnapRequest = null;
       try {
         const cameraCanvas = this._captureXRCameraCanvas(xrFrame);
-        const xrCam = this.renderer.xr.getCamera(this.camera);
-        const srcCam = xrCam && xrCam.cameras && xrCam.cameras[0] ? xrCam.cameras[0] : xrCam;
-        const arCanvas = this._captureSceneToCanvas(req.outW, req.outH, srcCam, {
-          transparent: Boolean(cameraCanvas),
-        });
-        req.resolve({ cameraCanvas, arCanvas });
+        // Retry up to 3 XR frames if camera-access texture isn't populated on the first frame
+        if (!cameraCanvas && req.attempts < 3) {
+          req.attempts += 1;
+        } else {
+          this._pendingSnapRequest = null;
+          const xrCam = this.renderer.xr.getCamera(this.camera);
+          const srcCam = xrCam && xrCam.cameras && xrCam.cameras[0] ? xrCam.cameras[0] : xrCam;
+          const arCanvas = this._captureSceneToCanvas(req.outW, req.outH, srcCam, {
+            transparent: Boolean(cameraCanvas),
+          });
+          req.resolve({ cameraCanvas, arCanvas });
+        }
       } catch (err) {
+        this._pendingSnapRequest = null;
         console.warn('[ARRenderer] XR snapshot capture failed:', err);
         req.resolve({ cameraCanvas: null, arCanvas: null });
       }
@@ -2762,7 +2768,7 @@ export class ARRenderer {
           }
           finish({ cameraCanvas: null, arCanvas: null });
         }, 1200);
-        this._pendingSnapRequest = { outW, outH, resolve: finish };
+        this._pendingSnapRequest = { outW, outH, attempts: 0, resolve: finish };
       });
     }
 

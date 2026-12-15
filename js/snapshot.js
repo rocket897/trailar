@@ -88,9 +88,37 @@ function canvasToBlob(canvas, mimeType, quality) {
   });
 }
 
+function hasRealCameraPixels(ctx, width, height) {
+  try {
+    const cols = 8;
+    const rows = 8;
+    let nonZero = 0;
+    let minLuma = 255;
+    let maxLuma = 0;
+    for (let r = 1; r <= rows; r++) {
+      const y = Math.min(height - 1, Math.floor((r * height) / (rows + 1)));
+      for (let c = 1; c <= cols; c++) {
+        const x = Math.min(width - 1, Math.floor((c * width) / (cols + 1)));
+        const d = ctx.getImageData(x, y, 1, 1).data;
+        if (d[3] === 0) continue;
+        const luma = (d[0] * 77 + d[1] * 150 + d[2] * 29) >> 8;
+        if (luma > 3) nonZero += 1;
+        if (luma < minLuma) minLuma = luma;
+        if (luma > maxLuma) maxLuma = luma;
+      }
+    }
+    // Reject solid-black / empty uninitialized frames (require visible detail or brightness)
+    return nonZero >= 4 && (maxLuma - minLuma >= 6 || maxLuma >= 20);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Captures the current camera frame + AR overlay into a compressed local JPEG Blob.
  * Does NOT upload anything.
+ * When `requireCamera` is true (default), throws `NO_CAMERA_FRAME` instead of
+ * returning a placeholder sky image so SHARE SNAP never uploads a fake/empty frame.
  */
 export async function captureCompressedSnapshot({
   video,
@@ -98,6 +126,7 @@ export async function captureCompressedSnapshot({
   arRenderer,
   steps = 0,
   orbs = 0,
+  requireCamera = true,
 } = {}) {
   const vw = window.innerWidth || 720;
   const vh = window.innerHeight || 1280;
@@ -121,21 +150,35 @@ export async function captureCompressedSnapshot({
     }
   }
 
-  // 2) Background: WebXR ARCore camera -> standard <video> camera -> sunlit fallback sky
+  // 2) Background: WebXR ARCore camera -> standard <video> camera (verified non-blank!)
   let drewCamera = false;
   if (layers && layers.cameraCanvas && layers.cameraCanvas.width > 0) {
-    drewCamera = drawCoverSource(
-      ctx,
-      layers.cameraCanvas,
-      layers.cameraCanvas.width,
-      layers.cameraCanvas.height,
-      outW,
-      outH
-    );
-  } else if (video && video.readyState >= 2 && video.videoWidth > 0) {
-    drewCamera = drawCoverSource(ctx, video, video.videoWidth, video.videoHeight, outW, outH);
+    if (
+      drawCoverSource(
+        ctx,
+        layers.cameraCanvas,
+        layers.cameraCanvas.width,
+        layers.cameraCanvas.height,
+        outW,
+        outH
+      )
+    ) {
+      drewCamera = hasRealCameraPixels(ctx, outW, outH);
+    }
   }
+  if (!drewCamera && video && video.readyState >= 2 && video.videoWidth > 0) {
+    ctx.clearRect(0, 0, outW, outH);
+    if (drawCoverSource(ctx, video, video.videoWidth, video.videoHeight, outW, outH)) {
+      drewCamera = hasRealCameraPixels(ctx, outW, outH);
+    }
+  }
+
   if (!drewCamera) {
+    if (requireCamera) {
+      const err = new Error('Live camera frame unavailable');
+      err.code = 'NO_CAMERA_FRAME';
+      throw err;
+    }
     drawFallbackSky(ctx, outW, outH);
   }
 
