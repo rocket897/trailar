@@ -153,6 +153,9 @@ export class DuoMatchmaker {
 
   async _callServer(payload) {
     if (!this.accessToken) return { ok: false, error: 'unauthenticated' };
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return { ok: false, error: 'offline' };
+    }
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 7500);
     try {
@@ -182,6 +185,12 @@ export class DuoMatchmaker {
   async start(initialSnapshot = {}) {
     if (this.status !== 'offline') return;
     Object.assign(this._mySnapshot, initialSnapshot);
+
+    // Stay cleanly in zero-wait Solo Offline mode when browser has no connectivity
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      this._setStatus('offline');
+      return;
+    }
 
     try {
       const createClient = await loadCreateClient();
@@ -642,6 +651,14 @@ export class DuoMatchmaker {
  * STRICT PRIVACY: Tracks ONLY ephemeral ID & 'online' status — ZERO GPS/location data!
  */
 export function observeLiveBiboCount(onUpdate) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    try {
+      onUpdate({ liveCount: 1, walkingCount: 0 });
+    } catch {
+      // ignore
+    }
+    return async () => {};
+  }
   let active = true;
   let client = null;
   let channel = null;

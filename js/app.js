@@ -23,7 +23,7 @@ import {
 import { SensorController } from './sensors.js?v=61';
 import { ARRenderer } from './ar-renderer.js?v=58';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
-import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=48';
+import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=62';
 import {
   drawHandshakeQrCanvas,
   formatHandshakeCode,
@@ -52,6 +52,7 @@ import {
 } from './sound.js?v=38';
 import {
   captureCompressedSnapshot,
+  downloadSnapshot,
   uploadOptInSnapshot,
 } from './snapshot.js?v=58';
 import {
@@ -66,6 +67,8 @@ import {
 const COLLECT_RADIUS_METERS = 11; // Geofence radius to collect an orb/waypoint
 const OFF_ROUTE_THRESHOLD_METERS = 35; // Auto-reroute distance in walking-route mode
 const AUTO_REROUTE_COOLDOWN_MS = 12000;
+const ACTIVE_TRAIL_STORAGE_KEY = 'bibo_active_trail_v1';
+const ACTIVE_TRAIL_TTL_MS = 2 * 60 * 60 * 1000; // Preserve unfinished solo trail for 2 hours
 
 function isMobileDevice() {
   if (navigator.userAgentData && navigator.userAgentData.mobile === true) {
@@ -365,10 +368,13 @@ class TrailApp {
       if (label) label.textContent = 'Starting…';
       this.dom.btnLaunchLive.disabled = true;
 
-      // Pre-spawn Bibo + glowing trail straight ahead on frame 0 — zero separate snap screen!
+      // Restore an unfinished trail from the last 2 hours if available; otherwise spawn a fresh one straight ahead!
       this.sensors.setMode('live');
       if (this.rawCheckpoints.length === 0) {
-        this.spawnDemoTrail({ auto: true, silent: true });
+        const restored = this._restoreSavedTrailIfNear();
+        if (!restored) {
+          this.spawnDemoTrail({ auto: true, silent: true });
+        }
       }
 
       let xrStarted = false;
@@ -543,6 +549,12 @@ class TrailApp {
       if (this._trySecretSearchCode(q)) {
         return;
       }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        this.dom.searchResults.innerHTML =
+          '<div class="search-result-item">Offline mode — tap Quick Quest below for an instant offline Bibo trail!</div>';
+        this.dom.searchResults.classList.remove('hidden');
+        return;
+      }
       this.dom.searchResults.innerHTML = '<div class="search-result-item">Searching…</div>';
       this.dom.searchResults.classList.remove('hidden');
       try {
@@ -572,6 +584,9 @@ class TrailApp {
 
     // Destination sheet action buttons
     this.dom.btnDemoTrail.addEventListener('click', () => {
+      if (this.waypoints.length > 0 && this.plannerMode === 'custom') {
+        this._soloChapterIdx += 1;
+      }
       this.spawnDemoTrail();
       this.setDestModalOpen(false);
     });
@@ -581,9 +596,16 @@ class TrailApp {
       this.setDestModalOpen(false);
     });
 
-    // Automatically retry any failed walking route as soon as internet reconnects
+    // Automatically retry failed routes & reconnect Duo when connectivity returns; update HUD on offline
     window.addEventListener('online', () => {
+      this._onDuoStatus(this.duo.status, this.duo.partner, this.duo.beacon);
       this._retryPendingRoute({ immediate: true });
+      if (document.body.classList.contains('bibo-ar-running') && this.duo.status === 'offline') {
+        this._startLiveRunServices();
+      }
+    });
+    window.addEventListener('offline', () => {
+      this._onDuoStatus(this.duo.status, this.duo.partner, this.duo.beacon);
     });
 
     this.dom.btnShareTrail.addEventListener('click', async () => {
@@ -1501,7 +1523,8 @@ class TrailApp {
       this.dom.duoPill.classList.remove('matched');
       const stamps = loadProfile().daily.stamps.length;
       const total = DAILY_PASSPORT_TASKS.length;
-      this.dom.duoText.textContent = `SOLO · ${this._activeChapterName} · ${stamps}/${total} ★`;
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      this.dom.duoText.textContent = `${offline ? 'SOLO OFFLINE' : 'SOLO'} · ${this._activeChapterName} · ${stamps}/${total} ★`;
     }
   }
 
@@ -2055,6 +2078,7 @@ class TrailApp {
       if (!preserveProgress) {
         this.ar.resetTrailBuddy();
       }
+      this._saveActiveTrail();
       const totalOrbs = this._collectedOrbOffset + this.waypoints.length;
       this.showToast(
         isRetry
@@ -2093,14 +2117,93 @@ class TrailApp {
     this.questStartSteps = this.sensors.steps;
     this.ar.clearDuoMeetup();
     this.ar.resetTrailBuddy();
+    this._saveActiveTrail();
     this._onDuoStatus(this.duo.status, this.duo.partner, this.duo.mode);
     if (!silent) {
       this.showToast(`${chapter.name} · ${this.waypoints.length} orbs ahead!`);
     }
   }
 
+  _saveActiveTrail() {
+    try {
+      if (!this.waypoints || this.waypoints.length === 0 || this.activeIndex >= this.waypoints.length) {
+        localStorage.removeItem(ACTIVE_TRAIL_STORAGE_KEY);
+        return;
+      }
+      const payload = {
+        savedAt: Date.now(),
+        plannerMode: this.plannerMode,
+        rawCheckpoints: this.rawCheckpoints,
+        waypoints: this.waypoints,
+        activeIndex: this.activeIndex,
+        collectedOrbOffset: this._collectedOrbOffset,
+        activeChapterName: this._activeChapterName,
+        soloChapterIdx: this._soloChapterIdx,
+        isAutoStarterQuest: this.isAutoStarterQuest,
+      };
+      localStorage.setItem(ACTIVE_TRAIL_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota / private mode
+    }
+  }
+
+  _clearSavedTrail() {
+    try {
+      localStorage.removeItem(ACTIVE_TRAIL_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+  }
+
+  _restoreSavedTrailIfNear() {
+    try {
+      const raw = localStorage.getItem(ACTIVE_TRAIL_STORAGE_KEY);
+      if (!raw) return false;
+      const saved = JSON.parse(raw);
+      if (
+        !saved ||
+        !saved.savedAt ||
+        Date.now() - saved.savedAt > ACTIVE_TRAIL_TTL_MS ||
+        !Array.isArray(saved.waypoints) ||
+        saved.waypoints.length === 0
+      ) {
+        this._clearSavedTrail();
+        return false;
+      }
+      const idx = Math.max(0, Math.min(saved.waypoints.length - 1, Number(saved.activeIndex) || 0));
+      const collectedSoFar = (Number(saved.collectedOrbOffset) || 0) + idx;
+      // Only restore if the player actually made progress or chose a custom destination
+      if (collectedSoFar === 0 && saved.isAutoStarterQuest) {
+        return false;
+      }
+      const nextWp = saved.waypoints[idx];
+      if (this.sensors.hasRealGps && nextWp && haversineDistance(this.sensors.position, nextWp) > 1500) {
+        this._clearSavedTrail();
+        return false;
+      }
+      this.plannerMode = saved.plannerMode === 'route' ? 'route' : 'custom';
+      this.rawCheckpoints = Array.isArray(saved.rawCheckpoints) ? saved.rawCheckpoints : [];
+      this.waypoints = saved.waypoints;
+      this.activeIndex = idx;
+      this._collectedOrbOffset = Math.max(0, Number(saved.collectedOrbOffset) || 0);
+      if (saved.activeChapterName) this._activeChapterName = saved.activeChapterName;
+      if (Number.isFinite(saved.soloChapterIdx)) this._soloChapterIdx = saved.soloChapterIdx;
+      this.isAutoStarterQuest = Boolean(saved.isAutoStarterQuest);
+      this.reanchoredStarterToGps = true;
+      this.realignedStarterToHeading = true;
+      this.victoryShown = false;
+      this._onDuoStatus(this.duo.status, this.duo.partner, this.duo.mode);
+      const total = this._collectedOrbOffset + this.waypoints.length;
+      this.showToast(`Resumed trail (${collectedSoFar}/${total} orbs)!`);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   clearTrail() {
     this._clearPendingRouteRetry();
+    this._clearSavedTrail();
     this._routeVersion += 1;
     this.isRouting = false;
     this.rawCheckpoints = [];
@@ -2133,6 +2236,17 @@ class TrailApp {
     this.duoRouteTarget = null;
     this._lastDuoRouteAt = 0;
     this.ar.clearDuoMeetup();
+
+    // Instant 0ms offline solo detour — cycle straight to the next offline chapter ahead of you!
+    const isOffline =
+      (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+      this.duo.status === 'offline';
+    if (isOffline) {
+      this._soloChapterIdx += 1;
+      this.spawnDemoTrail({ auto: false, silent: true });
+      this.showToast(`New offline trail: ${this._activeChapterName}!`);
+      return;
+    }
 
     const res = await this.duo.detourToNearest({
       lat: curPos.lat,
@@ -2394,6 +2508,7 @@ class TrailApp {
 
       this.activeIndex++;
       addProgress({ orbs: 1 });
+      this._saveActiveTrail();
       if (this._runSession) {
         this._runSession.orbs += 1;
         this._flushRunTelemetry();
@@ -2428,6 +2543,7 @@ class TrailApp {
           if (partner && this.duo.beacon) {
             this._routeToGoldenBeacon(this.duo.beacon, { force: true });
           } else {
+            this._clearSavedTrail();
             const clearedChapter = this._activeChapterName;
             addProgress({ quests: 1 });
             if (this._runSession) {
@@ -2599,15 +2715,30 @@ class TrailApp {
         orbs: this.activeIndex || 0,
         requireCamera: true,
       });
-      await uploadOptInSnapshot({
-        blob: snap.blob,
-        supabaseClient: this.duo?.client || null,
-        accessToken: this.duo?.accessToken || null,
-      });
-      addProgress({ snaps: 1 });
-      playBreadcrumbChime();
       const kb = Math.max(1, Math.round(snap.bytes / 1024));
-      this.showToast(`Shared Bibo snap! (${kb} KB)`);
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        downloadSnapshot(snap.blob);
+        addProgress({ snaps: 1 });
+        playBreadcrumbChime();
+        this.showToast(`Offline — saved Bibo snap (${kb} KB) to your device!`);
+        return;
+      }
+      try {
+        await uploadOptInSnapshot({
+          blob: snap.blob,
+          supabaseClient: this.duo?.client || null,
+          accessToken: this.duo?.accessToken || null,
+        });
+        addProgress({ snaps: 1 });
+        playBreadcrumbChime();
+        this.showToast(`Shared Bibo snap! (${kb} KB)`);
+      } catch (uploadErr) {
+        console.warn('[bibo.run] Upload failed, saving snap locally:', uploadErr);
+        downloadSnapshot(snap.blob);
+        addProgress({ snaps: 1 });
+        playBreadcrumbChime();
+        this.showToast(`Saved Bibo snap locally (${kb} KB) — network unavailable.`);
+      }
     } catch (err) {
       console.warn('[bibo.run] In-run snap share failed:', err);
       if (err && err.code === 'NO_CAMERA_FRAME') {

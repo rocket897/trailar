@@ -2,7 +2,7 @@
 // Precaches complete app shell (HTML, CSS, ALL JS ES modules, core sprites & Three.js)
 // so a freshly installed PWA boots cleanly offline, while bypassing live multiplayer & routing APIs.
 
-const CACHE_VERSION = 'bibo-run-v2.0.41';
+const CACHE_VERSION = 'bibo-run-v2.0.42';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const MEDIA_CACHE = `${CACHE_VERSION}-media`;
 
@@ -127,14 +127,25 @@ async function matchIgnoringSearch(cache, request) {
 
 async function networkFirst(request, cacheName) {
   const cache = await caches.open(cacheName);
+  const cached = await matchIgnoringSearch(cache, request);
+
+  // If browser already knows it's offline, serve cached app shell immediately (0ms!)
+  if (cached && typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return cached;
+  }
+
   try {
-    const fresh = await fetch(request);
+    // Cap network wait at 2.2s when we already have a cached copy so flaky outdoor 1-bar signal never hangs!
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId =
+      controller && cached ? setTimeout(() => controller.abort(), 2200) : null;
+    const fresh = await fetch(request, controller ? { signal: controller.signal } : undefined);
+    if (timeoutId) clearTimeout(timeoutId);
     if (fresh && fresh.ok && fresh.type !== 'opaque') {
       cache.put(request, fresh.clone()).catch(() => {});
     }
     return fresh;
   } catch {
-    const cached = await matchIgnoringSearch(cache, request);
     if (cached) return cached;
     if (request.mode === 'navigate') {
       const shellFallback = await cache.match('./index.html', { ignoreSearch: true });
