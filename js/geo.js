@@ -219,6 +219,7 @@ export async function fetchWalkingRoute(viaPoints) {
         const coords = route.geometry.coordinates.map(([lng, lat]) => ({ lat, lng }));
         const steps = (route.legs || []).flatMap((leg) => leg.steps || []);
         return {
+          ok: true,
           coordinates: coords,
           totalDistance: route.distance,
           duration: route.duration,
@@ -231,17 +232,18 @@ export async function fetchWalkingRoute(viaPoints) {
     }
   }
 
-  // Fallback to direct line if offline/rate-limited
+  // Never fabricate unsafe straight-line walking directions through buildings/roads when routing fails!
   let totalDistance = 0;
   for (let i = 0; i < viaPoints.length - 1; i++) {
     totalDistance += haversineDistance(viaPoints[i], viaPoints[i + 1]);
   }
   return {
-    coordinates: viaPoints.map((p) => ({ ...p })),
+    ok: false,
+    coordinates: [],
     totalDistance,
-    duration: totalDistance / 1.35,
+    duration: 0,
     steps: [],
-    provider: 'direct-fallback',
+    provider: 'failed',
   };
 }
 
@@ -280,7 +282,7 @@ export async function fetchDetourRoute(playerPos, destination, obstaclePos, exis
   let bestScore = Infinity;
 
   for (const r of routes) {
-    if (!r.coordinates || r.coordinates.length < 2) continue;
+    if (!r.ok || !r.coordinates || r.coordinates.length < 2) continue;
     let minObsClearance = Infinity;
     for (const obs of allObstacles) {
       const d = distanceToPolyline(obs, r.coordinates);

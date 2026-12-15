@@ -203,9 +203,12 @@ export function loadProfile() {
 
 export function saveProfile(profile) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(profile));
+    const serialized = JSON.stringify(profile);
+    localStorage.setItem(STORAGE_KEY, serialized);
+    // Verify write actually persisted (guards against broken/private-mode storage)
+    return localStorage.getItem(STORAGE_KEY) === serialized;
   } catch {
-    // ignore storage quota errors
+    return false;
   }
 }
 
@@ -249,26 +252,34 @@ export function getProgressForItem(profile, item) {
 export function claimItem(itemId) {
   const profile = loadProfile();
   const item = getItemById(itemId);
-  if (!item) return { ok: false, profile };
+  if (!item) return { ok: false, saved: false, error: 'not-found', profile };
   if (profile.claimed.includes(itemId)) {
-    return { ok: true, already: true, profile };
+    return { ok: true, already: true, saved: true, profile };
   }
   const prog = getProgressForItem(profile, item);
-  if (!prog.met) return { ok: false, profile };
+  if (!prog.met) return { ok: false, saved: false, error: 'locked', profile };
   profile.claimed.push(itemId);
   // Auto-equip newly claimed item for instant delight!
   profile.equipped[item.slot] = itemId;
-  saveProfile(profile);
-  return { ok: true, profile };
+  const saved = saveProfile(profile);
+  if (!saved) {
+    return { ok: false, saved: false, error: 'storage', profile: loadProfile() };
+  }
+  return { ok: true, saved: true, profile };
 }
 
 export function equipItem(itemId) {
   const profile = loadProfile();
   const item = getItemById(itemId);
-  if (!item || !profile.claimed.includes(itemId)) return { ok: false, profile };
+  if (!item || !profile.claimed.includes(itemId)) {
+    return { ok: false, saved: false, error: 'not-owned', profile };
+  }
   profile.equipped[item.slot] = itemId;
-  saveProfile(profile);
-  return { ok: true, profile };
+  const saved = saveProfile(profile);
+  if (!saved) {
+    return { ok: false, saved: false, error: 'storage', profile: loadProfile() };
+  }
+  return { ok: true, saved: true, profile };
 }
 
 export function countClaimable(profile) {

@@ -1,8 +1,10 @@
 // Camera, GPS, Compass/Orientation & Step Counter (DeviceMotion + GPS fallback).
 
-import { haversineDistance, offsetLatLng } from './geo.js';
+import { haversineDistance, offsetLatLng } from './geo.js?v=44';
 
 const DEG2RAD = Math.PI / 180;
+const MAX_VALID_GPS_ACCURACY_M = 100; // Reject coarse cell-tower/WiFi fixes (>100m) even on first fix
+const MAX_GPS_STALE_MS = 45000; // Invalidate GPS lock if no valid update arrives for 45s
 
 // Default fallback location (Central Park, NYC) if GPS isn't granted in simulator mode
 const FALLBACK_POS = { lat: 40.771133, lng: -73.974187, accuracy: 5 };
@@ -19,6 +21,8 @@ export class SensorController {
 
     // Live sensor state
     this.livePos = null;
+    this.lastValidGpsAt = 0;
+    this.gpsPermissionRevoked = false;
     this.gpsAccuracy = null;
     this.gpsStatus = 'Waiting for GPS…';
 
@@ -63,7 +67,30 @@ export class SensorController {
   }
 
   get hasRealGps() {
-    return this.livePos !== null;
+    if (!this.livePos || this.gpsPermissionRevoked) return false;
+    if (!Number.isFinite(this.livePos.accuracy) || this.livePos.accuracy > MAX_VALID_GPS_ACCURACY_M) {
+      return false;
+    }
+    if (!this.lastValidGpsAt || Date.now() - this.lastValidGpsAt > MAX_GPS_STALE_MS) {
+      return false;
+    }
+    return true;
+  }
+
+  _invalidateLiveGps(statusText, { revoked = false } = {}) {
+    this.livePos = null;
+    this.lastValidGpsAt = 0;
+    this.gpsAccuracy = null;
+    this._gpsStepAnchor = null;
+    if (revoked) {
+      this.gpsPermissionRevoked = true;
+      if (this.gpsWatchId !== null && 'geolocation' in navigator) {
+        navigator.geolocation.clearWatch(this.gpsWatchId);
+        this.gpsWatchId = null;
+      }
+    }
+    if (statusText) this.gpsStatus = statusText;
+    this._emit();
   }
 
   get heading() {
@@ -164,32 +191,39 @@ export class SensorController {
     this.gpsWatchId = navigator.geolocation.watchPosition(
       (pos) => {
         const { latitude, longitude, accuracy } = pos.coords;
-        this.gpsAccuracy = Math.round(accuracy || 0);
+        if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+          return;
+        }
+        const acc = Number.isFinite(accuracy) && accuracy > 0 ? accuracy : Infinity;
+        this.gpsAccuracy = Number.isFinite(acc) ? Math.round(acc) : null;
+        this.gpsPermissionRevoked = false;
 
-        // Reject extreme outlier jumps (>150m accuracy) if we already have a lock
-        if (this.livePos && accuracy > 120) {
-          this.gpsStatus = `Weak GPS (±${this.gpsAccuracy}m)`;
+        // Reject inaccurate fixes (>100m) BOTH on initial lock and during tracking!
+        if (acc > MAX_VALID_GPS_ACCURACY_M) {
+          this.gpsStatus = Number.isFinite(acc)
+            ? `Weak GPS (±${Math.round(acc)}m)`
+            : 'Weak GPS signal';
           this._emit();
           return;
         }
 
         if (!this.livePos) {
-          this.livePos = { lat: latitude, lng: longitude, accuracy };
+          this.livePos = { lat: latitude, lng: longitude, accuracy: acc };
           this.simPos = { lat: latitude, lng: longitude, accuracy: 4 };
           this._gpsStepAnchor = { lat: latitude, lng: longitude };
         } else {
           // Mild exponential smoothing to reduce GPS jitter while staying responsive
-          const alpha = accuracy < 12 ? 0.55 : 0.35;
+          const alpha = acc < 12 ? 0.55 : 0.35;
           this.livePos = {
             lat: this.livePos.lat + (latitude - this.livePos.lat) * alpha,
             lng: this.livePos.lng + (longitude - this.livePos.lng) * alpha,
-            accuracy,
+            accuracy: acc,
           };
 
           // Anchored GPS step fallback when motion sensor isn't firing steps
           if (!this._gpsStepAnchor) {
             this._gpsStepAnchor = { lat: this.livePos.lat, lng: this.livePos.lng };
-          } else if (Date.now() - this._lastMotionStepAt > 2500 && accuracy <= 40) {
+          } else if (Date.now() - this._lastMotionStepAt > 2500 && acc <= 40) {
             const moved = haversineDistance(this._gpsStepAnchor, this.livePos);
             if (moved >= 1.5 && moved <= 30) {
               this._gpsStepAccumMeters += moved;
@@ -209,13 +243,17 @@ export class SensorController {
           }
         }
 
+        this.lastValidGpsAt = Date.now();
         this.gpsStatus = `GPS ±${this.gpsAccuracy}m`;
         this._emit();
       },
       (err) => {
-        this.gpsStatus =
-          err.code === 1 ? 'GPS permission denied' : 'GPS unavailable';
-        this._emit();
+        if (err && err.code === 1) {
+          // Permission revoked/denied -> immediately invalidate livePos & stop claiming real GPS!
+          this._invalidateLiveGps('GPS permission denied', { revoked: true });
+        } else {
+          this._invalidateLiveGps('GPS unavailable', { revoked: false });
+        }
       },
       {
         enableHighAccuracy: true,

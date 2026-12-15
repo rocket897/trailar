@@ -18,11 +18,11 @@ import {
   latLngToLocalENU,
   offsetLatLng,
   searchPlace,
-} from './geo.js?v=19';
-import { SensorController } from './sensors.js?v=19';
-import { ARRenderer } from './ar-renderer.js?v=39';
+} from './geo.js?v=44';
+import { SensorController } from './sensors.js?v=44';
+import { ARRenderer } from './ar-renderer.js?v=44';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
-import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=41';
+import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=44';
 import {
   addProgress,
   countClaimable,
@@ -30,7 +30,7 @@ import {
   getNanoBananaSprite,
   loadMarketArtwork,
   loadProfile,
-} from './wardrobe.js?v=38';
+} from './wardrobe.js?v=44';
 import {
   playBeaconChord,
   playBreadcrumbChime,
@@ -114,6 +114,7 @@ class TrailApp {
     this.activeIndex = 0; // Next uncollected waypoint index
     this.obstacles = []; // User-flagged blocked spots
     this.isRouting = false;
+    this._routeVersion = 0; // Cancels stale in-flight routes if cleared/changed mid-fetch
     this.lastAutoRerouteAt = 0;
     this.victoryShown = false;
     this.isAutoStarterQuest = false;
@@ -1333,9 +1334,22 @@ class TrailApp {
 
   _celebrateDuoMeetup(partner) {
     if (this.duoMeetupCelebrated) return;
-    const partnerSnapshot = partner ? { ...partner } : null;
+    // Defense-in-depth: require verified GPS proximity (<= 25m) on BOTH players before awarding a meetup!
+    const pos = (this.ar.isXRActive && this.ar.xrLastEffectivePos) || this.sensors.position;
+    if (
+      !partner ||
+      !this.sensors.hasRealGps ||
+      !partner.hasGps ||
+      typeof partner.lat !== 'number' ||
+      typeof partner.lng !== 'number' ||
+      haversineDistance(pos, partner) > 25
+    ) {
+      return;
+    }
+    const partnerSnapshot = { ...partner };
     // Promote the newly met Bibo into our growing Squad and start finding Bibo #(N+1)!
-    this.duo.confirmMeetup({ broadcast: true, joinedMember: partnerSnapshot });
+    const joined = this.duo.confirmMeetup({ broadcast: true, joinedMember: partnerSnapshot });
+    if (!joined) return;
     const squadSize = this._getTotalSquadSize();
     const nextBiboNumber = squadSize + 1;
     this._playSquadJoinCelebration(partnerSnapshot, squadSize, nextBiboNumber);
@@ -1528,6 +1542,7 @@ class TrailApp {
   }
 
   async _rebuildTrail() {
+    const routeVer = ++this._routeVersion;
     if (this.rawCheckpoints.length === 0) {
       this.waypoints = [];
       this.activeIndex = 0;
@@ -1535,13 +1550,26 @@ class TrailApp {
     }
 
     const pos = this.sensors.position;
+    const checkpointsSnapshot = this.rawCheckpoints.map((pt) => ({ ...pt }));
+    const lastLabel =
+      checkpointsSnapshot[checkpointsSnapshot.length - 1]?.label || 'Destination';
     this.isRouting = true;
     this.victoryShown = false;
 
     try {
       if (this.plannerMode === 'route') {
-        const via = [pos, ...this.rawCheckpoints];
+        const via = [pos, ...checkpointsSnapshot];
         const result = await fetchWalkingRoute(via);
+
+        // If user cleared or changed the trail while routing was in flight, safely discard!
+        if (routeVer !== this._routeVersion || this.rawCheckpoints.length === 0) {
+          return;
+        }
+
+        if (!result.ok || !result.coordinates || result.coordinates.length === 0) {
+          this.showToast('Walking route unavailable right now — check signal & try again.');
+          return;
+        }
 
         // Densify walking route into ~18m AR orbs
         const dense = densifyRoute(result.coordinates, 18);
@@ -1549,24 +1577,27 @@ class TrailApp {
           dense.shift();
         }
         if (dense.length > 0) {
-          const lastRaw = this.rawCheckpoints[this.rawCheckpoints.length - 1];
-          dense[dense.length - 1].label = lastRaw.label || 'Destination';
+          dense[dense.length - 1].label = lastLabel;
           dense[dense.length - 1].isMilestone = true;
         }
         this.waypoints = dense;
       } else {
-        this.waypoints = densifyRoute(this.rawCheckpoints, 22);
+        this.waypoints = densifyRoute(checkpointsSnapshot, 22);
       }
 
       this.activeIndex = 0;
       this.ar.resetTrailBuddy();
       this.showToast(`${this.waypoints.length} orbs ahead`);
     } finally {
-      this.isRouting = false;
+      if (routeVer === this._routeVersion) {
+        this.isRouting = false;
+      }
     }
   }
 
   spawnDemoTrail({ auto = false, silent = false } = {}) {
+    this._routeVersion += 1;
+    this.isRouting = false;
     this.plannerMode = 'custom';
     this.isAutoStarterQuest = auto;
     this.obstacles = [];
@@ -1583,6 +1614,8 @@ class TrailApp {
   }
 
   clearTrail() {
+    this._routeVersion += 1;
+    this.isRouting = false;
     this.rawCheckpoints = [];
     this.waypoints = [];
     this.obstacles = [];
@@ -1668,11 +1701,17 @@ class TrailApp {
     this.obstacles.push(obstaclePos);
     playRerouteChime();
     this.showToast('Calculating detour…');
+    const routeVer = ++this._routeVersion;
     this.isRouting = true;
 
     try {
-      const dest = this.waypoints[this.waypoints.length - 1];
+      const dest = { ...this.waypoints[this.waypoints.length - 1] };
       const detour = await fetchDetourRoute(pos, dest, obstaclePos, this.obstacles.slice(0, -1));
+      if (routeVer !== this._routeVersion || this.waypoints.length === 0) return;
+      if (!detour.ok || !detour.coordinates || detour.coordinates.length === 0) {
+        this.showToast('Could not calculate a safe walking detour right now.');
+        return;
+      }
       const dense = densifyRoute(detour.coordinates, 18);
       if (dense.length > 1 && haversineDistance(pos, dense[0]) < 8) {
         dense.shift();
@@ -1685,7 +1724,9 @@ class TrailApp {
       this.activeIndex = 0;
       this.showToast('Detour ready');
     } finally {
-      this.isRouting = false;
+      if (routeVer === this._routeVersion) {
+        this.isRouting = false;
+      }
     }
   }
 
@@ -1802,11 +1843,25 @@ class TrailApp {
       this._popPill(this.dom.orbPill);
 
       if (isFinal) {
-        if (this.duo.status === 'matched' && this.duo.partner) {
-          this._celebrateDuoMeetup(this.duo.partner);
+        const partner = this.duo.status === 'matched' ? this.duo.partner : null;
+        const verifiedNearPartner =
+          Boolean(
+            partner &&
+              this.sensors.hasRealGps &&
+              partner.hasGps &&
+              typeof partner.lat === 'number' &&
+              typeof partner.lng === 'number' &&
+              haversineDistance(pos, partner) <= 25
+          );
+        if (verifiedNearPartner) {
+          this._celebrateDuoMeetup(partner);
         } else {
           playVictoryFanfare();
-          if (!this.victoryShown) {
+          if (partner && partner.hasGps && this.sensors.hasRealGps) {
+            // Partner moved since this trail was created — re-route toward their updated spot!
+            this.showToast(`${partner.name} moved! Updating trail toward them…`);
+            this._routeToPartner(partner, { force: true });
+          } else if (!this.victoryShown) {
             this._showVictoryCard({
               isDuo: false,
               orbs: this.waypoints.length,

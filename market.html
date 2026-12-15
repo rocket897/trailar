@@ -12,6 +12,7 @@
   <meta name="theme-color" content="#ff4d1a" />
   <title>bibo.run — Bibo Marketplace</title>
   <link rel="icon" type="image/jpeg" href="./assets/art/bibo-app-icon.jpg" />
+  <link rel="manifest" href="./manifest.json" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Space+Mono:wght@700&display=swap" rel="stylesheet" />
@@ -555,7 +556,7 @@
       getProgressForItem,
       loadMarketArtwork,
       loadProfile,
-    } from './js/wardrobe.js?v=38';
+    } from './js/wardrobe.js?v=44';
     import {
       playBreadcrumbChime,
       playMascotBoop,
@@ -851,8 +852,13 @@
           btn.textContent = 'EQUIP';
           btn.addEventListener('click', () => {
             unlockAudio();
+            const res = equipItem(item.id);
+            profile = res.profile;
+            if (!res.ok) {
+              showToast('Could not save outfit — check browser storage or exit private mode.');
+              return;
+            }
             playBreadcrumbChime();
-            profile = equipItem(item.id).profile;
             previewOverride = null;
             miniLbl.textContent = 'LIVE BIBO ↑';
             renderHeaderStats();
@@ -864,9 +870,14 @@
           btn.textContent = 'CLAIM & EQUIP!';
           btn.addEventListener('click', (e) => {
             unlockAudio();
+            const res = claimItem(item.id);
+            profile = res.profile;
+            if (!res.ok) {
+              showToast('Could not save claim — check browser storage or exit private mode.');
+              return;
+            }
             playVictoryFanfare();
             burstConfetti(e.clientX, e.clientY);
-            profile = claimItem(item.id).profile;
             previewOverride = null;
             miniLbl.textContent = 'LIVE BIBO ↑';
             renderHeaderStats();
