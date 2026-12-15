@@ -11,6 +11,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#ff4d1a" />
   <title>bibo.run — Art Pack</title>
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://bibo.run/art.html" />
+  <meta property="og:title" content="bibo.run — Official Art Pack &amp; X/Twitter Banner" />
+  <meta property="og:description" content="Download official sunlit Bibo key art, icons, stickers, and 1500×500 X/Twitter header banners." />
+  <meta property="og:image" content="https://bibo.run/assets/art/bibo-city-adventure.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="bibo.run — Official Art Pack &amp; X/Twitter Banner" />
+  <meta name="twitter:description" content="Download official sunlit Bibo key art, icons, stickers, and 1500×500 X/Twitter header banners." />
+  <meta name="twitter:image" content="https://bibo.run/assets/art/bibo-city-adventure.jpg" />
+  <meta name="twitter:image:alt" content="Orange Bibo waving along a sunlit trail lined with glowing golden orbs" />
   <link rel="icon" type="image/jpeg" href="./assets/art/bibo-app-icon.jpg" />
   <link rel="manifest" href="./manifest.json" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -132,6 +142,48 @@
       font-family: var(--font-mono);
       font-size: 11px;
       font-weight: 700;
+      cursor: pointer;
+    }
+    .dl.primary {
+      background: var(--blaze);
+      color: var(--paper);
+      box-shadow: 0 3px 0 var(--ink);
+    }
+    .dl.primary:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--ink); }
+    .banner-card {
+      grid-column: 1 / -1;
+    }
+    .banner-canvas-wrap {
+      background: var(--ink);
+      border-bottom: 3px solid var(--ink);
+      line-height: 0;
+    }
+    .banner-canvas-wrap canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      aspect-ratio: 3 / 1;
+    }
+    .banner-controls {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+    .variant-btn {
+      padding: 5px 9px;
+      background: var(--paper-deep);
+      color: var(--ink);
+      border: 2px solid var(--ink);
+      border-radius: 8px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .variant-btn.active {
+      background: var(--ink);
+      color: var(--gold);
     }
     .site-footer {
       margin-top: 28px;
@@ -170,6 +222,20 @@
     <p class="sub">Official Bibo Art Pack — tap any artwork to open full size.</p>
 
     <main class="grid">
+      <article class="card banner-card">
+        <div class="banner-canvas-wrap">
+          <canvas id="twitter-banner-canvas" width="1500" height="500" aria-label="bibo.run 1500x500 Twitter / X Header Banner"></canvas>
+        </div>
+        <div class="meta" style="flex-wrap:wrap;">
+          <h2>X / Twitter Header Banner (1500×500)</h2>
+          <div class="banner-controls">
+            <button id="banner-var-city" class="variant-btn active" type="button">CITY TRAIL</button>
+            <button id="banner-var-duo" class="variant-btn" type="button">DUO MEETUP</button>
+            <button id="btn-save-twitter-banner" class="dl primary" type="button">⬇ SAVE PNG</button>
+          </div>
+        </div>
+      </article>
+
       <article class="card">
         <a class="img-wrap" href="./assets/art/bibo-hero-poster.jpg" target="_blank" rel="noopener">
           <img src="./assets/art/bibo-hero-poster.jpg" alt="Bibo Hero Key Art Poster" loading="eager" />
@@ -242,6 +308,210 @@
   <script type="module">
     import { initGlobalEasterEggs } from './js/easter-eggs.js?v=49';
     initGlobalEasterEggs({ page: 'art' });
+
+    // Render crisp 1500x500 (3:1) X / Twitter Header Banner with BIBO.RUN branding & avatar safe zone
+    const bannerCanvas = document.getElementById('twitter-banner-canvas');
+    const bannerCtx = bannerCanvas ? bannerCanvas.getContext('2d') : null;
+    const btnCity = document.getElementById('banner-var-city');
+    const btnDuo = document.getElementById('banner-var-duo');
+    const btnSave = document.getElementById('btn-save-twitter-banner');
+
+    const BANNER_IMAGES = {
+      city: './assets/art/bibo-city-adventure.jpg',
+      duo: './assets/art/bibo-duo-meetup.jpg',
+    };
+    const loadedImgs = {};
+    let currentVariant = 'city';
+
+    function loadImg(key) {
+      if (loadedImgs[key]) return Promise.resolve(loadedImgs[key]);
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          loadedImgs[key] = img;
+          resolve(img);
+        };
+        img.onerror = () => resolve(null);
+        img.src = BANNER_IMAGES[key];
+      });
+    }
+
+    function roundRect(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+
+    async function drawTwitterBanner(variant = currentVariant) {
+      if (!bannerCtx) return;
+      if (document.fonts && document.fonts.ready) {
+        await document.fonts.ready;
+      }
+      const img = await loadImg(variant);
+      const W = 1500;
+      const H = 500;
+      const BAR = 34;
+
+      bannerCtx.fillStyle = '#141914';
+      bannerCtx.fillRect(0, 0, W, H);
+
+      // Artwork region between top & bottom branded ticker bars
+      const artY = BAR;
+      const artH = H - BAR * 2;
+      bannerCtx.save();
+      bannerCtx.beginPath();
+      bannerCtx.rect(0, artY, W, artH);
+      bannerCtx.clip();
+
+      if (img && img.naturalWidth > 0) {
+        // Crop wide slice keeping Bibo & trail framed cleanly on the right/center
+        const targetRatio = W / artH;
+        const srcW = img.naturalWidth;
+        const srcH = Math.min(img.naturalHeight, Math.round(srcW / targetRatio));
+        const srcY =
+          variant === 'city'
+            ? Math.round((img.naturalHeight - srcH) * 0.62)
+            : Math.round((img.naturalHeight - srcH) * 0.44);
+        bannerCtx.drawImage(img, 0, srcY, srcW, srcH, 0, artY, W, artH);
+      } else {
+        bannerCtx.fillStyle = '#f4eee2';
+        bannerCtx.fillRect(0, artY, W, artH);
+      }
+
+      // Soft warm field-paper vignette on the left for crisp typography readability
+      const fade = bannerCtx.createLinearGradient(0, 0, W * 0.62, 0);
+      fade.addColorStop(0, 'rgba(244, 238, 226, 0.94)');
+      fade.addColorStop(0.52, 'rgba(244, 238, 226, 0.78)');
+      fade.addColorStop(1, 'rgba(244, 238, 226, 0)');
+      bannerCtx.fillStyle = fade;
+      bannerCtx.fillRect(0, artY, W * 0.68, artH);
+
+      // Brand lockup positioned in upper-left/mid-left (safe above X's bottom-left circular avatar!)
+      const bx = 92;
+      const by = 186;
+
+      bannerCtx.fillStyle = '#141914';
+      bannerCtx.font = '800 108px "Bricolage Grotesque", -apple-system, sans-serif';
+      bannerCtx.textAlign = 'left';
+      bannerCtx.textBaseline = 'alphabetic';
+      bannerCtx.fillText('BIBO', bx, by);
+      const biboW = bannerCtx.measureText('BIBO').width;
+
+      // Tilted vermilion .RUN stamp
+      bannerCtx.save();
+      bannerCtx.translate(bx + biboW + 84, by - 36);
+      bannerCtx.rotate(-0.07);
+      roundRect(bannerCtx, -74, -36, 152, 72, 16);
+      bannerCtx.fillStyle = '#141914';
+      bannerCtx.fill();
+      bannerCtx.save();
+      bannerCtx.translate(-6, -6);
+      roundRect(bannerCtx, -74, -36, 152, 72, 16);
+      bannerCtx.fillStyle = '#ff4d1a';
+      bannerCtx.fill();
+      bannerCtx.lineWidth = 5;
+      bannerCtx.strokeStyle = '#141914';
+      bannerCtx.stroke();
+      bannerCtx.fillStyle = '#f4eee2';
+      bannerCtx.font = '800 44px "Bricolage Grotesque", -apple-system, sans-serif';
+      bannerCtx.textAlign = 'center';
+      bannerCtx.textBaseline = 'middle';
+      bannerCtx.fillText('.RUN', 2, 2);
+      bannerCtx.restore();
+      bannerCtx.restore();
+
+      // Tagline & pill
+      bannerCtx.fillStyle = '#141914';
+      bannerCtx.font = '800 34px "Bricolage Grotesque", -apple-system, sans-serif';
+      bannerCtx.fillText('Step outside. Follow Bibo.', bx + 2, by + 54);
+
+      roundRect(bannerCtx, bx + 4, by + 84, 396, 46, 12);
+      bannerCtx.fillStyle = '#141914';
+      bannerCtx.fill();
+      roundRect(bannerCtx, bx, by + 80, 396, 46, 12);
+      bannerCtx.fillStyle = '#f4b400';
+      bannerCtx.fill();
+      bannerCtx.lineWidth = 3.5;
+      bannerCtx.strokeStyle = '#141914';
+      bannerCtx.stroke();
+      bannerCtx.fillStyle = '#141914';
+      bannerCtx.font = '700 20px "Space Mono", ui-monospace, monospace';
+      bannerCtx.textAlign = 'center';
+      bannerCtx.textBaseline = 'middle';
+      bannerCtx.fillText('PLAY FREE · HTTPS://BIBO.RUN', bx + 198, by + 104);
+
+      bannerCtx.restore();
+
+      // Top & bottom repeating BIBO.RUN ticker strips
+      const drawTickerBar = (centerY) => {
+        bannerCtx.save();
+        bannerCtx.font = '700 16px "Space Mono", ui-monospace, monospace';
+        bannerCtx.textAlign = 'left';
+        bannerCtx.textBaseline = 'middle';
+        const chunk = 'BIBO.RUN ★ STEP OUTSIDE ★ FOLLOW BIBO ★   ';
+        const cw = bannerCtx.measureText(chunk).width || 380;
+        let x = -20;
+        while (x < W + cw) {
+          const parts = chunk.split('★');
+          let cx = x;
+          for (let i = 0; i < parts.length; i++) {
+            const seg = parts[i];
+            if (seg) {
+              bannerCtx.fillStyle = seg.includes('BIBO.RUN') ? '#f4eee2' : '#ffbf1f';
+              bannerCtx.fillText(seg, cx, centerY);
+              cx += bannerCtx.measureText(seg).width;
+            }
+            if (i < parts.length - 1) {
+              bannerCtx.fillStyle = '#ff4d1a';
+              bannerCtx.fillText('★', cx, centerY);
+              cx += bannerCtx.measureText('★').width;
+            }
+          }
+          x += cw;
+        }
+        bannerCtx.restore();
+      };
+      drawTickerBar(BAR / 2 + 1);
+      drawTickerBar(H - BAR / 2 + 1);
+    }
+
+    drawTwitterBanner('city');
+
+    if (btnCity && btnDuo) {
+      btnCity.addEventListener('click', () => {
+        currentVariant = 'city';
+        btnCity.classList.add('active');
+        btnDuo.classList.remove('active');
+        drawTwitterBanner('city');
+      });
+      btnDuo.addEventListener('click', () => {
+        currentVariant = 'duo';
+        btnDuo.classList.add('active');
+        btnCity.classList.remove('active');
+        drawTwitterBanner('duo');
+      });
+    }
+
+    if (btnSave && bannerCanvas) {
+      btnSave.addEventListener('click', async () => {
+        await drawTwitterBanner(currentVariant);
+        bannerCanvas.toBlob((blob) => {
+          if (!blob) return;
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `bibo-run-twitter-banner-${currentVariant}-1500x500.png`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
+        }, 'image/png');
+      });
+    }
   </script>
 </body>
 </html>
