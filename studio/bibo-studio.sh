@@ -268,12 +268,25 @@ cmd_verify() {
   comic_count="$(grep -c 'class="manga-img"' "$ROOT_DIR/comics.html" || true)"
   echo "  OK: ${comic_count} manga page(s) registered in comics.html"
 
-  # 5. Verify Bible & state files exist
+  # 5. Verify Bible, state & PWA Service Worker files exist and stay synced
   if [[ ! -f "$BIBLE_FILE" ]]; then
     echo "FAIL: Missing BIBO_BIBLE.md"
     errors=$((errors + 1))
   else
     echo "  OK: BIBO_BIBLE.md present"
+  fi
+  if [[ ! -f "$ROOT_DIR/sw.js" ]]; then
+    echo "FAIL: Missing sw.js"
+    errors=$((errors + 1))
+  else
+    local sw_ver
+    sw_ver="$(grep -oE 'bibo-run-v[0-9]+\.[0-9]+\.[0-9]+' "$ROOT_DIR/sw.js" | head -n 1 || true)"
+    if [[ "$sw_ver" != "bibo-run-v${APP_VERSION}" ]]; then
+      echo "FAIL: sw.js cache version '${sw_ver}' != 'bibo-run-v${APP_VERSION}'"
+      errors=$((errors + 1))
+    else
+      echo "  OK: PWA Service Worker synced (${sw_ver})"
+    fi
   fi
 
   if [[ "$errors" -gt 0 ]]; then
@@ -298,6 +311,9 @@ cmd_release() {
   new_rev=$((ASSET_REV + 1))
 
   sed -i "s/v${APP_VERSION}/v${new_ver}/g" "$ROOT_DIR/index.html"
+  if [[ -f "$ROOT_DIR/sw.js" ]]; then
+    sed -i "s/bibo-run-v${APP_VERSION}/bibo-run-v${new_ver}/g" "$ROOT_DIR/sw.js"
+  fi
   sed -i "s/^APP_VERSION=.*/APP_VERSION=\"${new_ver}\"/" "$STATE_FILE"
   sed -i "s/^ASSET_REV=.*/ASSET_REV=\"${new_rev}\"/" "$STATE_FILE"
 

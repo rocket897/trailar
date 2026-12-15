@@ -1363,6 +1363,12 @@ body.xr-active #camera-video {
   background: var(--cobalt);
 }
 
+.art-pack-link.install-link {
+  background: var(--pine);
+  color: var(--paper);
+  cursor: pointer;
+}
+
 /* ==========================================================================
    EASTER EGGS — Golden Beacon Overdrive, Secret Blue Bibo, Summit Hotspot
    ========================================================================== */

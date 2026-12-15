@@ -47,7 +47,7 @@ import {
   launchBiboParade,
   markBeaconClaimedToday,
   openSecretFieldTape,
-} from './easter-eggs.js?v=38';
+} from './easter-eggs.js?v=42';
 
 const COLLECT_RADIUS_METERS = 11; // Geofence radius to collect an orb/waypoint
 const OFF_ROUTE_THRESHOLD_METERS = 28; // Auto-reroute distance in walking-route mode

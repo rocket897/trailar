@@ -16,6 +16,7 @@ import {
   loadMarketArtwork,
   loadProfile,
 } from './wardrobe.js?v=38';
+import { initPWA } from './pwa.js?v=42';
 
 const EGG_STORAGE_KEY = 'bibo_easter_eggs_v1';
 
@@ -798,6 +799,7 @@ function printConsoleBibo() {
 
 export function initGlobalEasterEggs(options = {}) {
   _options = { ..._options, ...options };
+  initPWA();
   injectEasterEggStyles();
   printConsoleBibo();
 
