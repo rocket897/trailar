@@ -432,6 +432,55 @@ body.xr-active #camera-video {
   gap: 10px;
 }
 
+.splash-top-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.live-bibo-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  background: #fffdf8;
+  border: var(--border);
+  border-radius: 6px;
+  box-shadow: var(--shadow-sm);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  transition: transform 0.14s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.live-bibo-pill.pop {
+  transform: scale(1.12);
+}
+
+.live-bibo-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--pine);
+  box-shadow: 0 0 0 2px rgba(31, 110, 67, 0.25);
+  animation: liveBiboPulse 1.8s ease-in-out infinite;
+  flex-shrink: 0;
+}
+
+@keyframes liveBiboPulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 2px rgba(31, 110, 67, 0.25);
+  }
+  50% {
+    transform: scale(1.22);
+    box-shadow: 0 0 0 5px rgba(31, 110, 67, 0.08);
+  }
+}
+
 .field-tag {
   display: inline-block;
   padding: 5px 11px;

@@ -19,7 +19,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Space+Mono:wght@700&display=swap" rel="stylesheet" />
 
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css?v=38" />
+  <link rel="stylesheet" href="./styles.css?v=41" />
 
   <script type="importmap">
     {
@@ -240,7 +240,14 @@
     <div class="splash-shell">
       <div class="splash-top">
         <span id="splash-field-tag" class="field-tag">BIBO.RUN</span>
-        <span id="boop-counter" class="boop-counter hidden">BOOPS ×0</span>
+        <div class="splash-top-right">
+          <span id="boop-counter" class="boop-counter hidden">BOOPS ×0</span>
+          <span id="live-bibo-pill" class="live-bibo-pill" aria-live="polite" title="Live Bibos online right now">
+            <span class="live-bibo-dot" aria-hidden="true"></span>
+            <span id="live-bibo-count">1</span>
+            <span id="live-bibo-label">BIBO LIVE</span>
+          </span>
+        </div>
       </div>
 
       <div class="splash-hero">
@@ -277,7 +284,7 @@
           <span class="play-arrow" aria-hidden="true">→</span>
         </button>
         <div class="splash-bottom-meta">
-          <span id="splash-version-line" class="splash-version-line">v2.0.16</span>
+          <span id="splash-version-line" class="splash-version-line">v2.0.17</span>
           <div class="splash-meta-links">
             <a class="art-pack-link market-link" href="./market.html">MARKET <span id="market-badge" class="market-badge hidden">0</span></a>
             <a class="art-pack-link comics-link" href="./comics.html">COMICS</a>
@@ -289,6 +296,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=40"></script>
+  <script type="module" src="./js/app.js?v=41"></script>
 </body>
 </html>

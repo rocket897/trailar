@@ -22,7 +22,7 @@ import {
 import { SensorController } from './sensors.js?v=19';
 import { ARRenderer } from './ar-renderer.js?v=39';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
-import { DuoMatchmaker, SQUAD_COLORS } from './duo-match.js?v=40';
+import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=41';
 import {
   addProgress,
   countClaimable,
@@ -125,9 +125,12 @@ class TrailApp {
     this._lastFrameTime = performance.now();
     this._toastTimer = null;
     this._arBoopCount = 0;
+    this._stopLiveBiboCounter = null;
+    this._lastLiveBiboCount = 1;
 
     this._bindEvents();
     this._bindTitleEasterEggs();
+    this._startTitleLiveBiboCount();
     initGlobalEasterEggs({
       page: 'home',
       isMegaChonk: () => Boolean(this.ar && this.ar.easterState.megaChonk),
@@ -167,6 +170,9 @@ class TrailApp {
       splash: $('splash-screen'),
       mascotFxLayer: $('mascot-fx-layer'),
       boopCounter: $('boop-counter'),
+      liveBiboPill: $('live-bibo-pill'),
+      liveBiboCount: $('live-bibo-count'),
+      liveBiboLabel: $('live-bibo-label'),
       xrOverlay: $('xr-overlay'),
       topHud: $('top-hud'),
       bottomDock: $('bottom-dock'),
@@ -215,6 +221,26 @@ class TrailApp {
       secretBluePeek: $('secret-blue-peek'),
       secretBlueCanvas: $('secret-blue-canvas'),
     };
+  }
+
+  _startTitleLiveBiboCount() {
+    if (!this.dom.liveBiboPill || !this.dom.liveBiboCount) return;
+    this._stopLiveBiboCounter = observeLiveBiboCount(({ liveCount, walkingCount }) => {
+      if (!this.dom.liveBiboCount) return;
+      const changed = liveCount !== this._lastLiveBiboCount;
+      this._lastLiveBiboCount = liveCount;
+      this.dom.liveBiboCount.textContent = liveCount.toLocaleString();
+      if (this.dom.liveBiboLabel) {
+        this.dom.liveBiboLabel.textContent = liveCount === 1 ? 'BIBO LIVE' : 'BIBOS LIVE';
+      }
+      this.dom.liveBiboPill.title =
+        walkingCount > 0
+          ? `${liveCount} online right now (${walkingCount} out walking)`
+          : `${liveCount} online on bibo.run right now`;
+      if (changed) {
+        this._popPill(this.dom.liveBiboPill);
+      }
+    });
   }
 
   _initPcNotice() {
@@ -301,6 +327,12 @@ class TrailApp {
       // Auto-spawn a glowing orb quest immediately so the game starts right away!
       if (this.rawCheckpoints.length === 0) {
         this.spawnDemoTrail({ auto: true });
+      }
+
+      // Disconnect lightweight title counter so player isn't double-counted in live lobby
+      if (this._stopLiveBiboCounter) {
+        await this._stopLiveBiboCounter();
+        this._stopLiveBiboCounter = null;
       }
 
       // Auto-join live 2-player Duo Matchmaking!

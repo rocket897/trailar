@@ -802,3 +802,90 @@ export class DuoMatchmaker {
     this.onStatusChange(next, this.partner, this.mode, this.squadSize);
   }
 }
+
+/**
+ * Lightweight live presence counter for the title screen.
+ * Tracks with status: 'lobby' so browsing players are counted live without ever being
+ * matched into active AR walks, and cleans up cleanly when START RUN is tapped!
+ */
+export function observeLiveBiboCount(onUpdate) {
+  let active = true;
+  let client = null;
+  let channel = null;
+  const viewerId = `v-${makePlayerId()}`;
+
+  const computeAndEmit = () => {
+    if (!active || !channel) return;
+    const state = channel.presenceState();
+    const uniqueIds = new Set();
+    let walkingCount = 0;
+
+    for (const [key, entries] of Object.entries(state)) {
+      if (!Array.isArray(entries) || entries.length === 0) continue;
+      const latest = entries[entries.length - 1];
+      const pid = (latest && latest.id) || key;
+      uniqueIds.add(pid);
+      if (latest && (latest.status === 'searching' || latest.status === 'matched')) {
+        walkingCount += 1;
+      }
+    }
+
+    const liveCount = Math.max(1, uniqueIds.size);
+    try {
+      onUpdate({ liveCount, walkingCount });
+    } catch {
+      // ignore listener errors
+    }
+  };
+
+  try {
+    client = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+      realtime: {
+        params: { eventsPerSecond: 4 },
+      },
+    });
+
+    channel = client.channel(LOBBY_CHANNEL, {
+      config: {
+        presence: { key: viewerId },
+      },
+    });
+
+    channel.on('presence', { event: 'sync' }, computeAndEmit);
+    channel.on('presence', { event: 'join' }, computeAndEmit);
+    channel.on('presence', { event: 'leave' }, computeAndEmit);
+
+    channel.subscribe(async (state) => {
+      if (!active) return;
+      if (state === 'SUBSCRIBED') {
+        try {
+          await channel.track({
+            id: viewerId,
+            status: 'lobby',
+            ts: Date.now(),
+          });
+        } catch {
+          // ignore transient track errors
+        }
+        computeAndEmit();
+      }
+    });
+  } catch (err) {
+    console.warn('[LiveBiboCount] Could not subscribe:', err);
+  }
+
+  return async () => {
+    if (!active) return;
+    active = false;
+    if (client && channel) {
+      try {
+        await channel.untrack();
+        await client.removeChannel(channel);
+      } catch {
+        // ignore
+      }
+    }
+    channel = null;
+    client = null;
+  };
+}
