@@ -232,3 +232,54 @@ export function playBiboBonk() {
   osc.stop(now + 0.2);
   vibrate([40, 30, 40]);
 }
+
+/**
+ * Snappy ninja-star whizz / throwing-knife swoosh from the player's hand!
+ */
+export function playWeaponThrow(type = 'shuriken') {
+  const ctx = ensureContext();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+
+  // Filtered white-noise air swoosh
+  const len = Math.floor(ctx.sampleRate * 0.14);
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const ch = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) {
+    ch[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  }
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'bandpass';
+  filter.Q.value = type === 'kunai' ? 3.2 : 2.0;
+  filter.frequency.setValueAtTime(type === 'kunai' ? 2400 : 1650, now);
+  filter.frequency.exponentialRampToValueAtTime(type === 'kunai' ? 680 : 480, now + 0.13);
+
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.exponentialRampToValueAtTime(0.22, now + 0.02);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+
+  src.connect(filter);
+  filter.connect(gain);
+  gain.connect(ctx.destination);
+  src.start(now);
+
+  // Subtle metallic spin-zing overtone for shuriken / blade glint for kunai
+  const osc = ctx.createOscillator();
+  const oGain = ctx.createGain();
+  osc.type = 'triangle';
+  osc.frequency.setValueAtTime(type === 'shuriken' ? 1480 : 1920, now);
+  osc.frequency.exponentialRampToValueAtTime(type === 'shuriken' ? 540 : 880, now + 0.11);
+  oGain.gain.setValueAtTime(0.001, now);
+  oGain.gain.exponentialRampToValueAtTime(0.09, now + 0.015);
+  oGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+  osc.connect(oGain);
+  oGain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.13);
+
+  vibrate(16);
+}

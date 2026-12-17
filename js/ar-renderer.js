@@ -1166,10 +1166,10 @@ export class ARRenderer {
   }
 
   /**
-   * Shoot at a flying sky creature by screen tap coordinates!
-   * Uses a generous 115px auto-aim radius (plus WebXR ArrayCamera[0] projection!) so shooting is effortless.
+   * Lock onto the closest flying sky creature under a screen tap so a thrown Ninja Star / Kunai
+   * can fly from the bottom edge of the screen straight into it before popping it on impact!
    */
-  shootSkyCreature(clientX, clientY) {
+  lockSkyCreatureTarget(clientX, clientY) {
     if (!this.skyCreatures.length) return null;
     this.worldGroup.updateMatrixWorld(true);
     const worldPos = new THREE.Vector3();
@@ -1177,25 +1177,67 @@ export class ARRenderer {
 
     for (let i = 0; i < this.skyCreatures.length; i++) {
       const c = this.skyCreatures[i];
-      if (!c.group.visible) continue;
+      if (!c.group.visible || c.incomingShot) continue;
       c.group.getWorldPosition(worldPos);
       const scr = this._projectToScreen(worldPos);
       if (!scr) continue;
       const dist = Math.hypot(clientX - scr.sx, clientY - scr.sy);
       if (dist <= 115 && (!best || dist < best.dist)) {
-        best = { index: i, creature: c, dist, sx: scr.sx, sy: scr.sy, worldPos: worldPos.clone() };
+        best = { creature: c, dist, sx: scr.sx, sy: scr.sy };
       }
     }
 
     if (!best) return null;
+    best.creature.incomingShot = true;
+    // Flash target reticle bright white/gold while weapon is flying toward it!
+    if (best.creature.ringMesh) {
+      best.creature.ringMesh.material.color.setHex(0xfffdf8);
+      best.creature.ringMesh.material.opacity = 1;
+      best.creature.ringMesh.scale.setScalar(1.3);
+    }
+    return {
+      id: best.creature.id,
+      creatureId: best.creature.spec.id,
+      creatureName: best.creature.spec.name,
+      wasDiving: best.creature.phase === 'dive',
+      accent: best.creature.spec.accent,
+      sx: best.sx,
+      sy: best.sy,
+    };
+  }
 
-    const { index, creature, sx, sy, worldPos: hitWorld } = best;
-    this._spawnShotBolt(hitWorld);
-    this.spawnCreaturePopBurst(creature.group.position.x, creature.group.position.y, creature.group.position.z);
+  /**
+   * Query a locked creature's live viewport coordinates so thrown weapons smoothly home in!
+   */
+  getSkyCreatureScreenPos(id) {
+    const c = this.skyCreatures.find((item) => item.id === id);
+    if (!c || !c.group.visible) return null;
+    this.worldGroup.updateMatrixWorld(true);
+    const worldPos = new THREE.Vector3();
+    c.group.getWorldPosition(worldPos);
+    return this._projectToScreen(worldPos);
+  }
 
-    // Remove and dispose defeated creature
+  /**
+   * Pop a locked creature at the exact moment the thrown Ninja Star / Kunai strikes it!
+   */
+  defeatSkyCreatureById(id) {
+    const idx = this.skyCreatures.findIndex((item) => item.id === id);
+    if (idx < 0) return null;
+    const creature = this.skyCreatures[idx];
+    this.worldGroup.updateMatrixWorld(true);
+    const worldPos = new THREE.Vector3();
+    creature.group.getWorldPosition(worldPos);
+    const scr = this._projectToScreen(worldPos);
+
+    this.spawnCreaturePopBurst(
+      creature.group.position.x,
+      creature.group.position.y,
+      creature.group.position.z
+    );
+
     this._disposeSkyCreature(creature);
-    this.skyCreatures.splice(index, 1);
+    this.skyCreatures.splice(idx, 1);
 
     // Happy celebratory hop from Bibo when you save him!
     this.buddyState.hopTimer = 0.72;
@@ -1207,9 +1249,19 @@ export class ARRenderer {
       creatureName: creature.spec.name,
       wasDiving: creature.phase === 'dive',
       accent: creature.spec.accent,
-      sx,
-      sy,
+      sx: scr ? scr.sx : window.innerWidth * 0.5,
+      sy: scr ? scr.sy : window.innerHeight * 0.45,
     };
+  }
+
+  /**
+   * Shoot at a flying sky creature by screen tap coordinates!
+   * Uses a generous 115px auto-aim radius (plus WebXR ArrayCamera[0] projection!) so shooting is effortless.
+   */
+  shootSkyCreature(clientX, clientY) {
+    const locked = this.lockSkyCreatureTarget(clientX, clientY);
+    if (!locked) return null;
+    return this.defeatSkyCreatureById(locked.id);
   }
 
   /**

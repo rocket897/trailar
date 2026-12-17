@@ -21,9 +21,10 @@ import {
   SOLO_CHAPTERS,
 } from './geo.js?v=57';
 import { SensorController } from './sensors.js?v=69';
-import { ARRenderer } from './ar-renderer.js?v=66';
+import { ARRenderer } from './ar-renderer.js?v=67';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=22';
 import { GroundPlaneVIO } from './visual-slam.js?v=2';
+import { WeaponThrowAnimator } from './weapon-throw.js?v=1';
 import { YoloObstacleDetector, YOLO_MODELS } from './yolo-detector.js?v=71';
 import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=62';
 import {
@@ -53,8 +54,9 @@ import {
   playPetSqueak,
   playRerouteChime,
   playVictoryFanfare,
+  playWeaponThrow,
   unlockAudio,
-} from './sound.js?v=39';
+} from './sound.js?v=40';
 import {
   captureCompressedSnapshot,
   downloadSnapshot,
@@ -117,6 +119,7 @@ class TrailApp {
     };
     this.opticalFlow = new OpticalFlowStabilizer(64, 48);
     this.vio = new GroundPlaneVIO(160, 120);
+    this.weapons = new WeaponThrowAnimator(this.dom.hudFxLayer);
     let savedYoloModel = 'v10n-fp32';
     try {
       const storedModel = localStorage.getItem(YOLO_MODEL_STORAGE_KEY);
@@ -1402,31 +1405,45 @@ class TrailApp {
   }
 
   _tryShootSkyCreature(clientX, clientY) {
-    const shot = this.ar.shootSkyCreature(clientX, clientY);
-    if (!shot || !shot.hit) return false;
+    const locked = this.ar.lockSkyCreatureTarget(clientX, clientY);
+    if (!locked) return false;
     unlockAudio();
-    const now = performance.now();
-    this._skyCombo = now - this._lastSkySaveAt < 5500 ? this._skyCombo + 1 : 1;
-    this._lastSkySaveAt = now;
-    this._skySaves += 1;
 
-    playLaserZap();
-    playCreaturePop(this._skyCombo);
-    this._spawnZapRing(shot.sx, shot.sy, true);
+    // Launch Nano Banana spinning Ninja Star or Throwing Kunai straight from the bottom edge of screen!
+    const weaponType = this.weapons.throwAt({
+      targetX: locked.sx,
+      targetY: locked.sy,
+      getTarget: () => this.ar.getSkyCreatureScreenPos(locked.id),
+      durationMs: 195,
+      onImpact: () => {
+        const hit = this.ar.defeatSkyCreatureById(locked.id);
+        const ix = hit ? hit.sx : locked.sx;
+        const iy = hit ? hit.sy : locked.sy;
+        const now = performance.now();
+        this._skyCombo = now - this._lastSkySaveAt < 5500 ? this._skyCombo + 1 : 1;
+        this._lastSkySaveAt = now;
+        this._skySaves += 1;
 
-    if (this.dom.savesPill && this.dom.savesCount) {
-      this.dom.savesPill.classList.remove('hidden');
-      this.dom.savesCount.textContent = String(this._skySaves);
-      this._popPill(this.dom.savesPill);
-    }
+        playCreaturePop(this._skyCombo);
+        this._spawnZapRing(ix, iy, true);
 
-    const isMega = this._skyCombo >= 3 || shot.wasDiving;
-    const tag = shot.wasDiving
-      ? 'SAVED BIBO!! ⚡'
-      : this._skyCombo >= 2
-        ? `ZAP ×${this._skyCombo}!! ⚡`
-        : 'ZAP!! ⚡';
-    this._spawnHudBubble(shot.sx, shot.sy - 30, tag, isMega);
+        if (this.dom.savesPill && this.dom.savesCount) {
+          this.dom.savesPill.classList.remove('hidden');
+          this.dom.savesCount.textContent = String(this._skySaves);
+          this._popPill(this.dom.savesPill);
+        }
+
+        const isMega = this._skyCombo >= 3 || locked.wasDiving;
+        const hitWord = weaponType === 'kunai' ? 'BULLSEYE!!' : 'SLASH!!';
+        const tag = locked.wasDiving
+          ? 'SAVED BIBO!! ★'
+          : this._skyCombo >= 2
+            ? `${hitWord} ×${this._skyCombo}`
+            : `${hitWord} ★`;
+        this._spawnHudBubble(ix, iy - 30, tag, isMega);
+      },
+    });
+    playWeaponThrow(weaponType);
     return true;
   }
 
@@ -1439,12 +1456,16 @@ class TrailApp {
     // 2) Tap on Orange Bibo, Pet, or Blue Bibo for playful boops
     const hit = this.ar.hitTestBuddyTap(clientX, clientY);
     if (!hit) {
-      // If sky creatures are buzzing around, fire a visible star-bolt toward tapped spot!
+      // Throw a Ninja Star / Kunai from bottom edge toward the tapped spot when sky pests are buzzing!
       if (this.ar.hasActiveSkyCreatures()) {
         unlockAudio();
-        playLaserZap();
-        this.ar.fireSkyBoltAtScreen(clientX, clientY);
-        this._spawnZapRing(clientX, clientY, false);
+        const weaponType = this.weapons.throwAt({
+          targetX: clientX,
+          targetY: clientY,
+          durationMs: 210,
+          onImpact: () => this._spawnZapRing(clientX, clientY, false),
+        });
+        playWeaponThrow(weaponType);
       }
       return;
     }
