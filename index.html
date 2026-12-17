@@ -31,7 +31,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Space+Mono:wght@700&display=swap" rel="stylesheet" />
 
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css?v=61" />
+  <link rel="stylesheet" href="./styles.css?v=62" />
 
   <script type="importmap">
     {
@@ -70,6 +70,13 @@
             <path d="M12 2L20 12L12 22L4 12L12 2Z" />
           </svg>
           <span id="orb-count" class="stat-value">0/0</span>
+        </div>
+
+        <div id="saves-pill" class="stat-tile stat-tile-blaze hidden" title="Bibo saves">
+          <svg class="stat-svg" viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true">
+            <path d="M13 2 4 14h6l-1 8 9-12h-6l1-8Z" />
+          </svg>
+          <span id="saves-count" class="stat-value">0</span>
         </div>
 
         <div id="quest-pill" class="quest-pill">
@@ -433,7 +440,7 @@
         </aside>
 
         <div class="splash-bottom-meta">
-          <span id="splash-version-line" class="splash-version-line">v2.0.57</span>
+          <span id="splash-version-line" class="splash-version-line">v2.0.58</span>
           <span class="splash-meta-sep" aria-hidden="true">·</span>
           <a class="splash-contact-link" href="mailto:hello@bibo.run" aria-label="Email hello@bibo.run" title="hello@bibo.run">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -447,6 +454,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=74"></script>
+  <script type="module" src="./js/app.js?v=75"></script>
 </body>
 </html>

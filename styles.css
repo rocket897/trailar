@@ -947,6 +947,11 @@ body.xr-active #yolo-canvas {
   color: var(--ink);
 }
 
+.stat-tile-blaze {
+  background: var(--blaze);
+  color: var(--paper);
+}
+
 .stat-tile-radar {
   background: var(--paper);
   color: var(--ink);
@@ -1569,6 +1574,32 @@ body.xr-active #yolo-canvas {
   background: #fffdf8;
   opacity: 0;
   animation: snapShutterFlash 260ms ease-out forwards;
+}
+
+/* Crisp arcade target ring burst when shooting a flying sky creature */
+.zap-ring {
+  position: fixed;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  border: 4px solid var(--gold);
+  box-shadow: 0 0 0 2px var(--ink), inset 0 0 0 2px var(--blaze);
+  transform: translate(-50%, -50%) scale(0.35);
+  pointer-events: none;
+  animation: zapRingPop 0.34s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.zap-ring.miss {
+  width: 36px;
+  height: 36px;
+  border-width: 3px;
+  border-color: rgba(244, 180, 0, 0.78);
+  box-shadow: none;
+}
+
+@keyframes zapRingPop {
+  0% { opacity: 1; transform: translate(-50%, -50%) scale(0.35); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.65); }
 }
 
 @keyframes snapShutterFlash {

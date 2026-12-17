@@ -21,7 +21,7 @@ import {
   SOLO_CHAPTERS,
 } from './geo.js?v=57';
 import { SensorController } from './sensors.js?v=61';
-import { ARRenderer } from './ar-renderer.js?v=58';
+import { ARRenderer } from './ar-renderer.js?v=59';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
 import { YoloObstacleDetector, YOLO_MODELS } from './yolo-detector.js?v=71';
 import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=62';
@@ -44,13 +44,16 @@ import {
 } from './wardrobe.js?v=60';
 import {
   playBeaconChord,
+  playBiboBonk,
   playBreadcrumbChime,
+  playCreaturePop,
+  playLaserZap,
   playMascotBoop,
   playPetSqueak,
   playRerouteChime,
   playVictoryFanfare,
   unlockAudio,
-} from './sound.js?v=38';
+} from './sound.js?v=39';
 import {
   captureCompressedSnapshot,
   downloadSnapshot,
@@ -96,6 +99,16 @@ class TrailApp {
 
     this.sensors = new SensorController(this.dom.video, () => this._onSensorUpdate());
     this.ar = new ARRenderer(this.dom.canvas);
+    this._skySaves = 0;
+    this._skyCombo = 0;
+    this._lastSkySaveAt = 0;
+    this.ar.onBiboBonked = ({ creatureName, sx, sy }) => {
+      this._skyCombo = 0;
+      playBiboBonk();
+      const cries = ['EEP! SHOOT IT!', 'BONK! HALP!', 'SAVE ME!!', `OUCH! ${creatureName.toUpperCase()}!`];
+      const msg = cries[Math.floor(Math.random() * cries.length)];
+      this._spawnHudBubble(sx, sy - 44, msg, true);
+    };
     this.ar.onPartnerFound = (partner) => {
       playBreadcrumbChime();
       const targetNum = partner?.targetNumber || this.duo.nextBiboNumber;
@@ -255,6 +268,8 @@ class TrailApp {
       stepCount: $('step-count'),
       orbPill: $('orb-pill'),
       orbCount: $('orb-count'),
+      savesPill: $('saves-pill'),
+      savesCount: $('saves-count'),
       btnYoloRadar: $('btn-yolo-radar'),
       yoloRadarLabel: $('yolo-radar-label'),
       yoloAlertPill: $('yolo-alert-pill'),
@@ -750,7 +765,7 @@ class TrailApp {
       this.ar.clearDuoMeetup();
     });
 
-    // Touch/mouse drag on AR stage to calibrate heading + short tap to boop Bibo or Pet in AR!
+    // Touch/mouse drag on AR stage to calibrate heading + short tap to shoot flying pests or boop Bibo!
     let dragging = false;
     let lastX = 0;
     let lastY = 0;
@@ -758,7 +773,7 @@ class TrailApp {
     let downY = 0;
     let downAt = 0;
     let movedDist = 0;
-    this.dom.stage.addEventListener('pointerdown', (e) => {
+    const startStagePointer = (e) => {
       dragging = true;
       lastX = e.clientX;
       lastY = e.clientY;
@@ -766,7 +781,15 @@ class TrailApp {
       downY = e.clientY;
       downAt = performance.now();
       movedDist = 0;
-    });
+    };
+    this.dom.stage.addEventListener('pointerdown', startStagePointer);
+    if (this.dom.xrOverlay) {
+      this.dom.xrOverlay.addEventListener('pointerdown', (e) => {
+        if (e.target === this.dom.xrOverlay) {
+          startStagePointer(e);
+        }
+      });
+    }
     window.addEventListener('pointermove', (e) => {
       if (!dragging) return;
       const dx = e.clientX - lastX;
@@ -782,9 +805,9 @@ class TrailApp {
       const tapElapsed = performance.now() - downAt;
       const netDist = Math.hypot(e.clientX - downX, e.clientY - downY);
       if (
-        movedDist < 12 &&
-        netDist < 12 &&
-        tapElapsed < 340 &&
+        movedDist < 20 &&
+        netDist < 20 &&
+        tapElapsed < 380 &&
         this.dom.splash.classList.contains('hidden')
       ) {
         this._handleArStageTap(e.clientX, e.clientY);
@@ -1341,9 +1364,58 @@ class TrailApp {
     setTimeout(() => bubble.remove(), 1100);
   }
 
+  _spawnZapRing(x, y, isHit = true) {
+    if (!this.dom.hudFxLayer) return;
+    const ring = document.createElement('div');
+    ring.className = `zap-ring${isHit ? '' : ' miss'}`;
+    ring.style.left = `${x}px`;
+    ring.style.top = `${y}px`;
+    this.dom.hudFxLayer.appendChild(ring);
+    setTimeout(() => ring.remove(), 360);
+  }
+
   _handleArStageTap(clientX, clientY) {
+    // 1) Shoot flying sky creatures first to save Bibo!
+    const shot = this.ar.shootSkyCreature(clientX, clientY);
+    if (shot && shot.hit) {
+      unlockAudio();
+      const now = performance.now();
+      this._skyCombo = now - this._lastSkySaveAt < 5500 ? this._skyCombo + 1 : 1;
+      this._lastSkySaveAt = now;
+      this._skySaves += 1;
+
+      playLaserZap();
+      playCreaturePop(this._skyCombo);
+      this._spawnZapRing(shot.sx, shot.sy, true);
+
+      if (this.dom.savesPill && this.dom.savesCount) {
+        this.dom.savesPill.classList.remove('hidden');
+        this.dom.savesCount.textContent = String(this._skySaves);
+        this._popPill(this.dom.savesPill);
+      }
+
+      const isMega = this._skyCombo >= 3 || shot.wasDiving;
+      const tag = shot.wasDiving
+        ? 'SAVED BIBO!! ⚡'
+        : this._skyCombo >= 2
+          ? `ZAP ×${this._skyCombo}!! ⚡`
+          : 'ZAP!! ⚡';
+      this._spawnHudBubble(shot.sx, shot.sy - 30, tag, isMega);
+      return;
+    }
+
+    // 2) Tap on Orange Bibo, Pet, or Blue Bibo for playful boops
     const hit = this.ar.hitTestBuddyTap(clientX, clientY);
-    if (!hit) return;
+    if (!hit) {
+      // If sky creatures are buzzing around, fire a visible star-bolt toward tapped spot!
+      if (this.ar.hasActiveSkyCreatures()) {
+        unlockAudio();
+        playLaserZap();
+        this.ar.fireSkyBoltAtScreen(clientX, clientY);
+        this._spawnZapRing(clientX, clientY, false);
+      }
+      return;
+    }
 
     unlockAudio();
     if (hit.target === 'buddy') {

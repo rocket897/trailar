@@ -159,3 +159,76 @@ export function playPetSqueak() {
   osc.stop(now + 0.2);
   vibrate(25);
 }
+
+/**
+ * Crisp arcade star-zap laser pew when shooting at flying sky pests!
+ */
+export function playLaserZap() {
+  const ctx = ensureContext();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'triangle';
+  osc.frequency.setValueAtTime(1180, now);
+  osc.frequency.exponentialRampToValueAtTime(290, now + 0.11);
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.exponentialRampToValueAtTime(0.14, now + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.13);
+  vibrate(18);
+}
+
+/**
+ * Juicy escalating pop + victory sparkle when zapping a flying creature to save Bibo!
+ */
+export function playCreaturePop(combo = 1) {
+  const ctx = ensureContext();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  const mult = Math.min(1.75, 1 + Math.max(0, combo - 1) * 0.12);
+
+  // Punchy cartoon pop
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(220 * mult, now);
+  osc.frequency.exponentialRampToValueAtTime(880 * mult, now + 0.06);
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.exponentialRampToValueAtTime(0.18, now + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.15);
+
+  // Sparkle chord
+  playTone(659.25 * mult, 0.04, 0.14, 'triangle', 0.11);
+  playTone(987.77 * mult, 0.09, 0.18, 'sine', 0.12);
+  vibrate([25, 20, 45]);
+}
+
+/**
+ * Silly cartoon bonk when a swooping creature teases Bibo!
+ */
+export function playBiboBonk() {
+  const ctx = ensureContext();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'sawtooth';
+  osc.frequency.setValueAtTime(340, now);
+  osc.frequency.exponentialRampToValueAtTime(140, now + 0.16);
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.exponentialRampToValueAtTime(0.12, now + 0.015);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.2);
+  vibrate([40, 30, 40]);
+}

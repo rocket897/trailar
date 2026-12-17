@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { haversineDistance, latLngToLocalENU, offsetLatLng } from './geo.js?v=48';
 import { loadBiboSpriteSets } from './bibo-sprites.js?v=25';
+import { loadSkyCreatureSprites } from './sky-creatures.js?v=1';
 import { createHandInkedPropTextures } from './bibo-props-2d.js?v=29';
 import {
   drawAccessoryArtwork,
@@ -100,12 +101,30 @@ export class ARRenderer {
     this.chevronGroup = new THREE.Group();
     this.obstacleGroup = new THREE.Group();
     this.particleGroup = new THREE.Group();
-    this.worldGroup.add(this.waypointGroup, this.chevronGroup, this.obstacleGroup, this.particleGroup);
+    this.skyCreatureGroup = new THREE.Group();
+    this.projectileGroup = new THREE.Group();
+    this.worldGroup.add(
+      this.waypointGroup,
+      this.chevronGroup,
+      this.obstacleGroup,
+      this.particleGroup,
+      this.skyCreatureGroup,
+      this.projectileGroup
+    );
 
     this.waypointMeshes = [];
     this.chevronMeshes = [];
     this.obstacleMeshes = [];
     this.particles = [];
+    this.skyCreatureSpecs = null;
+    this.skyCreatures = [];
+    this.shotProjectiles = [];
+    this._skySpawnCooldown = 2.6;
+    this._skyNextId = 1;
+    this.buddyBonkTimer = 0;
+    this.onBiboBonked = null;
+    this._raycaster = new THREE.Raycaster();
+    this._ndc = new THREE.Vector2();
     this.destinationBeacon = this._createDestinationBeacon();
     this.destinationBeacon.visible = false;
     this.worldGroup.add(this.destinationBeacon);
@@ -228,6 +247,15 @@ export class ARRenderer {
     } catch (err) {
       console.warn('[BiboSprites] Falling back to 3D buddy:', err);
     }
+
+    // Load Nano Banana animated flying sky creatures in parallel
+    loadSkyCreatureSprites()
+      .then((specs) => {
+        this.skyCreatureSpecs = specs;
+      })
+      .catch((err) => {
+        console.warn('[SkyCreatures] Could not load sky pests sheet:', err);
+      });
   }
 
   get isXRActive() {
@@ -1022,6 +1050,402 @@ export class ARRenderer {
     if (!hits.length) return null;
     hits.sort((a, b) => a.dist - b.dist);
     return hits[0];
+  }
+
+  /**
+   * Project any world-space THREE.Vector3 to client viewport coordinates.
+   */
+  _projectToScreen(worldPos) {
+    const rect = this.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const cam = this.isXRActive ? this.renderer.xr.getCamera(this.camera) : this.camera;
+    const p = worldPos.clone().project(cam);
+    if (p.z < -1 || p.z > 1) return null;
+    return {
+      sx: rect.left + (p.x * 0.5 + 0.5) * rect.width,
+      sy: rect.top + (-p.y * 0.5 + 0.5) * rect.height,
+    };
+  }
+
+  /**
+   * Check whether any flying sky creature is currently active around Bibo.
+   */
+  hasActiveSkyCreatures() {
+    return this.skyCreatures.length > 0;
+  }
+
+  /**
+   * Shoot at a flying sky creature by screen tap coordinates!
+   * Uses a generous 96px auto-aim radius so shooting while walking outdoors feels effortless.
+   */
+  shootSkyCreature(clientX, clientY) {
+    if (!this.skyCreatures.length) return null;
+    const worldPos = new THREE.Vector3();
+    let best = null;
+
+    for (let i = 0; i < this.skyCreatures.length; i++) {
+      const c = this.skyCreatures[i];
+      if (!c.group.visible) continue;
+      c.group.getWorldPosition(worldPos);
+      const scr = this._projectToScreen(worldPos);
+      if (!scr) continue;
+      const dist = Math.hypot(clientX - scr.sx, clientY - scr.sy);
+      if (dist <= 96 && (!best || dist < best.dist)) {
+        best = { index: i, creature: c, dist, sx: scr.sx, sy: scr.sy, worldPos: worldPos.clone() };
+      }
+    }
+
+    if (!best) return null;
+
+    const { index, creature, sx, sy, worldPos: hitWorld } = best;
+    this._spawnShotBolt(hitWorld);
+    this.spawnCreaturePopBurst(creature.group.position.x, creature.group.position.y, creature.group.position.z);
+
+    // Remove and dispose defeated creature
+    this._disposeSkyCreature(creature);
+    this.skyCreatures.splice(index, 1);
+
+    // Happy celebratory hop from Bibo when you save him!
+    this.buddyState.hopTimer = 0.72;
+    this._skySpawnCooldown = Math.max(this._skySpawnCooldown, 1.8);
+
+    return {
+      hit: true,
+      creatureId: creature.spec.id,
+      creatureName: creature.spec.name,
+      wasDiving: creature.phase === 'dive',
+      accent: creature.spec.accent,
+      sx,
+      sy,
+    };
+  }
+
+  /**
+   * Fire a visible star-bolt into the sky toward a tapped screen point (when missing a pest).
+   */
+  fireSkyBoltAtScreen(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const cam = this.isXRActive ? this.renderer.xr.getCamera(this.camera) : this.camera;
+    this._ndc.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    this._raycaster.setFromCamera(this._ndc, cam);
+    const targetWorld = new THREE.Vector3();
+    this._raycaster.ray.at(11, targetWorld);
+    this._spawnShotBolt(targetWorld);
+  }
+
+  _spawnShotBolt(targetWorldPos) {
+    const cam = this.isXRActive ? this.renderer.xr.getCamera(this.camera) : this.camera;
+    const startWorld = new THREE.Vector3(0, -0.32, -0.65).applyMatrix4(cam.matrixWorld);
+    const startLocal = this.worldGroup.worldToLocal(startWorld.clone());
+    const endLocal = this.worldGroup.worldToLocal(targetWorldPos.clone());
+
+    const boltGroup = new THREE.Group();
+    const starMat = new THREE.MeshBasicMaterial({
+      map: this.propTex.burstStarGold,
+      transparent: true,
+      opacity: 1,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const starMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.46), starMat);
+    boltGroup.add(starMesh);
+
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0xff4d1a,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const coreMesh = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.24, 16), coreMat);
+    boltGroup.add(coreMesh);
+
+    boltGroup.position.copy(startLocal);
+    this.projectileGroup.add(boltGroup);
+    this.shotProjectiles.push({
+      group: boltGroup,
+      starMesh,
+      coreMesh,
+      start: startLocal,
+      end: endLocal,
+      life: 0,
+      maxLife: 0.14,
+    });
+  }
+
+  spawnCreaturePopBurst(x, y, z) {
+    const textures = [
+      this.propTex.burstStarGold,
+      this.propTex.burstStarBlaze,
+      this.propTex.burstConfettiGold,
+      this.propTex.burstConfettiBlaze,
+      this.propTex.burstConfettiPaper,
+    ];
+    for (let i = 0; i < 16; i++) {
+      const tex = textures[i % textures.length];
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        opacity: 1,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const size = 0.24 + Math.random() * 0.22;
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
+      mesh.position.set(x, y, z);
+      const a1 = Math.random() * Math.PI * 2;
+      const a2 = (Math.random() - 0.35) * Math.PI * 0.7;
+      const speed = 2.0 + Math.random() * 3.8;
+      this.particleGroup.add(mesh);
+      this.particles.push({
+        mesh,
+        vx: Math.cos(a1) * Math.cos(a2) * speed,
+        vy: Math.sin(a2) * speed + 1.4,
+        vz: Math.sin(a1) * Math.cos(a2) * speed,
+        gravity: 4.5,
+        spin: (Math.random() - 0.5) * 14,
+        isBillboard: true,
+        life: 0,
+        maxLife: 0.65 + Math.random() * 0.35,
+      });
+    }
+  }
+
+  _disposeSkyCreature(c) {
+    this.skyCreatureGroup.remove(c.group);
+    if (c.spriteMesh) {
+      c.spriteMesh.geometry.dispose();
+      c.spriteMesh.material.dispose();
+    }
+    if (c.ringMesh) {
+      c.ringMesh.geometry.dispose();
+      c.ringMesh.material.dispose();
+    }
+  }
+
+  _clearSkyCreatures() {
+    for (let i = 0; i < this.skyCreatures.length; i++) {
+      this._disposeSkyCreature(this.skyCreatures[i]);
+    }
+    this.skyCreatures = [];
+  }
+
+  _spawnSkyCreature(effectiveHeadingDeg) {
+    if (!this.skyCreatureSpecs || !this.skyCreatureSpecs.length || !this.buddy.visible) return;
+    const spec = this.skyCreatureSpecs[Math.floor(Math.random() * this.skyCreatureSpecs.length)];
+    const bx = this.buddy.position.x;
+    const bz = this.buddy.position.z;
+
+    const headRad = effectiveHeadingDeg * DEG2RAD;
+    const fwdX = Math.sin(headRad);
+    const fwdZ = -Math.cos(headRad);
+    const rightX = Math.cos(headRad);
+    const rightZ = Math.sin(headRad);
+
+    const side = Math.random() < 0.5 ? -1 : 1;
+    const lateral = side * (2.6 + Math.random() * 2.5);
+    const ahead = 1.4 + Math.random() * 2.8;
+    const spawnX = bx + rightX * lateral + fwdX * ahead;
+    const spawnZ = bz + rightZ * lateral + fwdZ * ahead;
+    const spawnY = 2.6 + Math.random() * 1.4;
+
+    const group = new THREE.Group();
+    group.position.set(spawnX, spawnY, spawnZ);
+
+    const size = 1.25 * spec.scale;
+    const spriteMat = new THREE.MeshBasicMaterial({
+      map: spec.frames[0],
+      transparent: true,
+      alphaTest: 0.08,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const spriteMesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), spriteMat);
+    group.add(spriteMesh);
+
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xf4b400,
+      transparent: true,
+      opacity: 0.65,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ringMesh = new THREE.Mesh(
+      new THREE.RingGeometry(size * 0.44, size * 0.52, 24),
+      ringMat
+    );
+    ringMesh.position.z = -0.04;
+    group.add(ringMesh);
+
+    this.skyCreatureGroup.add(group);
+    this.skyCreatures.push({
+      id: this._skyNextId++,
+      spec,
+      group,
+      spriteMesh,
+      ringMesh,
+      phase: 'swoop', // 'swoop' -> 'dive' -> 'retreat'
+      phaseTimer: 0,
+      swoopDuration: 3.0 + Math.random() * 1.8,
+      orbitAngle: Math.atan2(spawnZ - bz, spawnX - bx),
+      orbitDir: side,
+      orbitRadius: 2.3 + Math.random() * 1.2,
+      baseY: 2.0 + Math.random() * 0.75,
+      bobPhase: Math.random() * Math.PI * 2,
+      flapOffset: Math.random() * 10,
+    });
+  }
+
+  _updateSkyCreatures(dt, elapsed, effectiveHeadingDeg, paused = false) {
+    if (paused || !this.buddy.visible || !this.skyCreatureSpecs) {
+      if (this.skyCreatures.length > 0 && (!this.buddy.visible || paused)) {
+        this._clearSkyCreatures();
+      }
+      return;
+    }
+
+    this._skySpawnCooldown -= dt;
+    if (this._skySpawnCooldown <= 0 && this.skyCreatures.length < 3) {
+      this._spawnSkyCreature(effectiveHeadingDeg);
+      this._skySpawnCooldown = this.skyCreatures.length === 1 ? 3.8 : 5.4 + Math.random() * 2.4;
+    }
+
+    const bx = this.buddy.position.x;
+    const bz = this.buddy.position.z;
+    const cam = this.isXRActive ? this.renderer.xr.getCamera(this.camera) : this.camera;
+    const camWorld = new THREE.Vector3();
+    cam.getWorldPosition(camWorld);
+    const camLocal = this.worldGroup.worldToLocal(camWorld.clone());
+
+    for (let i = this.skyCreatures.length - 1; i >= 0; i--) {
+      const c = this.skyCreatures[i];
+      c.phaseTimer += dt;
+
+      // Keep creatures close to Bibo if Bibo jumped far away
+      const distFromBuddy = Math.hypot(c.group.position.x - bx, c.group.position.z - bz);
+      if (distFromBuddy > 28) {
+        this._disposeSkyCreature(c);
+        this.skyCreatures.splice(i, 1);
+        continue;
+      }
+
+      if (c.phase === 'swoop') {
+        c.orbitAngle += dt * c.orbitDir * (0.95 + c.spec.speed * 0.2);
+        const targetX = bx + Math.cos(c.orbitAngle) * c.orbitRadius;
+        const targetZ = bz + Math.sin(c.orbitAngle) * c.orbitRadius;
+        const targetY = c.baseY + Math.sin(elapsed * 3.4 + c.bobPhase) * 0.35;
+        const lerpT = Math.min(1, dt * 2.2);
+        c.group.position.x += (targetX - c.group.position.x) * lerpT;
+        c.group.position.y += (targetY - c.group.position.y) * lerpT;
+        c.group.position.z += (targetZ - c.group.position.z) * lerpT;
+
+        c.ringMesh.material.color.setHex(0xf4b400);
+        c.ringMesh.material.opacity = 0.42 + 0.22 * Math.sin(elapsed * 5 + c.bobPhase);
+        c.ringMesh.scale.setScalar(1 + 0.06 * Math.sin(elapsed * 5 + c.bobPhase));
+
+        if (c.phaseTimer >= c.swoopDuration) {
+          c.phase = 'dive';
+          c.phaseTimer = 0;
+        }
+      } else if (c.phase === 'dive') {
+        const dx = bx - c.group.position.x;
+        const dy = 1.25 - c.group.position.y;
+        const dz = bz - c.group.position.z;
+        const d3 = Math.hypot(dx, dy, dz);
+        const step = Math.min(d3, c.spec.speed * 1.15 * dt);
+        if (d3 > 0.01) {
+          c.group.position.x += (dx / d3) * step;
+          c.group.position.y += (dy / d3) * step;
+          c.group.position.z += (dz / d3) * step;
+        }
+
+        // Urgent vermilion pulsing reticle while diving toward Bibo!
+        c.ringMesh.material.color.setHex(0xff4d1a);
+        c.ringMesh.material.opacity = 0.62 + 0.35 * Math.abs(Math.sin(elapsed * 14));
+        c.ringMesh.scale.setScalar(1.06 + 0.14 * Math.sin(elapsed * 14));
+
+        if (d3 <= 0.78) {
+          // Creature bonked Bibo!
+          this.buddyBonkTimer = 1.05;
+          this.spawnCreaturePopBurst(bx, 1.35, bz);
+          if (typeof this.onBiboBonked === 'function') {
+            const bWorld = new THREE.Vector3();
+            this.buddy.getWorldPosition(bWorld);
+            bWorld.y += 1.2;
+            const scr = this._projectToScreen(bWorld);
+            this.onBiboBonked({
+              creatureName: c.spec.name,
+              sx: scr ? scr.sx : window.innerWidth * 0.5,
+              sy: scr ? scr.sy : window.innerHeight * 0.5,
+            });
+          }
+          c.phase = 'retreat';
+          c.phaseTimer = 0;
+          c.orbitAngle = Math.random() * Math.PI * 2;
+        }
+      } else {
+        // 'retreat': zip giggling back up into the sky before another pass
+        const targetX = bx + Math.cos(c.orbitAngle) * (c.orbitRadius + 1.6);
+        const targetZ = bz + Math.sin(c.orbitAngle) * (c.orbitRadius + 1.6);
+        const targetY = 3.2 + Math.sin(elapsed * 4 + c.bobPhase) * 0.25;
+        const lerpT = Math.min(1, dt * 2.8);
+        c.group.position.x += (targetX - c.group.position.x) * lerpT;
+        c.group.position.y += (targetY - c.group.position.y) * lerpT;
+        c.group.position.z += (targetZ - c.group.position.z) * lerpT;
+        c.ringMesh.material.opacity = 0.35;
+        if (c.phaseTimer >= 2.3) {
+          c.phase = 'swoop';
+          c.phaseTimer = 0;
+          c.swoopDuration = 2.6 + Math.random() * 1.6;
+        }
+      }
+
+      // 2-frame Nano Banana wing-flap cycle + banking tilt + billboard facing camera
+      const flapRate = c.phase === 'dive' ? c.spec.flapHz * 1.45 : c.spec.flapHz;
+      const frameIdx = Math.floor((elapsed + c.flapOffset) * flapRate) % 2;
+      const frameTex = c.spec.frames[frameIdx];
+      if (c.spriteMesh.material.map !== frameTex) {
+        c.spriteMesh.material.map = frameTex;
+        c.spriteMesh.material.needsUpdate = true;
+      }
+      c.spriteMesh.rotation.z =
+        Math.sin(elapsed * 7 + c.bobPhase) * (c.phase === 'dive' ? 0.18 : 0.1);
+      c.group.lookAt(camLocal);
+    }
+  }
+
+  _updateShotProjectiles(dt) {
+    if (!this.shotProjectiles.length) return;
+    const cam = this.isXRActive ? this.renderer.xr.getCamera(this.camera) : this.camera;
+    const camWorld = new THREE.Vector3();
+    cam.getWorldPosition(camWorld);
+    const camLocal = this.worldGroup.worldToLocal(camWorld.clone());
+
+    for (let i = this.shotProjectiles.length - 1; i >= 0; i--) {
+      const p = this.shotProjectiles[i];
+      p.life += dt;
+      const t = Math.min(1, p.life / p.maxLife);
+      p.group.position.lerpVectors(p.start, p.end, t);
+      p.group.lookAt(camLocal);
+      p.starMesh.rotation.z += dt * 22;
+      const s = 1.2 - t * 0.45;
+      p.group.scale.setScalar(s);
+      p.starMesh.material.opacity = 1 - t * 0.35;
+      p.coreMesh.material.opacity = 1 - t * 0.6;
+
+      if (p.life >= p.maxLife) {
+        this.projectileGroup.remove(p.group);
+        p.starMesh.geometry.dispose();
+        p.starMesh.material.dispose();
+        p.coreMesh.geometry.dispose();
+        p.coreMesh.material.dispose();
+        this.shotProjectiles.splice(i, 1);
+      }
+    }
   }
 
   /**
@@ -1997,6 +2421,13 @@ export class ARRenderer {
       }
 
       // Lively subtle hat animation (Propeller Beanie wiggles fast, Straw Hat sways, Crown bobs!)
+      if (this.buddyBonkTimer > 0) {
+        this.buddyBonkTimer = Math.max(0, this.buddyBonkTimer - dt);
+        const t = this.buddyBonkTimer / 1.05;
+        spritePivot.rotation.z = Math.sin(elapsed * 34) * 0.3 * t;
+        spritePivot.scale.set(flipX * (1 + 0.14 * t), 1 - 0.14 * t, 1);
+      }
+
       const hat = this.buddy.userData.hatOverlay;
       if (hat && hat.visible) {
         const baseY = this._equippedHatId === 'hat-kitsune' ? 1.54 : 1.64;
@@ -2310,6 +2741,8 @@ export class ARRenderer {
       isXR ? { xrCamPos, xrFwd } : null
     );
     this._updateObstacles(activePlayerPos, renderOriginPos, obstacles, elapsed);
+    this._updateSkyCreatures(dt, elapsed, effectiveHeadingDeg, hideArDuringAlign || checkinPose);
+    this._updateShotProjectiles(dt);
     this._updateParticles(dt, activePlayerPos, renderOriginPos);
 
     this.renderer.render(this.scene, this.camera);
