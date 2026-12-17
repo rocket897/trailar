@@ -2,35 +2,14 @@
 // Offloads model download, preprocessing, ONNX Runtime Web (SIMD WASM), NMS, mask contour tracing,
 // pose skeletons, and 3-lane clearance completely into `js/yolo-worker.js` so AR stays at 60 FPS.
 
-const WORKER_URL = new URL('./yolo-worker.js?v=68', import.meta.url);
+const WORKER_URL = new URL('./yolo-worker.js?v=69', import.meta.url);
 
 export const YOLO_MODELS = [
-  {
-    id: 'v8n-seg',
-    shortName: 'v8n-Seg',
-    sizeLabel: '13.8M',
-    tag: 'Outlines',
-    task: 'seg',
-  },
-  {
-    id: 'v10n-q8',
-    shortName: 'v10n Q8',
-    sizeLabel: '2.7M',
-    tag: 'Fast',
-    task: 'det-v10',
-  },
-  {
-    id: 'v8n-det',
-    shortName: 'v8n Box',
-    sizeLabel: '12.8M',
-    tag: 'Boxes',
-    task: 'det',
-  },
   {
     id: 'v10n-fp32',
     shortName: 'v10n FP32',
     sizeLabel: '9.4M',
-    tag: 'NMS-Free',
+    tag: 'Objects',
     task: 'det-v10',
   },
   {
@@ -78,7 +57,7 @@ function createClearGuidance() {
 }
 
 export class YoloObstacleDetector {
-  constructor(overlayCanvas, initialModelId = 'v8n-seg') {
+  constructor(overlayCanvas, initialModelId = 'v10n-fp32') {
     this.overlayCanvas = overlayCanvas;
     this.ctx = overlayCanvas ? overlayCanvas.getContext('2d') : null;
 

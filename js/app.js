@@ -23,7 +23,7 @@ import {
 import { SensorController } from './sensors.js?v=61';
 import { ARRenderer } from './ar-renderer.js?v=58';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
-import { YoloObstacleDetector, YOLO_MODELS } from './yolo-detector.js?v=68';
+import { YoloObstacleDetector, YOLO_MODELS } from './yolo-detector.js?v=69';
 import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=62';
 import {
   drawHandshakeQrCanvas,
@@ -102,7 +102,7 @@ class TrailApp {
       this.showToast(`Bibo spotted Bibo #${targetNum} (${partner?.name || 'Explorer'}) ahead!`);
     };
     this.opticalFlow = new OpticalFlowStabilizer(64, 48);
-    let savedYoloModel = 'v8n-seg';
+    let savedYoloModel = 'v10n-fp32';
     try {
       const storedModel = localStorage.getItem(YOLO_MODEL_STORAGE_KEY);
       if (storedModel && YOLO_MODELS.some((m) => m.id === storedModel)) {

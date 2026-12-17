@@ -9,38 +9,6 @@ const MODEL_CACHE_NAME = 'bibo-yolo-models-v3-seg';
 const LEGACY_CACHE_NAMES = ['bibo-yolo-models-v1', 'bibo-yolo-models-v2'];
 
 const MODEL_REGISTRY = {
-  'v8n-seg': {
-    id: 'v8n-seg',
-    name: 'v8n-Seg',
-    task: 'seg',
-    urls: [
-      '../models/yolov8n-seg-320.onnx',
-      '../models/yolov8n-seg.onnx',
-      'https://cdn.jsdelivr.net/gh/Hyuto/yolov8-seg-onnxruntime-web@master/public/model/yolov8n-seg.onnx',
-      'https://raw.githubusercontent.com/Hyuto/yolov8-seg-onnxruntime-web/master/public/model/yolov8n-seg.onnx',
-    ],
-  },
-  'v10n-q8': {
-    id: 'v10n-q8',
-    name: 'v10n Q8',
-    task: 'det-v10',
-    urls: [
-      '../models/yolov10n-q8.onnx',
-      'https://huggingface.co/onnx-community/yolov10n/resolve/main/onnx/model_quantized.onnx',
-    ],
-  },
-  'v8n-det': {
-    id: 'v8n-det',
-    name: 'v8n Box',
-    task: 'det',
-    urls: [
-      '../models/yolov8n-320.onnx',
-      '../models/yolov8n.onnx',
-      'https://cdn.jsdelivr.net/gh/Hyuto/yolov8-onnxruntime-web@master/public/model/yolov8n.onnx',
-      'https://huggingface.co/SpotLab/YOLOv8Detection/resolve/3005c6751fb19cdeb6b10c066185908faf66a097/yolov8n.onnx',
-      'https://huggingface.co/Kalray/yolov8/resolve/main/yolov8n.onnx',
-    ],
-  },
   'v10n-fp32': {
     id: 'v10n-fp32',
     name: 'v10n FP32',
@@ -62,7 +30,7 @@ const MODEL_REGISTRY = {
   },
 };
 
-const DEFAULT_MODEL_ID = 'v8n-seg';
+const DEFAULT_MODEL_ID = 'v10n-fp32';
 
 const COCO_CLASSES = [
   'person', 'bicycle', 'car', 'motorcycle', 'airplane', 'bus', 'train', 'truck', 'boat',
@@ -90,7 +58,7 @@ const INV_255 = 1 / 255;
 let session = null;
 let currentModelId = DEFAULT_MODEL_ID;
 let currentModelName = MODEL_REGISTRY[DEFAULT_MODEL_ID].name;
-let activeTask = 'seg'; // 'seg' | 'det' | 'det-v10' | 'pose'
+let activeTask = 'det-v10'; // 'det-v10' | 'pose' | 'seg' | 'det'
 let modelByteSize = 0;
 
 let inputName = 'images';
