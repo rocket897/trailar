@@ -19,7 +19,7 @@ import {
   offsetLatLng,
   searchPlace,
   SOLO_CHAPTERS,
-} from './geo.js?v=56';
+} from './geo.js?v=57';
 import { SensorController } from './sensors.js?v=61';
 import { ARRenderer } from './ar-renderer.js?v=58';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
@@ -274,7 +274,6 @@ class TrailApp {
       nextDist: $('next-dist'),
       progressFill: $('progress-fill'),
       offscreenCue: $('offscreen-cue'),
-      offscreenCueText: $('offscreen-cue-text'),
       toast: $('toast'),
       hudFxLayer: $('hud-fx-layer'),
       btnLaunchLive: $('btn-launch-live'),
@@ -2556,6 +2555,7 @@ class TrailApp {
     }
 
     if (this.waypoints.length === 0) {
+      this.dom.cueIcon.classList.remove('cue-ahead', 'cue-bear', 'cue-turn');
       this.dom.cueIcon.textContent = this._pendingRouteRetry ? '↻' : '◆';
       this.dom.cueTitle.textContent = this._pendingRouteRetry ? 'RETRYING ROUTE…' : 'TAP TRAIL';
       this.dom.nextDist.textContent = '';
@@ -2567,6 +2567,7 @@ class TrailApp {
 
     if (this.activeIndex >= this.waypoints.length) {
       const totalCollected = this._collectedOrbOffset + this.waypoints.length;
+      this.dom.cueIcon.classList.remove('cue-ahead', 'cue-bear', 'cue-turn');
       this.dom.cueIcon.textContent = '★';
       this.dom.cueTitle.textContent = 'CLEARED';
       this.dom.nextDist.textContent = '0 m';
@@ -2672,7 +2673,37 @@ class TrailApp {
     const cue = getTurnCue(relAngle);
 
     const hasAnchorPos = this.sensors.hasRealGps || this.sensors.hasLastKnownPos;
-    this.dom.cueIcon.textContent = hasAnchorPos ? cue.icon : '📡';
+    const absAngle = Math.abs(relAngle);
+    this.dom.cueIcon.classList.remove('cue-ahead', 'cue-bear', 'cue-turn');
+    if (hasAnchorPos) {
+      if (typeof this._cueArrowAngle !== 'number') {
+        this._cueArrowAngle = relAngle;
+      } else {
+        const curMod = ((this._cueArrowAngle % 360) + 540) % 360 - 180;
+        let delta = relAngle - curMod;
+        if (delta > 180) delta -= 360;
+        if (delta < -180) delta += 360;
+        this._cueArrowAngle += delta;
+      }
+      let arrowGlyph = this.dom.cueIcon.querySelector('.cue-arrow-glyph');
+      if (!arrowGlyph) {
+        this.dom.cueIcon.textContent = '';
+        arrowGlyph = document.createElement('span');
+        arrowGlyph.className = 'cue-arrow-glyph';
+        arrowGlyph.textContent = '▲';
+        this.dom.cueIcon.appendChild(arrowGlyph);
+      }
+      arrowGlyph.style.transform = `rotate(${Math.round(this._cueArrowAngle)}deg)`;
+      if (absAngle <= 22) {
+        this.dom.cueIcon.classList.add('cue-ahead');
+      } else if (absAngle <= 58) {
+        this.dom.cueIcon.classList.add('cue-bear');
+      } else {
+        this.dom.cueIcon.classList.add('cue-turn');
+      }
+    } else {
+      this.dom.cueIcon.textContent = '📡';
+    }
     this.dom.cueTitle.textContent = this.sensors.hasRealGps
       ? cue.label
       : this.sensors.gpsPermissionRevoked
@@ -2688,17 +2719,21 @@ class TrailApp {
     this.dom.progressFill.style.width = `${pct}%`;
     this.dom.orbCount.textContent = `${collectedTotal}/${trailTotal}`;
 
-    // Edge-of-screen turn cue when next orb is off-screen
-    if (Math.abs(relAngle) > 36) {
-      this.dom.offscreenCue.classList.remove('hidden', 'left', 'right');
-      if (Math.abs(relAngle) > 135) {
-        this.dom.offscreenCueText.textContent = '↺ TURN AROUND';
-      } else if (relAngle < 0) {
-        this.dom.offscreenCue.classList.add('left');
-        this.dom.offscreenCueText.textContent = '← LEFT';
+    // Big zero-text animated directional arrows when next orb is off-center
+    const wasVisible = !this.dom.offscreenCue.classList.contains('hidden');
+    const showThreshold = wasVisible ? 20 : 24;
+    if (hasAnchorPos && absAngle > showThreshold) {
+      this.dom.offscreenCue.classList.remove('hidden', 'left', 'right', 'bear', 'uturn');
+      if (absAngle > 135) {
+        this.dom.offscreenCue.classList.add('uturn');
+        this.dom.offscreenCue.setAttribute('aria-label', 'Turn around');
       } else {
-        this.dom.offscreenCue.classList.add('right');
-        this.dom.offscreenCueText.textContent = 'RIGHT →';
+        const dirClass = relAngle < 0 ? 'left' : 'right';
+        this.dom.offscreenCue.classList.add(dirClass);
+        if (absAngle <= 58) {
+          this.dom.offscreenCue.classList.add('bear');
+        }
+        this.dom.offscreenCue.setAttribute('aria-label', relAngle < 0 ? 'Turn left' : 'Turn right');
       }
     } else {
       this.dom.offscreenCue.classList.add('hidden');

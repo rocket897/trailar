@@ -1207,15 +1207,37 @@ body.xr-active #yolo-canvas {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 5px;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
   background: var(--ink);
   color: var(--paper);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   flex-shrink: 0;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.cue-icon.cue-ahead {
+  background: var(--pine);
+  color: #fffdf8;
+}
+
+.cue-icon.cue-bear {
+  background: var(--gold);
+  color: var(--ink);
+}
+
+.cue-icon.cue-turn {
+  background: var(--blaze);
+  color: #fffdf8;
+}
+
+.cue-icon .cue-arrow-glyph {
+  display: inline-block;
+  line-height: 1;
+  transition: transform 0.12s linear;
 }
 
 .cue-title {
@@ -1312,35 +1334,119 @@ body.xr-active #yolo-canvas {
   background: #4ade80;
 }
 
-/* Edge-of-screen Turn Prompt */
+/* Big Animated Visual Turn Arrows (Zero-Text, Easy Follow-Through) */
 .offscreen-cue {
   position: fixed;
-  top: 50%;
+  top: 52%;
   left: 50%;
   transform: translate(-50%, -50%);
   z-index: 18;
-  padding: 8px 14px;
-  border-radius: 10px;
-  background: var(--blaze);
-  border: var(--border);
-  box-shadow: var(--shadow-sm);
-  color: var(--paper);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   pointer-events: none;
+  filter: drop-shadow(0 6px 0 rgba(20, 25, 20, 0.55));
+}
+
+.big-arrow-svg {
+  display: none;
+  overflow: visible;
+}
+
+.offscreen-cue.left,
+.offscreen-cue.right {
+  top: 50%;
 }
 
 .offscreen-cue.left {
-  left: 12px;
+  left: 8px;
+  right: auto;
   transform: translate(0, -50%);
 }
 
 .offscreen-cue.right {
   left: auto;
-  right: 12px;
+  right: 8px;
   transform: translate(0, -50%);
+}
+
+.offscreen-cue.left .big-arrow-side,
+.offscreen-cue.right .big-arrow-side {
+  display: block;
+}
+
+.offscreen-cue.uturn {
+  top: 54%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.offscreen-cue.uturn .big-arrow-uturn {
+  display: block;
+  animation: bigUturnPulse 0.95s ease-in-out infinite;
+}
+
+.offscreen-cue.right .big-arrow-side {
+  animation: bigArrowNudgeRight 0.85s ease-in-out infinite;
+}
+
+.offscreen-cue.right.bear .big-arrow-side {
+  animation: bigArrowBearRight 0.95s ease-in-out infinite;
+}
+
+.offscreen-cue.left .big-arrow-side {
+  animation: bigArrowNudgeLeft 0.85s ease-in-out infinite;
+}
+
+.offscreen-cue.left.bear .big-arrow-side {
+  animation: bigArrowBearLeft 0.95s ease-in-out infinite;
+}
+
+.big-arrow-side .arrow-trail-2 {
+  animation: arrowWave 0.85s ease-in-out infinite;
+}
+
+.big-arrow-side .arrow-trail-1 {
+  animation: arrowWave 0.85s ease-in-out 0.16s infinite;
+}
+
+.big-arrow-side .arrow-head {
+  animation: arrowWaveHead 0.85s ease-in-out 0.3s infinite;
+}
+
+@keyframes bigArrowNudgeRight {
+  0%, 100% { transform: translateX(0) scale(1); }
+  50% { transform: translateX(10px) scale(1.06); }
+}
+
+@keyframes bigArrowBearRight {
+  0%, 100% { transform: rotate(-28deg) translateX(0) scale(0.92); }
+  50% { transform: rotate(-28deg) translateX(9px) scale(0.98); }
+}
+
+@keyframes bigArrowNudgeLeft {
+  0%, 100% { transform: scaleX(-1) translateX(0) scale(1); }
+  50% { transform: scaleX(-1) translateX(10px) scale(1.06); }
+}
+
+@keyframes bigArrowBearLeft {
+  0%, 100% { transform: scaleX(-1) rotate(-28deg) translateX(0) scale(0.92); }
+  50% { transform: scaleX(-1) rotate(-28deg) translateX(9px) scale(0.98); }
+}
+
+@keyframes bigUturnPulse {
+  0%, 100% { transform: scale(0.96) rotate(-5deg); }
+  50% { transform: scale(1.1) rotate(5deg); }
+}
+
+@keyframes arrowWave {
+  0%, 100% { opacity: 0.32; }
+  45% { opacity: 1; }
+}
+
+@keyframes arrowWaveHead {
+  0%, 100% { opacity: 0.88; }
+  50% { opacity: 1; }
 }
 
 /* Compact Arcade Toast (sits cleanly at bottom edge now that bottom dock is gone) */

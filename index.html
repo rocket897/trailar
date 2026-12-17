@@ -31,7 +31,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Space+Mono:wght@700&display=swap" rel="stylesheet" />
 
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css?v=58" />
+  <link rel="stylesheet" href="./styles.css?v=59" />
 
   <script type="importmap">
     {
@@ -148,9 +148,28 @@
       <div id="yolo-alert-pill" class="yolo-alert-pill hidden" role="status" aria-live="polite"></div>
     </header>
 
-    <!-- Edge-of-Screen Off-Axis Turn Prompt -->
-    <div id="offscreen-cue" class="offscreen-cue hidden">
-      <span id="offscreen-cue-text">← LEFT</span>
+    <!-- Big Animated Directional Turn Arrows (Zero-Text, Easy Visual Guidance) -->
+    <div id="offscreen-cue" class="offscreen-cue hidden" role="status" aria-live="polite" aria-label="Turn direction">
+      <svg class="big-arrow-svg big-arrow-side" viewBox="0 0 144 104" width="116" height="84" aria-hidden="true">
+        <g class="arrow-trail-2">
+          <path d="M10 24 L30 52 L10 80" fill="none" stroke="#141914" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M10 24 L30 52 L10 80" fill="none" stroke="#f4b400" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" />
+        </g>
+        <g class="arrow-trail-1">
+          <path d="M34 20 L56 52 L34 84" fill="none" stroke="#141914" stroke-width="15" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M34 20 L56 52 L34 84" fill="none" stroke="#f4b400" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" />
+        </g>
+        <g class="arrow-head">
+          <path d="M64 31 L90 31 L90 11 L136 52 L90 93 L90 73 L64 73 Z" fill="#ff4d1a" stroke="#141914" stroke-width="6.5" stroke-linejoin="round" />
+          <path d="M95 23 L122 47" fill="none" stroke="#fff6e0" stroke-width="4" stroke-linecap="round" opacity="0.85" />
+        </g>
+      </svg>
+      <svg class="big-arrow-svg big-arrow-uturn" viewBox="0 0 120 120" width="108" height="108" aria-hidden="true">
+        <path d="M84 96 L84 48 C84 22 38 22 38 48 L38 66" fill="none" stroke="#141914" stroke-width="26" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M84 96 L84 48 C84 22 38 22 38 48 L38 66" fill="none" stroke="#f4b400" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M14 58 L38 98 L62 58 Z" fill="#ff4d1a" stroke="#141914" stroke-width="6.5" stroke-linejoin="round" />
+        <path d="M78 44 C78 32 54 30 46 37" fill="none" stroke="#fff6e0" stroke-width="3.5" stroke-linecap="round" opacity="0.85" />
+      </svg>
     </div>
 
     <!-- Compact Arcade Toast -->
@@ -413,7 +432,7 @@
         </aside>
 
         <div class="splash-bottom-meta">
-          <span id="splash-version-line" class="splash-version-line">v2.0.54</span>
+          <span id="splash-version-line" class="splash-version-line">v2.0.55</span>
           <span class="splash-meta-sep" aria-hidden="true">·</span>
           <a class="splash-contact-link" href="mailto:hello@bibo.run" aria-label="Email hello@bibo.run" title="hello@bibo.run">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -427,6 +446,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=72"></script>
+  <script type="module" src="./js/app.js?v=73"></script>
 </body>
 </html>
