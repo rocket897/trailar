@@ -20,7 +20,7 @@ import {
   searchPlace,
   SOLO_CHAPTERS,
 } from './geo.js?v=57';
-import { SensorController } from './sensors.js?v=66';
+import { SensorController } from './sensors.js?v=67';
 import { ARRenderer } from './ar-renderer.js?v=63';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=22';
 import { YoloObstacleDetector, YOLO_MODELS } from './yolo-detector.js?v=71';

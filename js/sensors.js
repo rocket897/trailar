@@ -122,6 +122,11 @@ export class SensorController {
     this.compassOffset = 0; // Manual calibration offset in degrees
     this._gyroQuat = null;
     this._seenAbsoluteOrientation = false;
+    this._relFirstHeading = null;
+    this._relEventCount = 0;
+    this._relGyroVerified = false;
+    this._lastRelAt = 0;
+    this._lastAbsHeading = null;
     this._northAlignDeg = 0;
     this._northAlignInit = false;
 
@@ -361,12 +366,13 @@ export class SensorController {
           this.simPos = { lat: latitude, lng: longitude, accuracy: 4 };
           this._gpsStepAnchor = { lat: latitude, lng: longitude };
         } else {
-          // Hold GPS rock-steady when player is standing still (kills indoor/outdoor ±3-8m multipath slide!)
-          const stepIdleMs = Date.now() - this._lastMotionStepAt;
+          // Hold GPS rock-steady when player is standing still (even right at launch before first step!)
+          const stepIdleMs =
+            this._lastMotionStepAt > 0 ? Date.now() - this._lastMotionStepAt : Infinity;
           const jumpFromLive = haversineDistance(this.livePos, { lat: latitude, lng: longitude });
           const isStationaryJitter =
-            this.hasStepMotion && stepIdleMs > 1800 && jumpFromLive < Math.max(4.5, acc * 0.75);
-          const alpha = isStationaryJitter ? 0.04 : acc < 12 ? 0.45 : 0.25;
+            stepIdleMs > 1800 && jumpFromLive < Math.max(5.5, acc * 0.85);
+          const alpha = isStationaryJitter ? 0.03 : acc < 12 ? 0.45 : 0.25;
           this.livePos = {
             lat: this.livePos.lat + (latitude - this.livePos.lat) * alpha,
             lng: this.livePos.lng + (longitude - this.livePos.lng) * alpha,
@@ -511,14 +517,6 @@ export class SensorController {
     if (!hasAngles) return;
 
     const isAbsoluteEvent = e.type === 'deviceorientationabsolute' || e.absolute === true;
-    if (isAbsoluteEvent) {
-      this._seenAbsoluteOrientation = true;
-    } else if (this._seenAbsoluteOrientation) {
-      // On Android Chrome, `deviceorientationabsolute` is Android's hardware-fused TYPE_ROTATION_VECTOR.
-      // Ignore duplicate relative `deviceorientation` events so they never conflict or lag behind!
-      return;
-    }
-
     const screenAngle =
       (window.screen && window.screen.orientation && window.screen.orientation.angle) ||
       window.orientation ||
@@ -526,23 +524,67 @@ export class SensorController {
 
     const qRaw = deviceOrientationToCameraQuat(e.alpha, e.beta, e.gamma, screenAngle);
     const { headingDeg: rawHeading, pitchDeg: rawPitch } = extractCameraAnglesFromQuat(qRaw);
-
-    // Apply hardware-fused 3D quaternion directly (zero artificial lag!)
-    this.hasOrientation = true;
-    this._gyroQuat = qRaw;
+    const now = performance.now();
 
     const hasWebkitCompass =
       typeof e.webkitCompassHeading === 'number' && !Number.isNaN(e.webkitCompassHeading);
 
     if (isAbsoluteEvent) {
+      this._seenAbsoluteOrientation = true;
+      this._lastAbsHeading = rawHeading;
       this.hasCompass = true;
+
+      // Once Android's pure relative gyro (GAME_ROTATION_VECTOR) is verified & live,
+      // use `deviceorientationabsolute` ONLY to lock North once (zero indoor magnetometer warp!).
+      if (this._relGyroVerified && now - this._lastRelAt < 400) {
+        if (!this._northAlignInit && this._gyroQuat) {
+          const relAngles = extractCameraAnglesFromQuat(this._gyroQuat);
+          this._northAlignDeg = ((rawHeading - relAngles.headingDeg + 540) % 360) - 180;
+          this._northAlignInit = true;
+        }
+        return;
+      }
+
+      this.hasOrientation = true;
+      this._gyroQuat = qRaw;
       this._northAlignDeg = 0;
       this._northAlignInit = true;
-    } else if (hasWebkitCompass) {
-      // iOS Safari: lock relative gyro yaw to magnetic North once (never drag camera during turns!)
-      this.hasCompass = true;
-      if (!this._northAlignInit) {
-        this._northAlignDeg = ((e.webkitCompassHeading - rawHeading + 540) % 360) - 180;
+    } else {
+      // Relative `deviceorientation`: verify yaw actually tracks real motion before switching off absolute!
+      this._lastRelAt = now;
+      this._relEventCount += 1;
+      if (this._relFirstHeading === null) {
+        this._relFirstHeading = rawHeading;
+      } else if (!this._relGyroVerified && this._relEventCount >= 5) {
+        const moved = Math.abs(((rawHeading - this._relFirstHeading + 540) % 360) - 180);
+        if (moved > 2.5) {
+          this._relGyroVerified = true;
+          // Lock North once from the last absolute magnetometer heading so transition is seamless!
+          if (this._lastAbsHeading !== null) {
+            this._northAlignDeg = ((this._lastAbsHeading - rawHeading + 540) % 360) - 180;
+            this._northAlignInit = true;
+          }
+        }
+      }
+
+      if (this._seenAbsoluteOrientation && !this._relGyroVerified) {
+        // Wait until relative gyro proves it tracks real turns before letting it replace absolute
+        return;
+      }
+
+      this.hasOrientation = true;
+      this._gyroQuat = qRaw;
+
+      if (hasWebkitCompass) {
+        // iOS Safari: lock relative gyro yaw to magnetic North once (never drag camera during turns!)
+        this.hasCompass = true;
+        if (!this._northAlignInit) {
+          this._northAlignDeg = ((e.webkitCompassHeading - rawHeading + 540) % 360) - 180;
+          this._northAlignInit = true;
+        }
+      } else if (this._lastAbsHeading !== null && !this._northAlignInit) {
+        this.hasCompass = true;
+        this._northAlignDeg = ((this._lastAbsHeading - rawHeading + 540) % 360) - 180;
         this._northAlignInit = true;
       }
     }
