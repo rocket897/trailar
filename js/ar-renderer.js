@@ -2573,6 +2573,8 @@ export class ARRenderer {
     playerPos,
     headingDeg,
     pitchDeg,
+    rollDeg = 0,
+    cameraQuat = null,
     waypoints,
     activeIndex,
     obstacles,
@@ -2633,21 +2635,12 @@ export class ARRenderer {
       // Ground-plane hit-testing: pin trail & orbs onto real sidewalk height
       this._updateXRGroundLock(xrFrame, xrCamPos, dt);
 
-      // Anchor worldGroup in ARCore 6DoF space between GPS updates so orbs never slide as you walk!
+      // Anchor worldGroup in ARCore 6DoF space — NEVER let stationary GPS jitter slide the 6DoF world!
       if (!this.xrAnchorPos || !this.xrAnchorGps) {
         this.xrAnchorPos = new THREE.Vector3(xrCamPos.x, 0, xrCamPos.z);
         this.xrAnchorGps = playerPos ? { lat: playerPos.lat, lng: playerPos.lng } : null;
       } else if (playerPos) {
-        const gpsChanged =
-          Math.abs(playerPos.lat - this.xrAnchorGps.lat) > 1e-7 ||
-          Math.abs(playerPos.lng - this.xrAnchorGps.lng) > 1e-7;
-        if (gpsChanged) {
-          this.xrAnchorGps = { lat: playerPos.lat, lng: playerPos.lng };
-          this.xrAnchorPos.x += (xrCamPos.x - this.xrAnchorPos.x) * 0.45;
-          this.xrAnchorPos.z += (xrCamPos.z - this.xrAnchorPos.z) * 0.45;
-        }
-
-        // Convert local 6DoF XR walking displacement into ENU to refine player position between GPS ticks
+        // Compute current player GPS from rock-solid ARCore 6DoF walking displacement
         const dx = xrCamPos.x - this.xrAnchorPos.x;
         const dz = xrCamPos.z - this.xrAnchorPos.z;
         const cosN = Math.cos(this.xrNorthOffsetRad);
@@ -2655,6 +2648,17 @@ export class ARRenderer {
         const localEast = dx * cosN - dz * sinN;
         const localNorth = -(dx * sinN + dz * cosN);
         this.xrLastEffectivePos = offsetLatLng(this.xrAnchorGps, localEast, localNorth);
+
+        // Only re-anchor gently if high-accuracy GPS diverges >12m from 6DoF odometry (long multi-block walk)
+        const acc = Number.isFinite(playerPos.accuracy) ? playerPos.accuracy : 99;
+        const driftM = haversineDistance(this.xrLastEffectivePos, playerPos);
+        if (acc <= 18 && driftM > 12) {
+          this.xrAnchorGps = {
+            lat: this.xrLastEffectivePos.lat + (playerPos.lat - this.xrLastEffectivePos.lat) * 0.25,
+            lng: this.xrLastEffectivePos.lng + (playerPos.lng - this.xrLastEffectivePos.lng) * 0.25,
+          };
+          this.xrAnchorPos.set(xrCamPos.x, 0, xrCamPos.z);
+        }
       }
 
       this.worldGroup.position.set(
@@ -2666,13 +2670,20 @@ export class ARRenderer {
       renderOriginPos = this.xrAnchorGps || playerPos;
       this.simBackdrop.visible = false;
     } else {
-      // Standard Camera + Optical-Flow Stabilized AR mode
+      // Standard Camera Mode — apply full 3D gyro quaternion (zero gimbal lock + roll lock!)
       this.worldGroup.position.set(0, 0, 0);
       this.worldGroup.rotation.set(0, 0, 0);
       this.camera.position.set(0, EYE_HEIGHT, 0);
-      this.camera.rotation.y = -headingDeg * DEG2RAD;
-      this.camera.rotation.x = pitchDeg * DEG2RAD;
-      this.camera.rotation.z = 0;
+      if (cameraQuat) {
+        this.camera.quaternion.set(cameraQuat.x, cameraQuat.y, cameraQuat.z, cameraQuat.w);
+      } else {
+        this.camera.rotation.set(
+          pitchDeg * DEG2RAD,
+          -headingDeg * DEG2RAD,
+          rollDeg * DEG2RAD,
+          'YXZ'
+        );
+      }
       this.xrReticle.visible = false;
 
       // Show subtle 3D grid only when live camera video is not running

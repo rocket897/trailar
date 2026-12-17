@@ -20,9 +20,9 @@ import {
   searchPlace,
   SOLO_CHAPTERS,
 } from './geo.js?v=57';
-import { SensorController } from './sensors.js?v=61';
-import { ARRenderer } from './ar-renderer.js?v=59';
-import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
+import { SensorController } from './sensors.js?v=62';
+import { ARRenderer } from './ar-renderer.js?v=60';
+import { OpticalFlowStabilizer } from './optical-flow.js?v=20';
 import { YoloObstacleDetector, YOLO_MODELS } from './yolo-detector.js?v=71';
 import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=62';
 import {
@@ -2830,8 +2830,8 @@ class TrailApp {
       const dt = Math.min((now - this._lastFrameTime) / 1000, 0.1);
       this._lastFrameTime = now;
 
-      // In standard camera mode, stabilize compass jitter with lightweight optical flow
-      if (!xrFrame && this.sensors.cameraActive) {
+      // Only use optical-flow rotation fallback if hardware 3D gyro orientation isn't active
+      if (!xrFrame && this.sensors.cameraActive && !this.sensors.hasOrientation) {
         const flow = this.opticalFlow.sample(this.dom.video, this.ar.camera.fov);
         if (!flow.skipped) {
           this.sensors.applyOpticalFlow(
@@ -2870,6 +2870,8 @@ class TrailApp {
         playerPos: this.sensors.position,
         headingDeg: this.sensors.heading,
         pitchDeg: this.sensors.pitch,
+        rollDeg: this.sensors.roll,
+        cameraQuat: this.sensors.cameraQuaternion,
         waypoints: this.waypoints,
         activeIndex: this.activeIndex,
         obstacles: this.obstacles,

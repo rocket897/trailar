@@ -42,8 +42,24 @@ export class OpticalFlowStabilizer {
 
     const w = this.w;
     const h = this.h;
+    const vw = videoEl.videoWidth;
+    const vh = videoEl.videoHeight;
+    const screenAspect = (window.innerWidth || 1) / Math.max(1, window.innerHeight || 1);
+    const videoAspect = vw / Math.max(1, vh);
+    let sx = 0;
+    let sy = 0;
+    let sw = vw;
+    let sh = vh;
+    // Match CSS `object-fit: cover` crop so optical-flow pixel shifts equal visible viewport motion!
+    if (videoAspect > screenAspect) {
+      sw = vh * screenAspect;
+      sx = (vw - sw) * 0.5;
+    } else if (videoAspect < screenAspect) {
+      sh = vw / screenAspect;
+      sy = (vh - sh) * 0.5;
+    }
     try {
-      this.ctx.drawImage(videoEl, 0, 0, w, h);
+      this.ctx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, w, h);
     } catch {
       return { deltaYawDeg: 0, deltaPitchDeg: 0, confidence: 0 };
     }

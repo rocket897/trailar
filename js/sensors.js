@@ -3,10 +3,92 @@
 import { haversineDistance, offsetLatLng } from './geo.js?v=48';
 
 const DEG2RAD = Math.PI / 180;
+const SQRT1_2 = Math.SQRT1_2;
 const MAX_VALID_GPS_ACCURACY_M = 100; // Reject coarse cell-tower/WiFi fixes (>100m) even on first fix
 const MAX_GPS_STALE_MS = 45000; // Invalidate GPS lock if no valid update arrives for 45s
 const MAX_WALKING_SPEED_MPS = 16; // > 57 km/h sustained jump indicates GPS spoof or vehicle teleport
 const SPOOF_COOLDOWN_MS = 30000;
+
+function qMul(a, b) {
+  return {
+    x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+    y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+    z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+    w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+  };
+}
+
+function qNorm(q) {
+  const len = Math.hypot(q.x, q.y, q.z, q.w) || 1;
+  return { x: q.x / len, y: q.y / len, z: q.z / len, w: q.w / len };
+}
+
+function qSlerp(a, b, t) {
+  let dot = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+  let bx = b.x;
+  let by = b.y;
+  let bz = b.z;
+  let bw = b.w;
+  if (dot < 0) {
+    dot = -dot;
+    bx = -bx;
+    by = -by;
+    bz = -bz;
+    bw = -bw;
+  }
+  if (dot > 0.9995) {
+    return qNorm({
+      x: a.x + (bx - a.x) * t,
+      y: a.y + (by - a.y) * t,
+      z: a.z + (bz - a.z) * t,
+      w: a.w + (bw - a.w) * t,
+    });
+  }
+  const theta0 = Math.acos(Math.min(1, dot));
+  const sin0 = Math.sin(theta0);
+  const w0 = Math.sin((1 - t) * theta0) / sin0;
+  const w1 = Math.sin(t * theta0) / sin0;
+  return {
+    x: a.x * w0 + bx * w1,
+    y: a.y * w0 + by * w1,
+    z: a.z * w0 + bz * w1,
+    w: a.w * w0 + bw * w1,
+  };
+}
+
+/**
+ * Convert W3C DeviceOrientation (alpha, beta, gamma) + screen rotation into exact Three.js ENU camera quaternion.
+ * Eliminates gimbal lock when holding the phone upright in AR camera pose!
+ */
+function deviceOrientationToCameraQuat(alphaDeg, betaDeg, gammaDeg, screenAngleDeg) {
+  const a = alphaDeg * DEG2RAD;
+  const b = betaDeg * DEG2RAD;
+  const g = -gammaDeg * DEG2RAD;
+  const o = -screenAngleDeg * DEG2RAD;
+
+  const qy = { x: 0, y: Math.sin(a * 0.5), z: 0, w: Math.cos(a * 0.5) };
+  const qx = { x: Math.sin(b * 0.5), y: 0, z: 0, w: Math.cos(b * 0.5) };
+  const qz = { x: 0, y: 0, z: Math.sin(g * 0.5), w: Math.cos(g * 0.5) };
+  const q1 = { x: -SQRT1_2, y: 0, z: 0, w: SQRT1_2 }; // -90deg around X (flat -> upright camera)
+  const q0 = { x: 0, y: 0, z: Math.sin(o * 0.5), w: Math.cos(o * 0.5) };
+
+  return qNorm(qMul(qMul(qMul(qMul(qy, qx), qz), q1), q0));
+}
+
+function extractCameraAnglesFromQuat(q) {
+  const { x, y, z, w } = q;
+  const m13 = 2 * (x * z + w * y);
+  const m23 = 2 * (y * z - w * x);
+  const m33 = 1 - 2 * (x * x + y * y);
+  const m21 = 2 * (x * y + w * z);
+  const m22 = 1 - 2 * (x * x + z * z);
+
+  const pitchSin = Math.max(-1, Math.min(1, -m23));
+  const pitchDeg = Math.asin(pitchSin) / DEG2RAD;
+  const headingDeg = ((Math.atan2(-m13, m33) / DEG2RAD) % 360 + 360) % 360;
+  const rollDeg = Math.atan2(m21, m22) / DEG2RAD;
+  return { headingDeg, pitchDeg, rollDeg };
+}
 
 // Default fallback location (Central Park, NYC) if GPS isn't granted in simulator mode
 const FALLBACK_POS = { lat: 40.771133, lng: -73.974187, accuracy: 5 };
@@ -36,10 +118,16 @@ export class SensorController {
     this.stabilizedHeading = 0;
     this.headingInitialized = false;
     this.hasCompass = false;
+    this.hasOrientation = false;
     this.compassOffset = 0; // Manual calibration offset in degrees
+    this._gyroQuat = null;
+    this._seenRelativeGyro = false;
+    this._northAlignDeg = 0;
+    this._northAlignInit = false;
 
     this.pitchDeg = -8; // Slight downward default angle to see ground trail well
     this.stabilizedPitch = -8;
+    this.rollDeg = 0;
     this.opticalFlowActive = false;
 
     // Step counter state (band-pass DeviceMotion pedometer + anchored GPS fallback)
@@ -124,6 +212,26 @@ export class SensorController {
 
   get pitch() {
     return this.mode === 'sim' ? this.simPitch : this.stabilizedPitch;
+  }
+
+  get roll() {
+    return this.mode === 'sim' ? 0 : this.rollDeg;
+  }
+
+  /**
+   * Full 3D ENU camera quaternion (zero gimbal lock, includes pitch/yaw/roll + North/manual offset).
+   * Returns null in simulator mode or before hardware orientation starts.
+   */
+  get cameraQuaternion() {
+    if (this.mode === 'sim' || !this._gyroQuat) return null;
+    const yawAlignRad = -((this._northAlignDeg + this.compassOffset) * DEG2RAD);
+    const qYaw = {
+      x: 0,
+      y: Math.sin(yawAlignRad * 0.5),
+      z: 0,
+      w: Math.cos(yawAlignRad * 0.5),
+    };
+    return qNorm(qMul(qYaw, this._gyroQuat));
   }
 
   /**
@@ -253,8 +361,12 @@ export class SensorController {
           this.simPos = { lat: latitude, lng: longitude, accuracy: 4 };
           this._gpsStepAnchor = { lat: latitude, lng: longitude };
         } else {
-          // Mild exponential smoothing to reduce GPS jitter while staying responsive
-          const alpha = acc < 12 ? 0.55 : 0.35;
+          // Hold GPS rock-steady when player is standing still (kills indoor/outdoor ±3-8m multipath slide!)
+          const stepIdleMs = Date.now() - this._lastMotionStepAt;
+          const jumpFromLive = haversineDistance(this.livePos, { lat: latitude, lng: longitude });
+          const isStationaryJitter =
+            this.hasStepMotion && stepIdleMs > 1800 && jumpFromLive < Math.max(4.5, acc * 0.75);
+          const alpha = isStationaryJitter ? 0.04 : acc < 12 ? 0.45 : 0.25;
           this.livePos = {
             lat: this.livePos.lat + (latitude - this.livePos.lat) * alpha,
             lng: this.livePos.lng + (longitude - this.livePos.lng) * alpha,
@@ -388,64 +500,99 @@ export class SensorController {
   }
 
   _onOrientation(e) {
-    let heading = null;
+    const hasAngles =
+      typeof e.alpha === 'number' &&
+      e.alpha !== null &&
+      typeof e.beta === 'number' &&
+      e.beta !== null &&
+      typeof e.gamma === 'number' &&
+      e.gamma !== null;
 
-    if (typeof e.webkitCompassHeading === 'number' && !Number.isNaN(e.webkitCompassHeading)) {
-      // iOS Safari magnetic heading
-      heading = e.webkitCompassHeading;
-    } else if (typeof e.alpha === 'number' && e.alpha !== null) {
-      // Only let non-absolute events override if we haven't seen an absolute compass yet
-      if (e.type === 'deviceorientation' && this._seenAbsolute && !e.absolute) {
-        return;
-      }
-      if (e.type === 'deviceorientationabsolute' || e.absolute) {
-        this._seenAbsolute = true;
-      }
-      const screenAngle =
-        (window.screen && window.screen.orientation && window.screen.orientation.angle) ||
-        window.orientation ||
-        0;
-      heading = (360 - e.alpha + screenAngle) % 360;
+    if (!hasAngles) return;
+
+    const screenAngle =
+      (window.screen && window.screen.orientation && window.screen.orientation.angle) ||
+      window.orientation ||
+      0;
+
+    const qRaw = deviceOrientationToCameraQuat(e.alpha, e.beta, e.gamma, screenAngle);
+    const { headingDeg: rawHeading, pitchDeg: rawPitch, rollDeg: rawRoll } =
+      extractCameraAnglesFromQuat(qRaw);
+
+    const isAbsoluteEvent = e.type === 'deviceorientationabsolute' || e.absolute === true;
+    const hasWebkitCompass =
+      typeof e.webkitCompassHeading === 'number' && !Number.isNaN(e.webkitCompassHeading);
+
+    // Prefer fast, zero-magnetometer-jitter relative gyro (`deviceorientation`) for 60Hz camera lock,
+    // while using `deviceorientationabsolute` or `webkitCompassHeading` solely for gentle North alignment!
+    if (!isAbsoluteEvent) {
+      this._seenRelativeGyro = true;
     }
 
-    if (heading !== null) {
+    if (isAbsoluteEvent && this._seenRelativeGyro) {
+      // Absolute magnetometer event while relative gyro is active -> gently align North offset only!
       this.hasCompass = true;
-      this.rawHeading = ((heading % 360) + 360) % 360;
-
-      if (!this.headingInitialized) {
-        this.smoothHeading = this.rawHeading;
-        this.stabilizedHeading = this.rawHeading;
-        this.headingInitialized = true;
-      } else {
-        // Circular low-pass filter to smoothly wrap across 359° <-> 0°
-        let diff = ((this.rawHeading - this.smoothHeading + 540) % 360) - 180;
-        this.smoothHeading = ((this.smoothHeading + diff * 0.18) % 360 + 360) % 360;
-
-        // When optical flow isn't stabilizing, track compass directly
-        if (!this.opticalFlowActive) {
-          let sDiff = ((this.smoothHeading - this.stabilizedHeading + 540) % 360) - 180;
-          this.stabilizedHeading =
-            ((this.stabilizedHeading + sDiff * 0.28) % 360 + 360) % 360;
+      if (this._gyroQuat) {
+        const gyroAngles = extractCameraAnglesFromQuat(this._gyroQuat);
+        const desiredOffset = ((rawHeading - gyroAngles.headingDeg + 540) % 360) - 180;
+        if (!this._northAlignInit) {
+          this._northAlignDeg = desiredOffset;
+          this._northAlignInit = true;
+        } else {
+          let diff = ((desiredOffset - this._northAlignDeg + 540) % 360) - 180;
+          // Very gentle drift pull so indoor magnetic spikes never jerk Bibo!
+          this._northAlignDeg = ((this._northAlignDeg + diff * 0.035 + 540) % 360) - 180;
         }
       }
+      return;
     }
 
-    // Extract pitch from beta (portrait upright = 90° -> 0° pitch)
-    if (typeof e.beta === 'number' && e.beta !== null) {
-      const rawPitch = Math.max(-50, Math.min(45, e.beta - 90));
-      this.pitchDeg = this.pitchDeg + (rawPitch - this.pitchDeg) * 0.2;
-      if (!this.opticalFlowActive) {
-        this.stabilizedPitch += (this.pitchDeg - this.stabilizedPitch) * 0.28;
-      }
+    // Drive primary 3D camera quaternion with near-zero-lag slerp (0.72 kills micro-jitter with <1 frame lag)
+    this.hasOrientation = true;
+    if (!this._gyroQuat) {
+      this._gyroQuat = qRaw;
+    } else {
+      this._gyroQuat = qSlerp(this._gyroQuat, qRaw, 0.72);
     }
+
+    // iOS Safari: align relative gyro yaw gently to webkitCompassHeading
+    if (hasWebkitCompass) {
+      this.hasCompass = true;
+      const gyroAngles = extractCameraAnglesFromQuat(this._gyroQuat);
+      const desiredOffset = ((e.webkitCompassHeading - gyroAngles.headingDeg + 540) % 360) - 180;
+      if (!this._northAlignInit) {
+        this._northAlignDeg = desiredOffset;
+        this._northAlignInit = true;
+      } else {
+        let diff = ((desiredOffset - this._northAlignDeg + 540) % 360) - 180;
+        this._northAlignDeg = ((this._northAlignDeg + diff * 0.04 + 540) % 360) - 180;
+      }
+    } else if (isAbsoluteEvent) {
+      this.hasCompass = true;
+      this._northAlignDeg = 0;
+      this._northAlignInit = true;
+    }
+
+    const alignedQuat = this.cameraQuaternion || this._gyroQuat;
+    const aligned = extractCameraAnglesFromQuat(alignedQuat);
+    this.rawHeading = rawHeading;
+    this.smoothHeading = aligned.headingDeg;
+    this.stabilizedHeading = ((aligned.headingDeg - this.compassOffset) % 360 + 360) % 360;
+    this.headingInitialized = true;
+    this.pitchDeg = rawPitch;
+    this.stabilizedPitch = Math.max(-75, Math.min(75, aligned.pitchDeg));
+    this.rollDeg = aligned.rollDeg;
   }
 
   /**
-   * Complementary filter fusion: integrate fast frame-to-frame optical flow rotation
-   * while gently anchoring drift back to the magnetic compass & tilt sensor.
+   * Fallback optical-flow integration ONLY when hardware 3D orientation is unavailable
+   * (prevents slow 30ms optical flow from fighting the 60Hz hardware gyro!).
    */
   applyOpticalFlow(deltaYawDeg, deltaPitchDeg, confidence) {
-    if (this.mode === 'sim') return;
+    if (this.mode === 'sim' || this.hasOrientation) {
+      this.opticalFlowActive = false;
+      return;
+    }
 
     if (confidence > 0.2) {
       this.opticalFlowActive = true;
@@ -455,24 +602,8 @@ export class SensorController {
         -50,
         Math.min(45, this.stabilizedPitch + deltaPitchDeg)
       );
-
-      // Slow drift correction back toward true magnetic North & gravity pitch
-      if (this.hasCompass) {
-        let diff = ((this.smoothHeading - this.stabilizedHeading + 540) % 360) - 180;
-        // Pull faster if compass and visual diverge wildly (>35°), gentle otherwise (0.045)
-        const pull = Math.abs(diff) > 35 ? 0.16 : 0.045;
-        this.stabilizedHeading =
-          ((this.stabilizedHeading + diff * pull) % 360 + 360) % 360;
-      }
-      this.stabilizedPitch += (this.pitchDeg - this.stabilizedPitch) * 0.06;
     } else {
       this.opticalFlowActive = false;
-      if (this.hasCompass) {
-        let diff = ((this.smoothHeading - this.stabilizedHeading + 540) % 360) - 180;
-        this.stabilizedHeading =
-          ((this.stabilizedHeading + diff * 0.18) % 360 + 360) % 360;
-      }
-      this.stabilizedPitch += (this.pitchDeg - this.stabilizedPitch) * 0.18;
     }
   }
 
@@ -494,8 +625,8 @@ export class SensorController {
       this.simHeading = ((this.simHeading + deltaDegX) % 360 + 360) % 360;
       this.simPitch = Math.max(-45, Math.min(35, this.simPitch + deltaDegY));
     } else {
-      // In live mode without a working compass (e.g. desktop browser), allow manual heading nudge
-      if (!this.hasCompass) {
+      // In live mode without hardware orientation (e.g. desktop browser), allow manual heading/pitch nudge
+      if (!this.hasOrientation) {
         this.smoothHeading = ((this.smoothHeading + deltaDegX) % 360 + 360) % 360;
         this.stabilizedHeading = this.smoothHeading;
         this.pitchDeg = Math.max(-45, Math.min(35, this.pitchDeg + deltaDegY));
