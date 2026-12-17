@@ -1,18 +1,18 @@
 // bibo.run — Dedicated Web Worker for Frame-Drop-Free YOLOv8n Obstacle Detection
-// Runs model download (with Cache API persistence), OffscreenCanvas letterbox preprocessing,
-// ONNX Runtime Web inference (WebGPU -> SIMD WASM fallback), NMS, and 3-lane clearance
-// completely off the main UI/AR thread so Three.js & camera stay locked at 60 FPS.
+// Runs completely on a background CPU core (SIMD WASM) inside a dedicated Web Worker
+// so Three.js WebGL keeps 100% exclusive access to the mobile GPU with zero frame drops!
 
 /* global importScripts, ort, OffscreenCanvas */
 
 const ORT_CDN = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/';
-const MODEL_CACHE_NAME = 'bibo-yolo-models-v1';
+const MODEL_CACHE_NAME = 'bibo-yolo-models-v2';
 
 const DEFAULT_MODEL_URLS = [
   '../models/yolov8n-320.onnx',
   '../models/yolov8n.onnx',
-  'https://huggingface.co/Kalray/yolov8/resolve/main/yolov8n.onnx',
+  'https://cdn.jsdelivr.net/gh/Hyuto/yolov8-onnxruntime-web@master/public/model/yolov8n.onnx',
   'https://huggingface.co/SpotLab/YOLOv8Detection/resolve/3005c6751fb19cdeb6b10c066185908faf66a097/yolov8n.onnx',
+  'https://huggingface.co/Kalray/yolov8/resolve/main/yolov8n.onnx',
 ];
 
 const COCO_CLASSES = [
@@ -39,7 +39,6 @@ const OBSTACLE_CLASSES = new Set([
 const INV_255 = 1 / 255;
 
 let session = null;
-let modelBytesCache = null;
 let inputName = 'images';
 let outputName = 'output0';
 let inputSize = 640;
@@ -81,18 +80,15 @@ function ensureBuffers(size) {
 
 function loadOrtRuntime() {
   if (ortLoaded && typeof self.ort !== 'undefined') return;
-  // ort.webgpu.min.js bundles both WebGPU + JSEP SIMD WASM backends cleanly inside Workers
-  try {
-    importScripts(`${ORT_CDN}ort.webgpu.min.js`);
-  } catch {
-    importScripts(`${ORT_CDN}ort.wasm.min.js`);
-  }
+  // Pure SIMD WASM runtime inside our dedicated Worker:
+  // - Executes on a background CPU core (zero contention with Three.js WebGL on the mobile GPU!)
+  // - Avoids Android Adreno/Mali WebGPU shader bugs that can output zeros/NaNs
+  importScripts(`${ORT_CDN}ort.wasm.min.js`);
   if (typeof self.ort === 'undefined') {
-    throw new Error('ONNX Runtime Web failed to initialize in worker');
+    throw new Error('ONNX Runtime Web WASM failed to initialize in worker');
   }
   ort.env.wasm.wasmPaths = ORT_CDN;
   ort.env.wasm.simd = true;
-  // Already inside a dedicated worker: do NOT spawn ORT's internal proxy worker
   ort.env.wasm.proxy = false;
   ort.env.wasm.numThreads = self.crossOriginIsolated
     ? Math.min(4, Math.max(1, (self.navigator && self.navigator.hardwareConcurrency) || 2))
@@ -114,7 +110,6 @@ async function fetchModelWithProgress(modelUrls) {
   for (const rawUrl of modelUrls) {
     const resolvedUrl = new URL(rawUrl, self.location.href).href;
     try {
-      // 1) Serve instantly from persistent Cache API if previously downloaded
       if (cache) {
         const cachedRes = await cache.match(resolvedUrl);
         if (cachedRes && cachedRes.ok) {
@@ -133,6 +128,7 @@ async function fetchModelWithProgress(modelUrls) {
       let merged = null;
 
       if (!res.body || !total) {
+        self.postMessage({ type: 'progress', message: 'Downloading YOLO…', pct: 40 });
         const buf = await res.arrayBuffer();
         if (buf.byteLength <= 1000000) continue;
         merged = new Uint8Array(buf);
@@ -167,7 +163,6 @@ async function fetchModelWithProgress(modelUrls) {
         }
       }
 
-      // Persist downloaded model bytes in Cache API for instant offline reuse
       if (cache && merged) {
         try {
           await cache.put(
@@ -177,7 +172,7 @@ async function fetchModelWithProgress(modelUrls) {
             })
           );
         } catch {
-          // Ignore quota errors
+          // Ignore cache quota errors
         }
       }
 
@@ -190,33 +185,8 @@ async function fetchModelWithProgress(modelUrls) {
   throw lastError || new Error('Could not download yolov8n.onnx');
 }
 
-async function createSession(bytes, preferWebGPU = true) {
-  const canWebGPU = Boolean(preferWebGPU && self.navigator && self.navigator.gpu);
-
-  if (canWebGPU) {
-    try {
-      const s = await ort.InferenceSession.create(bytes, {
-        executionProviders: ['webgpu'],
-        graphOptimizationLevel: 'all',
-      });
-      activeBackend = 'webgpu';
-      return s;
-    } catch {
-      // Fall through to SIMD WASM
-    }
-  }
-
-  const s = await ort.InferenceSession.create(bytes, {
-    executionProviders: ['wasm'],
-    graphOptimizationLevel: 'all',
-  });
-  activeBackend = 'wasm';
-  return s;
-}
-
 function parseExpectedSizeFromError(err) {
   const msg = String((err && err.message) || err || '');
-  // ORT format: "Got invalid dimensions for input: images ... index: 2 Got: 320 Expected: 640"
   const m = msg.match(/Expected:\s*(\d+)/i);
   if (m) {
     const val = parseInt(m[1], 10);
@@ -227,16 +197,10 @@ function parseExpectedSizeFromError(err) {
   return null;
 }
 
-/**
- * Run a 1-time dummy warm-up pass during init so we:
- *  1) Confirm the exact input resolution the ONNX graph expects (e.g. 640 vs 320),
- *  2) Immediately fall back from WebGPU to SIMD WASM if the device GPU fails on run(),
- *  3) Warm up shaders / WASM JIT before the first live camera frame arrives.
- */
 async function warmupAndVerifyInputSize(initialSize) {
   const candidates = initialSize === 320 ? [320, 640] : [640, 320];
-  let triedSizes = new Set();
-  let queue = [...candidates];
+  const triedSizes = new Set();
+  const queue = [...candidates];
   let lastErr = null;
 
   while (queue.length > 0) {
@@ -245,24 +209,18 @@ async function warmupAndVerifyInputSize(initialSize) {
     triedSizes.add(size);
 
     ensureBuffers(size);
-    inputBuffer.fill(0);
+    inputBuffer.fill(0.5);
     const tensor = new ort.Tensor('float32', inputBuffer, [1, 3, size, size]);
 
     try {
       const outputs = await session.run({ [inputName]: tensor });
-      const outTensor = outputs[outputName];
-      if (!outTensor) {
+      if (!outputs[outputName]) {
         const firstKey = Object.keys(outputs)[0];
         if (firstKey) outputName = firstKey;
       }
-      const verifiedOut = outputs[outputName];
-      if (verifiedOut) {
-        if (typeof verifiedOut.getData === 'function') {
-          await verifiedOut.getData();
-        }
-        if (typeof verifiedOut.dispose === 'function') {
-          verifiedOut.dispose();
-        }
+      const outTensor = outputs[outputName];
+      if (outTensor && typeof outTensor.dispose === 'function') {
+        outTensor.dispose();
       }
       return size;
     } catch (err) {
@@ -270,19 +228,6 @@ async function warmupAndVerifyInputSize(initialSize) {
       const expected = parseExpectedSizeFromError(err);
       if (expected && !triedSizes.has(expected)) {
         queue.unshift(expected);
-        continue;
-      }
-      // If WebGPU failed for a non-shape reason (driver/shader error), retry on SIMD WASM
-      if (!expected && activeBackend === 'webgpu' && modelBytesCache) {
-        try {
-          await session.release?.();
-        } catch {
-          // ignore
-        }
-        session = await createSession(modelBytesCache, false);
-        triedSizes = new Set();
-        queue = [size, ...candidates];
-        continue;
       }
     }
   }
@@ -297,10 +242,13 @@ async function initModel({ modelUrls } = {}) {
 
   self.postMessage({ type: 'progress', message: 'Fetching YOLOv8n…', pct: 5 });
   const fetched = await fetchModelWithProgress(modelUrls || DEFAULT_MODEL_URLS);
-  modelBytesCache = fetched.bytes;
 
   self.postMessage({ type: 'progress', message: 'Compiling YOLOv8n…', pct: 97 });
-  session = await createSession(modelBytesCache, true);
+  session = await ort.InferenceSession.create(fetched.bytes, {
+    executionProviders: ['wasm'],
+    graphOptimizationLevel: 'all',
+  });
+  activeBackend = 'wasm';
 
   inputName = (session.inputNames && session.inputNames[0]) || 'images';
   outputName = (session.outputNames && session.outputNames[0]) || 'output0';
@@ -309,9 +257,6 @@ async function initModel({ modelUrls } = {}) {
   self.postMessage({ type: 'progress', message: 'Warming up YOLOv8n…', pct: 99 });
   const verifiedSize = await warmupAndVerifyInputSize(initialGuess);
   ensureBuffers(verifiedSize);
-
-  // Release raw ONNX bytes after confirmed working backend
-  modelBytesCache = null;
 
   self.postMessage({
     type: 'ready',
@@ -324,24 +269,40 @@ async function initModel({ modelUrls } = {}) {
 function rgbaToChwFloat32(rgba, size, dst) {
   const area = size * size;
   const area2 = area * 2;
+  let lumaSum = 0;
+  let lumaSamples = 0;
   for (let i = 0, p = 0; i < area; i++, p += 4) {
-    dst[i] = rgba[p] * INV_255;
-    dst[i + area] = rgba[p + 1] * INV_255;
-    dst[i + area2] = rgba[p + 2] * INV_255;
+    const r = rgba[p];
+    const g = rgba[p + 1];
+    const b = rgba[p + 2];
+    dst[i] = r * INV_255;
+    dst[i + area] = g * INV_255;
+    dst[i + area2] = b * INV_255;
+    if ((i & 255) === 0) {
+      lumaSum += r + g + b;
+      lumaSamples += 3;
+    }
   }
+  return lumaSamples > 0 ? lumaSum / lumaSamples : 0;
 }
 
 function parseYoloOutput(data, dims, padX, padY, scale, vw, vh) {
-  const confThresh = 0.18;
+  const confThresh = 0.2;
   const boxes = [];
+  let maxScore = 0;
+  let topLabel = '';
 
-  if (!data || !dims || dims.length < 2) return boxes;
+  if (!data || !dims || dims.length < 2) {
+    return { boxes, maxScore, topLabel };
+  }
 
   const transposed = dims.length === 3 && dims[1] <= 128 && dims[2] > dims[1];
   const numAttrs = dims.length === 3 ? (transposed ? dims[1] : dims[2]) : dims[1];
   const numAnchors = dims.length === 3 ? (transposed ? dims[2] : dims[1]) : dims[0];
   const numClasses = numAttrs - 4;
-  if (numClasses <= 0 || numAnchors <= 0) return boxes;
+  if (numClasses <= 0 || numAnchors <= 0) {
+    return { boxes, maxScore, topLabel };
+  }
 
   for (let i = 0; i < numAnchors; i++) {
     let bestScore = 0;
@@ -364,6 +325,11 @@ function parseYoloOutput(data, dims, padX, padY, scale, vw, vh) {
           bestClass = c;
         }
       }
+    }
+
+    if (bestScore > maxScore) {
+      maxScore = bestScore;
+      topLabel = COCO_CLASSES[bestClass] || `obj-${bestClass}`;
     }
 
     if (bestScore < confThresh) continue;
@@ -407,7 +373,7 @@ function parseYoloOutput(data, dims, padX, padY, scale, vw, vh) {
     });
   }
 
-  return boxes;
+  return { boxes, maxScore, topLabel };
 }
 
 function iou(a, b) {
@@ -528,10 +494,10 @@ async function runInferenceOnInput({
   let padX = passedPadX || 0;
   let padY = passedPadY || 0;
   let scale = passedScale || Math.min(S / videoWidth, S / videoHeight);
+  let avgLuma = 0;
 
   try {
     if (bitmap) {
-      // Use actual bitmap dimensions (matches video frame orientation reliably on Android/iOS)
       const bw = bitmap.width || videoWidth;
       const bh = bitmap.height || videoHeight;
       videoWidth = bw;
@@ -549,10 +515,10 @@ async function runInferenceOnInput({
       bitmap = null;
 
       const imgData = prepCtx.getImageData(0, 0, S, S).data;
-      rgbaToChwFloat32(imgData, S, inputBuffer);
+      avgLuma = rgbaToChwFloat32(imgData, S, inputBuffer);
     } else if (rgbaBuffer) {
       const rgba = new Uint8ClampedArray(rgbaBuffer);
-      rgbaToChwFloat32(rgba, S, inputBuffer);
+      avgLuma = rgbaToChwFloat32(rgba, S, inputBuffer);
     } else {
       throw new Error('No frame payload supplied to YOLO worker');
     }
@@ -564,12 +530,12 @@ async function runInferenceOnInput({
       typeof outTensor.getData === 'function' ? await outTensor.getData() : outTensor.data;
     const outDims = outTensor.dims;
 
-    const rawBoxes = parseYoloOutput(outData, outDims, padX, padY, scale, videoWidth, videoHeight);
+    const parsed = parseYoloOutput(outData, outDims, padX, padY, scale, videoWidth, videoHeight);
     if (outTensor && typeof outTensor.dispose === 'function') {
       outTensor.dispose();
     }
 
-    const kept = nms(rawBoxes, 0.45);
+    const kept = nms(parsed.boxes, 0.45);
 
     const coverScale = Math.max(screenW / videoWidth, screenH / videoHeight);
     const offsetX = (screenW - videoWidth * coverScale) * 0.5;
@@ -606,6 +572,9 @@ async function runInferenceOnInput({
       latencyMs,
       backend: activeBackend,
       inputSize,
+      maxScore: parsed.maxScore,
+      topLabel: parsed.topLabel,
+      avgLuma: Math.round(avgLuma),
     });
   } finally {
     if (bitmap) {

@@ -2,7 +2,7 @@
 // Offloads model download, preprocessing, ONNX Runtime Web (WebGPU / SIMD WASM), NMS, and
 // 3-lane clearance completely into `js/yolo-worker.js` so the main AR thread stays at 60 FPS.
 
-const WORKER_URL = new URL('./yolo-worker.js?v=65', import.meta.url);
+const WORKER_URL = new URL('./yolo-worker.js?v=66', import.meta.url);
 
 // Standard 80 COCO class names used by YOLOv8n
 export const COCO_CLASSES = [
@@ -46,23 +46,27 @@ export class YoloObstacleDetector {
     this.onResult = null;
     this.onError = null;
 
-    // Adaptive pacing: fast WebGPU runs ~5-6 FPS; slower WASM phones automatically back off
-    this.minIntervalMs = 160;
-    this.maxIntervalMs = 850;
-    this.intervalMs = 220;
+    // Adaptive pacing: leaves generous breathing room between background WASM inferences
+    this.minIntervalMs = 260;
+    this.maxIntervalMs = 950;
+    this.intervalMs = 300;
     this.lastInferenceTime = 0;
     this.lastResultAt = 0;
     this.lastLatencyMs = 0;
+    this.lastMaxScore = 0;
+    this.lastTopLabel = '';
+    this.lastAvgLuma = 0;
 
     // Only created lazily if browser lacks OffscreenCanvas 2D in Worker
     this._fallbackCanvas = null;
     this._fallbackCtx = null;
 
-    // Latest raw detections + 60 FPS interpolated display boxes
+    // Latest raw detections + smooth display boxes (dirty-flag redraw avoids 60fps canvas overdraw)
     this.detections = [];
     this._displayBoxes = [];
     this.guidance = createClearGuidance();
     this._overlayDirty = false;
+    this._needsRedraw = false;
     this._lastDrawAt = performance.now();
 
     this._pendingInit = null;
@@ -75,10 +79,11 @@ export class YoloObstacleDetector {
 
   resize() {
     if (!this.overlayCanvas || !this.ctx) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.overlayCanvas.width = Math.round(window.innerWidth * dpr);
-    this.overlayCanvas.height = Math.round(window.innerHeight * dpr);
-    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // Use 1x DPR for the 2D HUD overlay: 4x fewer pixels to alpha-composite over WebGL + video!
+    this.overlayCanvas.width = Math.max(1, Math.round(window.innerWidth));
+    this.overlayCanvas.height = Math.max(1, Math.round(window.innerHeight));
+    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this._needsRedraw = true;
   }
 
   get isReady() {
@@ -157,10 +162,13 @@ export class YoloObstacleDetector {
         this._consecutiveErrors = 0;
         this.lastLatencyMs = msg.latencyMs || 0;
         this.backend = msg.backend || this.backend;
+        this.lastMaxScore = msg.maxScore || 0;
+        this.lastTopLabel = msg.topLabel || '';
+        this.lastAvgLuma = typeof msg.avgLuma === 'number' ? msg.avgLuma : 0;
         this.lastResultAt = performance.now();
 
-        // Adapt inference interval dynamically to device speed so GPU/CPU never stall AR
-        const targetInterval = Math.round(this.lastLatencyMs * 1.45);
+        // Adapt inference interval dynamically so background CPU never starves the 60 FPS AR loop
+        const targetInterval = Math.round(this.lastLatencyMs * 1.55);
         this.intervalMs = Math.max(
           this.minIntervalMs,
           Math.min(this.maxIntervalMs, targetInterval)
@@ -171,6 +179,7 @@ export class YoloObstacleDetector {
         this.detections = Array.isArray(msg.detections) ? msg.detections : [];
         this.guidance = msg.guidance || createClearGuidance();
         this._syncDisplayBoxes(this.detections);
+        this._needsRedraw = true;
         if (typeof this.onResult === 'function') {
           this.onResult({
             count: this.detections.length,
@@ -232,7 +241,10 @@ export class YoloObstacleDetector {
       this.detections = [];
       this._displayBoxes = [];
       this.guidance = createClearGuidance();
+      this._needsRedraw = false;
       this.clearOverlay();
+    } else {
+      this._needsRedraw = true;
     }
   }
 
@@ -254,15 +266,18 @@ export class YoloObstacleDetector {
 
     const now = performance.now();
 
-    // Clear stale boxes if no fresh detections arrived for > 1.6s
-    if (this.detections.length > 0 && now - this.lastResultAt > 1600) {
+    // Clear stale boxes if no fresh detections arrived for > 2.2s
+    if (this.detections.length > 0 && now - this.lastResultAt > 2200) {
       this.detections = [];
       this._displayBoxes = [];
       this.guidance = createClearGuidance();
+      this._needsRedraw = true;
     }
 
-    // Render smoothly interpolated AR brackets at 60 FPS
-    this._drawOverlay(now);
+    // Only redraw the 2D canvas when new results arrive or boxes are actively interpolating
+    if (this._needsRedraw) {
+      this._drawOverlay(now);
+    }
 
     if (
       this.runningInference ||
@@ -434,14 +449,27 @@ export class YoloObstacleDetector {
     this._overlayDirty = true;
 
     const lerp = Math.min(1, dt * 14);
+    let stillMoving = false;
     ctx.font = '700 11px "Space Mono", -apple-system, BlinkMacSystemFont, monospace';
 
     for (let i = 0; i < this._displayBoxes.length; i++) {
       const d = this._displayBoxes[i];
-      d.sx1 += (d.tx1 - d.sx1) * lerp;
-      d.sy1 += (d.ty1 - d.sy1) * lerp;
-      d.sx2 += (d.tx2 - d.sx2) * lerp;
-      d.sy2 += (d.ty2 - d.sy2) * lerp;
+      const dx1 = d.tx1 - d.sx1;
+      const dy1 = d.ty1 - d.sy1;
+      const dx2 = d.tx2 - d.sx2;
+      const dy2 = d.ty2 - d.sy2;
+      if (Math.abs(dx1) > 0.6 || Math.abs(dy1) > 0.6 || Math.abs(dx2) > 0.6 || Math.abs(dy2) > 0.6) {
+        d.sx1 += dx1 * lerp;
+        d.sy1 += dy1 * lerp;
+        d.sx2 += dx2 * lerp;
+        d.sy2 += dy2 * lerp;
+        stillMoving = true;
+      } else {
+        d.sx1 = d.tx1;
+        d.sy1 = d.ty1;
+        d.sx2 = d.tx2;
+        d.sy2 = d.ty2;
+      }
 
       const bw = d.sx2 - d.sx1;
       const bh = d.sy2 - d.sy1;
@@ -513,7 +541,16 @@ export class YoloObstacleDetector {
       ctx.fillRect(x, barY, segW, 5);
     }
 
-    const statsTag = `YOLO ${this.backend.toUpperCase()} · ${this.lastLatencyMs || '…'}ms · ${this._displayBoxes.length} OBJ`;
+    const maxPct = Math.round(this.lastMaxScore * 100);
+    const diagExtra =
+      this._displayBoxes.length === 0
+        ? this.lastAvgLuma < 2 && this.lastResultAt > 0
+          ? ' · CAM BLACK'
+          : this.lastTopLabel
+            ? ` · max:${this.lastTopLabel.toUpperCase()} ${maxPct}%`
+            : ''
+        : '';
+    const statsTag = `YOLO ${this.backend.toUpperCase()} · ${this.lastLatencyMs || '…'}ms · ${this._displayBoxes.length} OBJ${diagExtra}`;
     ctx.font = '700 10px "Space Mono", -apple-system, BlinkMacSystemFont, monospace';
     const stW = ctx.measureText(statsTag).width + 14;
     const stX = (w - stW) * 0.5;
@@ -522,5 +559,7 @@ export class YoloObstacleDetector {
     ctx.fillRect(stX, stY - 14, stW, 16);
     ctx.fillStyle = '#00e5c3';
     ctx.fillText(statsTag, stX + 7, stY - 3);
+
+    this._needsRedraw = stillMoving;
   }
 }
