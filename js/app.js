@@ -20,7 +20,7 @@ import {
   searchPlace,
   SOLO_CHAPTERS,
 } from './geo.js?v=57';
-import { SensorController } from './sensors.js?v=69';
+import { SensorController } from './sensors.js?v=70';
 import { ARRenderer } from './ar-renderer.js?v=67';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=22';
 import { GroundPlaneVIO } from './visual-slam.js?v=2';

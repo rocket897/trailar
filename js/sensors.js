@@ -291,17 +291,28 @@ export class SensorController {
       return false;
     }
     try {
-      // Request orientation-matched resolution so portrait phones get full uncropped wide-angle FOV
-      // instead of a 2x horizontally cropped 1280x720 landscape stream!
-      const isPortrait = (window.innerHeight || 1) > (window.innerWidth || 1);
+      // Request native 4:3 sensor resolution (full uncropped vertical FOV, no portrait digital zoom!)
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: 'environment' },
-          width: { ideal: isPortrait ? 720 : 1280 },
-          height: { ideal: isPortrait ? 1280 : 720 },
+          width: { ideal: 1280 },
+          height: { ideal: 960 },
         },
         audio: false,
       });
+      // Ensure optical/digital zoom stays at wide 1x (never stuck zoomed-in on multi-lens phones)
+      const track = stream.getVideoTracks && stream.getVideoTracks()[0];
+      if (track && typeof track.getCapabilities === 'function' && typeof track.applyConstraints === 'function') {
+        try {
+          const caps = track.getCapabilities();
+          if (caps && caps.zoom && Number.isFinite(caps.zoom.min)) {
+            const wideZoom = Math.min(caps.zoom.max, Math.max(caps.zoom.min, 1));
+            await track.applyConstraints({ advanced: [{ zoom: wideZoom }] });
+          }
+        } catch {
+          // Ignore unsupported zoom constraint
+        }
+      }
       this.cameraStream = stream;
       this.videoEl.srcObject = stream;
       await this.videoEl.play().catch(() => {});
