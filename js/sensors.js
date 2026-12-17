@@ -291,11 +291,14 @@ export class SensorController {
       return false;
     }
     try {
+      // Request orientation-matched resolution so portrait phones get full uncropped wide-angle FOV
+      // instead of a 2x horizontally cropped 1280x720 landscape stream!
+      const isPortrait = (window.innerHeight || 1) > (window.innerWidth || 1);
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: 'environment' },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
+          width: { ideal: isPortrait ? 720 : 1280 },
+          height: { ideal: isPortrait ? 1280 : 720 },
         },
         audio: false,
       });

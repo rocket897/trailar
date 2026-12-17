@@ -115,6 +115,11 @@ body.xr-active {
   background: transparent !important;
 }
 
+body.xr-active #xr-overlay {
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+
 body.xr-active #sim-sky,
 body.xr-active #camera-video,
 body.xr-active #yolo-canvas {

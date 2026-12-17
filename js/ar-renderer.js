@@ -1089,32 +1089,50 @@ export class ARRenderer {
   }
 
   /**
+   * Return the active perspective camera (first sub-camera of Three's ArrayCamera in WebXR!).
+   */
+  _getActiveCamera() {
+    if (this.isXRActive) {
+      const xrCam = this.renderer.xr.getCamera(this.camera);
+      if (xrCam && xrCam.cameras && xrCam.cameras.length > 0) {
+        return xrCam.cameras[0];
+      }
+      return xrCam || this.camera;
+    }
+    return this.camera;
+  }
+
+  /**
    * Screen-space hit test so tapping directly on Orange Bibo, your Pet, or Blue Bibo in AR
    * triggers playful field boops & reactions!
    */
   hitTestBuddyTap(clientX, clientY) {
     const rect = this.canvas.getBoundingClientRect();
-    if (!rect.width || !rect.height) return null;
+    const w = rect.width || window.innerWidth;
+    const h = rect.height || window.innerHeight;
+    if (!w || !h) return null;
+    const cam = this._getActiveCamera();
+    cam.updateMatrixWorld();
 
     const testObj = (obj, yOffset, hitRadiusPx) => {
       if (!obj || !obj.visible) return null;
       const worldPos = new THREE.Vector3();
       obj.getWorldPosition(worldPos);
       worldPos.y += yOffset * (obj.scale ? obj.scale.y : 1);
-      worldPos.project(this.camera);
+      worldPos.project(cam);
       if (worldPos.z < -1 || worldPos.z > 1) return null;
-      const sx = rect.left + (worldPos.x * 0.5 + 0.5) * rect.width;
-      const sy = rect.top + (-worldPos.y * 0.5 + 0.5) * rect.height;
+      const sx = rect.left + (worldPos.x * 0.5 + 0.5) * w;
+      const sy = rect.top + (-worldPos.y * 0.5 + 0.5) * h;
       const d = Math.hypot(clientX - sx, clientY - sy);
       return d <= hitRadiusPx ? { dist: d, sx, sy } : null;
     };
 
     const hits = [];
-    const petHit = testObj(this.petBuddy, 0.45, 68);
+    const petHit = testObj(this.petBuddy, 0.45, 76);
     if (petHit) hits.push({ target: 'pet', petId: this.petState.equippedPetId, ...petHit });
-    const buddyHit = testObj(this.buddy, 0.95, 92);
+    const buddyHit = testObj(this.buddy, 0.95, 100);
     if (buddyHit) hits.push({ target: 'buddy', ...buddyHit });
-    const partnerHit = testObj(this.partnerBuddy, 0.95, 92);
+    const partnerHit = testObj(this.partnerBuddy, 0.95, 100);
     if (partnerHit) hits.push({ target: 'partner', ...partnerHit });
 
     if (!hits.length) return null;
@@ -1127,13 +1145,16 @@ export class ARRenderer {
    */
   _projectToScreen(worldPos) {
     const rect = this.canvas.getBoundingClientRect();
-    if (!rect.width || !rect.height) return null;
-    const cam = this.isXRActive ? this.renderer.xr.getCamera(this.camera) : this.camera;
+    const w = rect.width || window.innerWidth;
+    const h = rect.height || window.innerHeight;
+    if (!w || !h) return null;
+    const cam = this._getActiveCamera();
+    cam.updateMatrixWorld();
     const p = worldPos.clone().project(cam);
     if (p.z < -1 || p.z > 1) return null;
     return {
-      sx: rect.left + (p.x * 0.5 + 0.5) * rect.width,
-      sy: rect.top + (-p.y * 0.5 + 0.5) * rect.height,
+      sx: rect.left + (p.x * 0.5 + 0.5) * w,
+      sy: rect.top + (-p.y * 0.5 + 0.5) * h,
     };
   }
 
@@ -1146,10 +1167,11 @@ export class ARRenderer {
 
   /**
    * Shoot at a flying sky creature by screen tap coordinates!
-   * Uses a generous 96px auto-aim radius so shooting while walking outdoors feels effortless.
+   * Uses a generous 115px auto-aim radius (plus WebXR ArrayCamera[0] projection!) so shooting is effortless.
    */
   shootSkyCreature(clientX, clientY) {
     if (!this.skyCreatures.length) return null;
+    this.worldGroup.updateMatrixWorld(true);
     const worldPos = new THREE.Vector3();
     let best = null;
 
@@ -1160,7 +1182,7 @@ export class ARRenderer {
       const scr = this._projectToScreen(worldPos);
       if (!scr) continue;
       const dist = Math.hypot(clientX - scr.sx, clientY - scr.sy);
-      if (dist <= 96 && (!best || dist < best.dist)) {
+      if (dist <= 115 && (!best || dist < best.dist)) {
         best = { index: i, creature: c, dist, sx: scr.sx, sy: scr.sy, worldPos: worldPos.clone() };
       }
     }
@@ -1195,11 +1217,14 @@ export class ARRenderer {
    */
   fireSkyBoltAtScreen(clientX, clientY) {
     const rect = this.canvas.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const cam = this.isXRActive ? this.renderer.xr.getCamera(this.camera) : this.camera;
+    const w = rect.width || window.innerWidth;
+    const h = rect.height || window.innerHeight;
+    if (!w || !h) return;
+    const cam = this._getActiveCamera();
+    cam.updateMatrixWorld();
     this._ndc.set(
-      ((clientX - rect.left) / rect.width) * 2 - 1,
-      -((clientY - rect.top) / rect.height) * 2 + 1
+      ((clientX - rect.left) / w) * 2 - 1,
+      -((clientY - rect.top) / h) * 2 + 1
     );
     this._raycaster.setFromCamera(this._ndc, cam);
     const targetWorld = new THREE.Vector3();
@@ -1208,7 +1233,8 @@ export class ARRenderer {
   }
 
   _spawnShotBolt(targetWorldPos) {
-    const cam = this.isXRActive ? this.renderer.xr.getCamera(this.camera) : this.camera;
+    const cam = this._getActiveCamera();
+    cam.updateMatrixWorld();
     const startWorld = new THREE.Vector3(0, -0.32, -0.65).applyMatrix4(cam.matrixWorld);
     const startLocal = this.worldGroup.worldToLocal(startWorld.clone());
     const endLocal = this.worldGroup.worldToLocal(targetWorldPos.clone());
@@ -1386,7 +1412,7 @@ export class ARRenderer {
 
     const bx = this.buddy.position.x;
     const bz = this.buddy.position.z;
-    const cam = this.isXRActive ? this.renderer.xr.getCamera(this.camera) : this.camera;
+    const cam = this._getActiveCamera();
     const camWorld = new THREE.Vector3();
     cam.getWorldPosition(camWorld);
     const camLocal = this.worldGroup.worldToLocal(camWorld.clone());
@@ -1490,7 +1516,7 @@ export class ARRenderer {
 
   _updateShotProjectiles(dt) {
     if (!this.shotProjectiles.length) return;
-    const cam = this.isXRActive ? this.renderer.xr.getCamera(this.camera) : this.camera;
+    const cam = this._getActiveCamera();
     const camWorld = new THREE.Vector3();
     cam.getWorldPosition(camWorld);
     const camLocal = this.worldGroup.worldToLocal(camWorld.clone());

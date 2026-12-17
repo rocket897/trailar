@@ -20,8 +20,8 @@ import {
   searchPlace,
   SOLO_CHAPTERS,
 } from './geo.js?v=57';
-import { SensorController } from './sensors.js?v=68';
-import { ARRenderer } from './ar-renderer.js?v=65';
+import { SensorController } from './sensors.js?v=69';
+import { ARRenderer } from './ar-renderer.js?v=66';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=22';
 import { GroundPlaneVIO } from './visual-slam.js?v=2';
 import { YoloObstacleDetector, YOLO_MODELS } from './yolo-detector.js?v=71';
@@ -774,7 +774,8 @@ class TrailApp {
       this.ar.clearDuoMeetup();
     });
 
-    // Touch/mouse drag on AR stage to calibrate heading + short tap to shoot flying pests or boop Bibo!
+    // Instant tap-to-shoot on pointerdown (works in BOTH WebXR dom-overlay & Standard Camera Mode!),
+    // plus desktop drag-to-look when hardware sensors aren't available.
     let dragging = false;
     let lastX = 0;
     let lastY = 0;
@@ -782,7 +783,20 @@ class TrailApp {
     let downY = 0;
     let downAt = 0;
     let movedDist = 0;
-    const startStagePointer = (e) => {
+    let shotHandledOnDown = false;
+    const isInteractiveUiTarget = (el) =>
+      Boolean(
+        el &&
+          typeof el.closest === 'function' &&
+          el.closest(
+            'button, a, input, textarea, select, label, #top-hud, #splash-screen, .modal-backdrop, .beacon-consent-card, .paper-card, .snap-fab'
+          )
+      );
+
+    const onStagePointerDown = (e) => {
+      if (!this.dom.splash.classList.contains('hidden')) return;
+      if (isInteractiveUiTarget(e.target)) return;
+
       dragging = true;
       lastX = e.clientX;
       lastY = e.clientY;
@@ -790,15 +804,15 @@ class TrailApp {
       downY = e.clientY;
       downAt = performance.now();
       movedDist = 0;
+      shotHandledOnDown = false;
+
+      // Fire immediately on finger touch if a flying sky creature is under the tap (0ms trigger lag!)
+      if (this._tryShootSkyCreature(e.clientX, e.clientY)) {
+        shotHandledOnDown = true;
+      }
     };
-    this.dom.stage.addEventListener('pointerdown', startStagePointer);
-    if (this.dom.xrOverlay) {
-      this.dom.xrOverlay.addEventListener('pointerdown', (e) => {
-        if (e.target === this.dom.xrOverlay) {
-          startStagePointer(e);
-        }
-      });
-    }
+
+    document.addEventListener('pointerdown', onStagePointerDown);
     window.addEventListener('pointermove', (e) => {
       if (!dragging) return;
       const dx = e.clientX - lastX;
@@ -814,12 +828,13 @@ class TrailApp {
     window.addEventListener('pointerup', (e) => {
       if (!dragging) return;
       dragging = false;
+      if (shotHandledOnDown) return;
       const tapElapsed = performance.now() - downAt;
       const netDist = Math.hypot(e.clientX - downX, e.clientY - downY);
       if (
-        movedDist < 20 &&
-        netDist < 20 &&
-        tapElapsed < 380 &&
+        movedDist < 24 &&
+        netDist < 24 &&
+        tapElapsed < 420 &&
         this.dom.splash.classList.contains('hidden')
       ) {
         this._handleArStageTap(e.clientX, e.clientY);
@@ -1386,33 +1401,38 @@ class TrailApp {
     setTimeout(() => ring.remove(), 360);
   }
 
+  _tryShootSkyCreature(clientX, clientY) {
+    const shot = this.ar.shootSkyCreature(clientX, clientY);
+    if (!shot || !shot.hit) return false;
+    unlockAudio();
+    const now = performance.now();
+    this._skyCombo = now - this._lastSkySaveAt < 5500 ? this._skyCombo + 1 : 1;
+    this._lastSkySaveAt = now;
+    this._skySaves += 1;
+
+    playLaserZap();
+    playCreaturePop(this._skyCombo);
+    this._spawnZapRing(shot.sx, shot.sy, true);
+
+    if (this.dom.savesPill && this.dom.savesCount) {
+      this.dom.savesPill.classList.remove('hidden');
+      this.dom.savesCount.textContent = String(this._skySaves);
+      this._popPill(this.dom.savesPill);
+    }
+
+    const isMega = this._skyCombo >= 3 || shot.wasDiving;
+    const tag = shot.wasDiving
+      ? 'SAVED BIBO!! ⚡'
+      : this._skyCombo >= 2
+        ? `ZAP ×${this._skyCombo}!! ⚡`
+        : 'ZAP!! ⚡';
+    this._spawnHudBubble(shot.sx, shot.sy - 30, tag, isMega);
+    return true;
+  }
+
   _handleArStageTap(clientX, clientY) {
     // 1) Shoot flying sky creatures first to save Bibo!
-    const shot = this.ar.shootSkyCreature(clientX, clientY);
-    if (shot && shot.hit) {
-      unlockAudio();
-      const now = performance.now();
-      this._skyCombo = now - this._lastSkySaveAt < 5500 ? this._skyCombo + 1 : 1;
-      this._lastSkySaveAt = now;
-      this._skySaves += 1;
-
-      playLaserZap();
-      playCreaturePop(this._skyCombo);
-      this._spawnZapRing(shot.sx, shot.sy, true);
-
-      if (this.dom.savesPill && this.dom.savesCount) {
-        this.dom.savesPill.classList.remove('hidden');
-        this.dom.savesCount.textContent = String(this._skySaves);
-        this._popPill(this.dom.savesPill);
-      }
-
-      const isMega = this._skyCombo >= 3 || shot.wasDiving;
-      const tag = shot.wasDiving
-        ? 'SAVED BIBO!! ⚡'
-        : this._skyCombo >= 2
-          ? `ZAP ×${this._skyCombo}!! ⚡`
-          : 'ZAP!! ⚡';
-      this._spawnHudBubble(shot.sx, shot.sy - 30, tag, isMega);
+    if (this._tryShootSkyCreature(clientX, clientY)) {
       return;
     }
 
