@@ -20,10 +20,10 @@ import {
   searchPlace,
   SOLO_CHAPTERS,
 } from './geo.js?v=57';
-import { SensorController } from './sensors.js?v=70';
-import { ARRenderer } from './ar-renderer.js?v=68';
+import { SensorController } from './sensors.js?v=71';
+import { ARRenderer } from './ar-renderer.js?v=69';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=22';
-import { GroundPlaneVIO } from './visual-slam.js?v=2';
+import { GroundPlaneVIO } from './visual-slam.js?v=3';
 import { WeaponThrowAnimator } from './weapon-throw.js?v=1';
 import { YoloObstacleDetector, YOLO_MODELS } from './yolo-detector.js?v=71';
 import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=62';
@@ -105,7 +105,7 @@ class TrailApp {
   constructor() {
     this.dom = this._grabDOM();
 
-    this.sensors = new SensorController(this.dom.video, () => this._onSensorUpdate());
+    this.sensors = new SensorController(this.dom.video, (_s, meta) => this._onSensorUpdate(meta));
     this.ar = new ARRenderer(this.dom.canvas);
     this._skySaves = 0;
     this._skyCombo = 0;
@@ -2652,7 +2652,7 @@ class TrailApp {
     this._rebuildTrail();
   }
 
-  _onSensorUpdate() {
+  _onSensorUpdate(meta = null) {
     // If matched at a Public Golden Beacon and our GPS just locked, route Orange Bibo to the Golden Beacon!
     if (this.sensors.hasRealGps && this.duo.status === 'matched' && this.duo.beacon) {
       this._routeToGoldenBeacon(this.duo.beacon);
@@ -2672,7 +2672,8 @@ class TrailApp {
       }
     }
 
-    // Align auto-spawned starter trail straight ahead once real compass heading arrives
+    // Align auto-spawned starter trail ONCE when true compass North first calibrates:
+    // Rotate ONLY by the North-frame calibration delta (never pull Bibo to wherever the user turned!).
     if (
       this.sensors.hasCompass &&
       this.isAutoStarterQuest &&
@@ -2681,15 +2682,39 @@ class TrailApp {
       !this.duoRouteTarget
     ) {
       this.realignedStarterToHeading = true;
-      const faceHeading =
-        this.ar.isXRActive && this.ar.xrLastEffectiveHeading !== null
-          ? this.ar.xrLastEffectiveHeading
-          : this.sensors.heading;
-      this._starterOrigin = { lat: this.sensors.position.lat, lng: this.sensors.position.lng };
-      this._starterHeading = faceHeading;
-      this.rawCheckpoints = buildDemoTrail(this.sensors.position, this._soloChapterIdx, faceHeading);
-      this.waypoints = densifyRoute(this.rawCheckpoints, 16);
-      this.ar.resetTrailBuddy();
+      const origin = this._starterOrigin || {
+        lat: this.sensors.position.lat,
+        lng: this.sensors.position.lng,
+      };
+      this._starterOrigin = origin;
+
+      // Determine pure North-calibration jump (not user's physical turn!)
+      let deltaDeg = null;
+      if (this.ar.isXRActive && this.ar.xrLastEffectiveHeading !== null) {
+        deltaDeg = angleDeltaDeg(this.ar.xrLastEffectiveHeading, this.sensors.heading);
+      } else if (meta && meta.type === 'compass-lock' && typeof meta.headingDeltaDeg === 'number') {
+        deltaDeg = meta.headingDeltaDeg;
+      }
+
+      if (typeof this._starterHeading === 'number' && deltaDeg !== null) {
+        this._starterHeading = ((this._starterHeading + deltaDeg) % 360 + 360) % 360;
+        this.rawCheckpoints = buildDemoTrail(origin, this._soloChapterIdx, this._starterHeading);
+        this.waypoints = densifyRoute(this.rawCheckpoints, 16);
+        this.ar.rotateTrailBuddyAroundOrigin(origin, deltaDeg, this.waypoints);
+        if (!this.ar.isXRActive && this.vio) {
+          this.vio.rotateAccumulatedOffset(deltaDeg);
+        }
+      } else {
+        // Compass arrived before any prior orientation existed -> spawn cleanly straight ahead
+        const faceHeading =
+          this.ar.isXRActive && this.ar.xrLastEffectiveHeading !== null
+            ? this.ar.xrLastEffectiveHeading
+            : this.sensors.heading;
+        this._starterHeading = faceHeading;
+        this.rawCheckpoints = buildDemoTrail(origin, this._soloChapterIdx, faceHeading);
+        this.waypoints = densifyRoute(this.rawCheckpoints, 16);
+        this.ar.resetTrailBuddy();
+      }
     }
 
     // Relocate the auto-spawned starter trail onto the player's first real GPS fix

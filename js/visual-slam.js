@@ -84,9 +84,11 @@ export class GroundPlaneVIO {
     this.hasPrev = false;
     this.prevQuat = null;
     this.prevAt = 0;
-    // Same-clock quaternion history to match ~42ms mobile camera pipeline shutter delay!
+    // Same-clock quaternion history + online self-calibrating shutter latency & effective video FOV!
     this._quatHistory = [];
-    this.videoLatencyMs = 42;
+    this.videoLatencyMs = 40; // Auto-calibrates in [0..120ms] per phone during normal turns
+    this.calibratedFovDeg = 58; // Auto-calibrates in [38..76deg] per phone (4:3 / 16:9 lens!)
+    this._calibrationSamples = 0;
 
     // Active tracked 2D corner points in normalized viewport UV [0..1]
     this.features = []; // [{ x, y, age }] in pixel coords [0..w, 0..h]
@@ -119,6 +121,34 @@ export class GroundPlaneVIO {
   resetOriginOnly() {
     this.east = 0;
     this.north = 0;
+  }
+
+  /**
+   * Rotate accumulated VIO displacement & gyro history by a pure North-frame calibration jump
+   * so late compass lock causes zero fake translation spike!
+   */
+  rotateAccumulatedOffset(deltaHeadingDeg) {
+    if (!Number.isFinite(deltaHeadingDeg) || Math.abs(deltaHeadingDeg) < 1e-4) return;
+    const rad = deltaHeadingDeg * DEG2RAD;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const nextE = this.east * cos + this.north * sin;
+    const nextN = this.north * cos - this.east * sin;
+    this.east = nextE;
+    this.north = nextN;
+
+    const qYaw = {
+      x: 0,
+      y: Math.sin(-rad * 0.5),
+      z: 0,
+      w: Math.cos(-rad * 0.5),
+    };
+    if (this.prevQuat) {
+      this.prevQuat = qMul(qYaw, this.prevQuat);
+    }
+    for (let i = 0; i < this._quatHistory.length; i++) {
+      this._quatHistory[i].q = qMul(qYaw, this._quatHistory[i].q);
+    }
   }
 
   /**
@@ -305,21 +335,24 @@ export class GroundPlaneVIO {
     };
   }
 
-  /**
-   * Sample the quaternion at `now - videoLatencyMs` (same performance.now() clock)
-   * so gyro rotation stays aligned with the camera pipeline's ~2-3 frame video delay.
-   */
-  _recordAndMatchQuat(now, currQuat) {
+  _recordQuat(now, currQuat) {
     const qCopy = { x: currQuat.x, y: currQuat.y, z: currQuat.z, w: currQuat.w };
     const hist = this._quatHistory;
     hist.push({ at: now, q: qCopy });
-    while (hist.length > 16 || (hist.length > 2 && now - hist[0].at > 260)) {
+    while (hist.length > 24 || (hist.length > 2 && now - hist[0].at > 320)) {
       hist.shift();
     }
-    const targetAt = now - this.videoLatencyMs;
-    if (hist.length < 2 || targetAt <= hist[0].at) {
-      return hist[0].q;
-    }
+  }
+
+  /**
+   * Interpolate quaternion at arbitrary timestamp `targetAt` on the same performance.now() clock.
+   */
+  _sampleQuatAt(targetAt) {
+    const hist = this._quatHistory;
+    if (!hist.length) return null;
+    if (hist.length === 1 || targetAt <= hist[0].at) return hist[0].q;
+    const last = hist[hist.length - 1];
+    if (targetAt >= last.at) return last.q;
     for (let i = hist.length - 2; i >= 0; i--) {
       const a = hist[i];
       const b = hist[i + 1];
@@ -327,7 +360,67 @@ export class GroundPlaneVIO {
         return qSlerp(a.q, b.q, (targetAt - a.at) / (b.at - a.at));
       }
     }
-    return qCopy;
+    return last.q;
+  }
+
+  /**
+   * Median pixel residual between observed KLT matches and pure-rotation predictions
+   * for a given (latencyMs, fovDeg) candidate pair.
+   */
+  _rotationResidual(pairs, prevAt, currAt, latencyMs, fovDeg, screenAspect) {
+    const qP = this._sampleQuatAt(prevAt - latencyMs);
+    const qC = this._sampleQuatAt(currAt - latencyMs);
+    if (!qP || !qC) return Infinity;
+    const qRel = qMul(qConj(qC), qP);
+    const tanHalfV = Math.tan((fovDeg * DEG2RAD) * 0.5);
+    const tanHalfH = tanHalfV * screenAspect;
+    const errs = [];
+    for (let i = 0; i < pairs.length; i++) {
+      const p = pairs[i];
+      const pred = this._predictRotatedPixel(p.fx, p.fy, qRel, tanHalfH, tanHalfV);
+      if (!pred) continue;
+      errs.push(Math.hypot(p.nx - pred.x, p.ny - pred.y));
+    }
+    return errs.length >= 6 ? median(errs) : Infinity;
+  }
+
+  /**
+   * Online self-calibration of camera shutter latency (0..120ms) and effective video vertical FOV (38..76deg)
+   * using real tracked corners during natural phone rotations!
+   */
+  _calibrateLatencyAndFov(pairs, prevAt, currAt, screenAspect) {
+    if (pairs.length < 8 || this._quatHistory.length < 4) return;
+
+    // 1) Coordinate-descent step on videoLatencyMs (±10ms probe, gentle ±2.5ms update)
+    const L = this.videoLatencyMs;
+    const F = this.calibratedFovDeg;
+    const eMid = this._rotationResidual(pairs, prevAt, currAt, L, F, screenAspect);
+    if (!Number.isFinite(eMid)) return;
+
+    const lLow = Math.max(0, L - 10);
+    const lHigh = Math.min(120, L + 10);
+    const eLow = lLow < L ? this._rotationResidual(pairs, prevAt, currAt, lLow, F, screenAspect) : Infinity;
+    const eHigh = lHigh > L ? this._rotationResidual(pairs, prevAt, currAt, lHigh, F, screenAspect) : Infinity;
+
+    if (eLow + 0.035 < eMid && eLow <= eHigh) {
+      this.videoLatencyMs = Math.max(0, L - 2.5);
+    } else if (eHigh + 0.035 < eMid && eHigh < eLow) {
+      this.videoLatencyMs = Math.min(120, L + 2.5);
+    }
+
+    // 2) Coordinate-descent step on calibratedFovDeg (±3deg probe, gentle ±0.8deg update)
+    const fLow = Math.max(38, F - 3);
+    const fHigh = Math.min(76, F + 3);
+    const eCur = this._rotationResidual(pairs, prevAt, currAt, this.videoLatencyMs, F, screenAspect);
+    const eFLow = fLow < F ? this._rotationResidual(pairs, prevAt, currAt, this.videoLatencyMs, fLow, screenAspect) : Infinity;
+    const eFHigh = fHigh > F ? this._rotationResidual(pairs, prevAt, currAt, this.videoLatencyMs, fHigh, screenAspect) : Infinity;
+
+    if (eFLow + 0.035 < eCur && eFLow <= eFHigh) {
+      this.calibratedFovDeg = Math.max(38, F - 0.8);
+    } else if (eFHigh + 0.035 < eCur && eFHigh < eFLow) {
+      this.calibratedFovDeg = Math.min(76, F + 0.8);
+    }
+    this._calibrationSamples += 1;
   }
 
   /**
@@ -341,7 +434,7 @@ export class GroundPlaneVIO {
     }
 
     // Always record fresh 60Hz gyro pose even on frames skipped by minIntervalMs!
-    const qMatched = this._recordAndMatchQuat(now, currQuat);
+    this._recordQuat(now, currQuat);
 
     if (now - this.lastTickAt < this.minIntervalMs) {
       return {
@@ -351,10 +444,11 @@ export class GroundPlaneVIO {
         inliers: this.inlierCount,
       };
     }
-    const dt = this.prevAt > 0 ? Math.max(0.01, (now - this.prevAt) / 1000) : 0.033;
+    const prevFrameAt = this.prevAt;
+    const dt = prevFrameAt > 0 ? Math.max(0.01, (now - prevFrameAt) / 1000) : 0.033;
     this.lastTickAt = now;
 
-    // Match CSS `object-fit: cover` crop so pixel geometry matches the Three.js camera exactly!
+    // Match CSS `object-fit: cover` crop so pixel geometry matches the visible viewport!
     const vw = videoEl.videoWidth;
     const vh = videoEl.videoHeight;
     const screenAspect = (window.innerWidth || 1) / Math.max(1, window.innerHeight || 1);
@@ -383,7 +477,8 @@ export class GroundPlaneVIO {
       curr[i] = rgba[p] * 0.299 + rgba[p + 1] * 0.587 + rgba[p + 2] * 0.114;
     }
 
-    const qCopy = qMatched;
+    const qMatched = this._sampleQuatAt(now - this.videoLatencyMs) || currQuat;
+    const qCopy = { x: qMatched.x, y: qMatched.y, z: qMatched.z, w: qMatched.w };
 
     if (!this.hasPrev || !this.prevQuat) {
       this.prevGray.set(curr);
@@ -400,10 +495,13 @@ export class GroundPlaneVIO {
     const rotAngleRad = 2 * Math.acos(Math.min(1, Math.abs(qRel.w)));
     const angSpeedDegPerSec = (rotAngleRad / DEG2RAD) / dt;
 
-    const tanHalfV = Math.tan((vFovDeg * DEG2RAD) * 0.5);
+    // Use online self-calibrated effective video FOV (keeps Three.js camera FOV untouched & Bibo always visible!)
+    const activeFovDeg = this.calibratedFovDeg || vFovDeg;
+    const tanHalfV = Math.tan((activeFovDeg * DEG2RAD) * 0.5);
     const tanHalfH = tanHalfV * screenAspect;
 
     const nextFeatures = [];
+    const trackedPairs = [];
     const dEasts = [];
     const dNorths = [];
 
@@ -421,6 +519,7 @@ export class GroundPlaneVIO {
       if (!bwd || Math.hypot(bwd.x - f.x, bwd.y - f.y) > 0.9) continue;
 
       nextFeatures.push({ x: fwd.x, y: fwd.y, age: f.age + 1 });
+      trackedPairs.push({ fx: f.x, fy: f.y, nx: fwd.x, ny: fwd.y });
 
       // Intersect both frames' rays onto physical floor plane y = 0 -> pure physical translation!
       const pPrev = this._unprojectToGround(f.x, f.y, this.prevQuat, eyeHeight, tanHalfH, tanHalfV);
@@ -433,6 +532,11 @@ export class GroundPlaneVIO {
         dEasts.push(de);
         dNorths.push(dn);
       }
+    }
+
+    // Auto-calibrate per-device shutter latency & video FOV during natural smooth phone rotations!
+    if (prevFrameAt > 0 && angSpeedDegPerSec > 12 && angSpeedDegPerSec < 80 && trackedPairs.length >= 8) {
+      this._calibrateLatencyAndFov(trackedPairs, prevFrameAt, now, screenAspect);
     }
 
     this.features = nextFeatures;

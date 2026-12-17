@@ -127,6 +127,8 @@ export class SensorController {
     this._relGyroVerified = false;
     this._lastRelAt = 0;
     this._relNorthDeg = null;
+    this._northCalibrated = false;
+    this._compassNotified = false;
     this._usingAbsoluteFallback = false;
     this._lastAbsHeading = null;
     this._northAlignDeg = 0;
@@ -545,6 +547,9 @@ export class SensorController {
     const hasWebkitCompass =
       typeof e.webkitCompassHeading === 'number' && !Number.isNaN(e.webkitCompassHeading);
 
+    const prevHeading = this.headingInitialized ? this.heading : null;
+    let justCalibratedCompass = false;
+
     if (isAbsoluteEvent) {
       this._seenAbsoluteOrientation = true;
       this._lastAbsHeading = rawHeading;
@@ -553,21 +558,29 @@ export class SensorController {
       // Once Android's pure relative gyro (GAME_ROTATION_VECTOR) is verified & live,
       // use `deviceorientationabsolute` ONLY to lock North once (zero indoor magnetometer warp!).
       if (this._relGyroVerified && now - this._lastRelAt < 400) {
-        if (this._relNorthDeg === null && this._gyroQuat) {
+        if (!this._northCalibrated && this._gyroQuat) {
           const relAngles = extractCameraAnglesFromQuat(this._gyroQuat);
           this._relNorthDeg = ((rawHeading - relAngles.headingDeg + 540) % 360) - 180;
           this._northAlignDeg = this._relNorthDeg;
           this._northAlignInit = true;
+          this._northCalibrated = true;
+          justCalibratedCompass = true;
+          // Fall through so `stabilizedHeading` & listeners update immediately on late compass lock!
+        } else {
+          return;
         }
-        return;
+      } else {
+        // Relative gyro hasn't verified yet or temporarily paused >400ms -> seamless absolute fallback!
+        this._usingAbsoluteFallback = true;
+        this.hasOrientation = true;
+        this._gyroQuat = qRaw;
+        this._northAlignDeg = 0;
+        this._northAlignInit = true;
+        if (!this._northCalibrated) {
+          this._northCalibrated = true;
+          justCalibratedCompass = true;
+        }
       }
-
-      // Relative gyro hasn't verified yet or temporarily paused >400ms -> seamless absolute fallback!
-      this._usingAbsoluteFallback = true;
-      this.hasOrientation = true;
-      this._gyroQuat = qRaw;
-      this._northAlignDeg = 0;
-      this._northAlignInit = true;
     } else {
       // Relative `deviceorientation`: verify yaw actually tracks real motion before switching off absolute!
       this._lastRelAt = now;
@@ -579,14 +592,18 @@ export class SensorController {
         const moved = Math.abs(((rawHeading - this._relFirstHeading + 540) % 360) - 180);
         if (moved > 2.5) {
           this._relGyroVerified = true;
-          // Lock relative North offset seamlessly to current heading so handoff has 0.0° jump!
-          const refHeading = this.headingInitialized
-            ? this.stabilizedHeading
-            : this._lastAbsHeading;
-          if (refHeading !== null) {
-            this._relNorthDeg = ((refHeading - rawHeading + 540) % 360) - 180;
-            this._northAlignDeg = this._relNorthDeg;
-            this._northAlignInit = true;
+          // ONLY lock `_relNorthDeg` if we ALREADY have a real calibrated compass reading!
+          // If compass hasn't arrived yet (late compass), keep `_relNorthDeg = null` & `_northCalibrated = false`
+          // so the very first absolute/webkit compass event locks true North accurately!
+          if (this._northCalibrated) {
+            const refHeading = this.headingInitialized
+              ? this.stabilizedHeading
+              : this._lastAbsHeading;
+            if (refHeading !== null) {
+              this._relNorthDeg = ((refHeading - rawHeading + 540) % 360) - 180;
+              this._northAlignDeg = this._relNorthDeg;
+              this._northAlignInit = true;
+            }
           }
           this._usingAbsoluteFallback = false;
         }
@@ -598,13 +615,15 @@ export class SensorController {
       }
 
       // If switching back after an absolute fallback takeover during a >400ms relative-gyro gap,
-      // re-sync `_relNorthDeg` to the current world heading so there is NEVER a heading jump!
+      // re-sync `_relNorthDeg` to the current calibrated world heading so there is NEVER a jump!
       if (this._usingAbsoluteFallback) {
-        const refHeading = this.headingInitialized
-          ? this.stabilizedHeading
-          : this._lastAbsHeading;
-        if (refHeading !== null) {
-          this._relNorthDeg = ((refHeading - rawHeading + 540) % 360) - 180;
+        if (this._northCalibrated) {
+          const refHeading = this.headingInitialized
+            ? this.stabilizedHeading
+            : this._lastAbsHeading;
+          if (refHeading !== null) {
+            this._relNorthDeg = ((refHeading - rawHeading + 540) % 360) - 180;
+          }
         }
         this._usingAbsoluteFallback = false;
       }
@@ -615,15 +634,19 @@ export class SensorController {
       if (hasWebkitCompass) {
         // iOS Safari: lock relative gyro yaw to magnetic North once (never drag camera during turns!)
         this.hasCompass = true;
-        if (this._relNorthDeg === null) {
+        if (!this._northCalibrated) {
           this._relNorthDeg = ((e.webkitCompassHeading - rawHeading + 540) % 360) - 180;
+          this._northCalibrated = true;
+          justCalibratedCompass = true;
         }
-      } else if (this._lastAbsHeading !== null && this._relNorthDeg === null) {
+      } else if (this._lastAbsHeading !== null && !this._northCalibrated) {
         this.hasCompass = true;
         this._relNorthDeg = ((this._lastAbsHeading - rawHeading + 540) % 360) - 180;
+        this._northCalibrated = true;
+        justCalibratedCompass = true;
       }
 
-      if (this._relNorthDeg !== null) {
+      if (this._northCalibrated && this._relNorthDeg !== null) {
         this._northAlignDeg = this._relNorthDeg;
         this._northAlignInit = true;
       }
@@ -638,6 +661,17 @@ export class SensorController {
     this.pitchDeg = rawPitch;
     this.stabilizedPitch = Math.max(-75, Math.min(75, aligned.pitchDeg));
     this.rollDeg = aligned.rollDeg;
+
+    // Emit ONE calibration event when true North first locks so startup trail can rotate by exact delta
+    // without snapping Bibo to wherever the user turned their camera!
+    if (justCalibratedCompass && !this._compassNotified) {
+      this._compassNotified = true;
+      const headingDeltaDeg =
+        prevHeading !== null
+          ? ((this.heading - prevHeading + 540) % 360) - 180
+          : null;
+      this._emit({ type: 'compass-lock', headingDeltaDeg });
+    }
   }
 
   /**
@@ -719,7 +753,7 @@ export class SensorController {
     this._emit();
   }
 
-  _emit() {
-    if (this.onUpdate) this.onUpdate(this);
+  _emit(meta = null) {
+    if (this.onUpdate) this.onUpdate(this, meta);
   }
 }

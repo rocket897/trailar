@@ -1033,6 +1033,34 @@ export class ARRenderer {
   }
 
   /**
+   * Rotate Bibo around the starter origin by ONLY the compass North-calibration delta
+   * (preserving Bibo's physical position relative to the player even if the user already turned!).
+   */
+  rotateTrailBuddyAroundOrigin(origin, deltaHeadingDeg, waypoints) {
+    if (!origin || !Number.isFinite(deltaHeadingDeg)) return;
+    const rad = deltaHeadingDeg * DEG2RAD;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    if (this.buddyState.pos) {
+      const enu = latLngToLocalENU(origin, this.buddyState.pos);
+      const rotE = enu.east * cos + enu.north * sin;
+      const rotN = enu.north * cos - enu.east * sin;
+      this.buddyState.pos = offsetLatLng(origin, rotE, rotN);
+      this.buddyState.yaw -= rad;
+      if (waypoints && waypoints.length > 0) {
+        const last = waypoints[waypoints.length - 1];
+        this.buddyState.trailSig = `${waypoints.length}:${last.lat.toFixed(5)},${last.lng.toFixed(5)}`;
+      }
+    }
+    if (this.camAnchorGps) {
+      const enu = latLngToLocalENU(origin, this.camAnchorGps);
+      const rotE = enu.east * cos + enu.north * sin;
+      const rotN = enu.north * cos - enu.east * sin;
+      this.camAnchorGps = offsetLatLng(origin, rotE, rotN);
+    }
+  }
+
+  /**
    * Trigger a celebratory jump/spin when the player collects an orb!
    */
   triggerBuddyCelebrate() {
