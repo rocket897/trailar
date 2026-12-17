@@ -25,6 +25,7 @@ import { ARRenderer } from './ar-renderer.js?v=70';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=22';
 import { GroundPlaneVIO } from './visual-slam.js?v=3';
 import { WeaponThrowAnimator } from './weapon-throw.js?v=1';
+import { playPosterCrumpleDrop, preloadPosterCrumple } from './poster-crumple.js?v=1';
 import { YoloObstacleDetector, YOLO_MODELS } from './yolo-detector.js?v=71';
 import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=62';
 import {
@@ -55,13 +56,14 @@ import {
   playLaserZap,
   playMascotBoop,
   playMonsterHit,
+  playPaperCrumpleDrop,
   playPetSqueak,
   playRerouteChime,
   playShieldClang,
   playVictoryFanfare,
   playWeaponThrow,
   unlockAudio,
-} from './sound.js?v=41';
+} from './sound.js?v=42';
 import {
   captureCompressedSnapshot,
   downloadSnapshot,
@@ -244,6 +246,7 @@ class TrailApp {
     this._initPcNotice();
     this._refreshMarketBadge();
     this._syncTitleScreenBibo();
+    preloadPosterCrumple();
     this._checkSharedTrailHash();
     this._startLoop();
 
@@ -270,6 +273,9 @@ class TrailApp {
       canvas: $('ar-canvas'),
       yoloCanvas: $('yolo-canvas'),
       splash: $('splash-screen'),
+      posterSheet: $('poster-sheet'),
+      posterFoldOverlay: $('poster-fold-overlay'),
+      posterCrumpleCanvas: $('poster-crumple-canvas'),
       mascotFxLayer: $('mascot-fx-layer'),
       boopCounter: $('boop-counter'),
       liveBiboPill: $('live-bibo-pill'),
@@ -441,9 +447,11 @@ class TrailApp {
     // Launch AR Game (progressive WebXR Ground-Lock on Android Chrome, else Camera + Optical Flow)
     this._bindMascotBoops();
     this.dom.btnLaunchLive.addEventListener('click', async () => {
+      if (this._launchingRun) return;
+      this._launchingRun = true;
       unlockAudio();
       const label = this.dom.btnLaunchLive.querySelector('.cta-label');
-      if (label) label.textContent = 'Starting…';
+      if (label) label.textContent = 'FINDING…';
       this.dom.btnLaunchLive.disabled = true;
 
       // Restore an unfinished trail from the last 2 hours if available; otherwise spawn a fresh one straight ahead!
@@ -467,26 +475,42 @@ class TrailApp {
         document.documentElement.classList.add('xr-active');
         document.body.classList.add('xr-active');
         this._notifiedGroundLock = false;
-        this._enterApp();
         this.sensors.startLiveSensors({ skipCamera: true });
       } else {
-        this._enterApp();
+        // Boot live camera & sensors right BEHIND the poster so the real world is already live when we crumple!
         const res = await this.sensors.startLiveSensors();
         if (res.camera) {
           this.dom.video.classList.add('active');
           this.vio.reset();
+          if (this.dom.video.readyState < 2) {
+            await new Promise((resolve) => {
+              let done = false;
+              const finish = () => {
+                if (done) return;
+                done = true;
+                resolve();
+              };
+              this.dom.video.addEventListener('loadeddata', finish, { once: true });
+              setTimeout(finish, 320);
+            });
+          }
           if (this._yoloWanted && !this.yolo.enabled && !this.yolo.loading) {
             setTimeout(() => {
               if (this.sensors.cameraActive && !this.ar.isXRActive && this._yoloWanted) {
                 this._enableYoloRadar({ silent: true });
               }
-            }, 900);
+            }, 1300);
           }
         }
       }
 
+      document.body.classList.add('bibo-ar-running');
       this._startLiveRunServices();
       this._beginRunTelemetry();
+
+      // Crumple the first-page Missing Poster into a garbage paper ball & drop it right over the live game!
+      await this._crumplePosterAndRevealGame();
+      this._launchingRun = false;
     });
 
     // Tap Duo/Squad/Solo pill: open Golden Beacon Safety/Wave Sheet when matched, else Solo Passport!
@@ -2148,6 +2172,45 @@ class TrailApp {
       quests: s.quests,
       chapter: this._activeChapterName || 'Trail Run',
     });
+  }
+
+  _revealGameHud() {
+    const popIn = (el) => {
+      if (!el) return;
+      el.classList.remove('hidden');
+      el.classList.add('hud-reveal-in');
+      // Drop the class afterwards so the forwards-fill never locks :active press transforms
+      el.addEventListener('animationend', () => el.classList.remove('hud-reveal-in'), { once: true });
+      setTimeout(() => el.classList.remove('hud-reveal-in'), 600);
+    };
+    this.dom.bottomDock.classList.remove('hidden');
+    popIn(this.dom.topHud);
+    popIn(this.dom.btnSnapPostcard);
+  }
+
+  async _crumplePosterAndRevealGame() {
+    document.body.classList.add('bibo-ar-running');
+    try {
+      playPaperCrumpleDrop();
+      await playPosterCrumpleDrop({
+        splashEl: this.dom.splash,
+        sheetEl: this.dom.posterSheet,
+        foldEl: this.dom.posterFoldOverlay,
+        canvasEl: this.dom.posterCrumpleCanvas,
+        onBallFormed: () => {
+          if (this.ar && typeof this.ar.triggerBuddyCelebrate === 'function') {
+            this.ar.triggerBuddyCelebrate();
+          }
+        },
+        onRevealHud: () => {
+          this._revealGameHud();
+        },
+      });
+    } catch {
+      // Fallback: guarantee game reveal even if anything fails
+    } finally {
+      this._enterApp();
+    }
   }
 
   _enterApp() {

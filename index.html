@@ -31,7 +31,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Space+Mono:wght@700&display=swap" rel="stylesheet" />
 
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css?v=66" />
+  <link rel="stylesheet" href="./styles.css?v=67" />
 
   <script type="importmap">
     {
@@ -293,192 +293,233 @@
         </div>
       </div>
     </div>
+
+    <!-- Full-Size Missing Poster Title Screen (mounted inside #xr-overlay so it crumples LIVE over WebXR ARCore & Camera!) -->
+    <div id="splash-screen" class="splash-screen">
+      <div id="poster-sheet" class="poster-sheet">
+        <svg class="topo-bg" viewBox="0 0 420 820" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <!-- Hand-plotted topographic contour loops -->
+          <g fill="none" stroke="#141914" stroke-opacity="0.11" stroke-width="1.3">
+            <path d="M-40 120 C 60 55, 190 45, 290 115 C 375 175, 430 140, 470 95" />
+            <path d="M-40 165 C 75 95, 210 95, 315 165 C 395 218, 445 190, 470 155" />
+            <path d="M-50 225 C 85 155, 225 160, 340 235 C 405 278, 445 255, 475 230" />
+            <path d="M-35 555 C 55 490, 175 470, 265 530 C 350 586, 415 565, 465 510" />
+            <path d="M-40 620 C 75 545, 215 540, 310 610 C 385 665, 435 645, 475 595" />
+            <path d="M-45 695 C 90 620, 235 625, 345 700 C 415 748, 455 728, 480 690" />
+            <ellipse cx="340" cy="95" rx="72" ry="44" transform="rotate(-14 340 95)" />
+            <ellipse cx="340" cy="95" rx="44" ry="25" transform="rotate(-14 340 95)" />
+            <ellipse cx="78" cy="645" rx="88" ry="52" transform="rotate(16 78 645)" />
+            <ellipse cx="78" cy="645" rx="52" ry="30" transform="rotate(16 78 645)" />
+          </g>
+
+          <!-- Winding vermilion trail across the map (animated marching dashes + moving orb runner) -->
+          <path
+            id="topo-trail-path"
+            class="topo-trail-line"
+            d="M 55 740 C 115 620, 315 605, 330 475 C 345 360, 95 365, 110 230 C 122 135, 265 130, 340 95"
+            fill="none"
+            stroke="#ff4d1a"
+            stroke-width="4.5"
+            stroke-linecap="round"
+            stroke-dasharray="10 12"
+          />
+
+          <!-- Plotted diamond orb waypoints + live summit pulse -->
+          <g stroke="#141914" stroke-width="2.5">
+            <polygon class="topo-diamond d1" points="110,217 121,230 110,243 99,230" fill="#f4b400" />
+            <polygon class="topo-diamond d2" points="330,462 341,475 330,488 319,475" fill="#f4b400" />
+            <g id="topo-summit-beacon" class="topo-summit-hotspot" role="button" aria-label="Hidden Summit Beacon">
+              <circle cx="340" cy="95" r="28" fill="transparent" stroke="none" />
+              <circle class="topo-summit-ring" cx="340" cy="95" r="14" fill="none" stroke="#ff4d1a" stroke-width="2.5" />
+              <circle cx="340" cy="95" r="9" fill="#ff4d1a" />
+              <circle cx="340" cy="95" r="3.5" fill="#f4eee2" stroke="none" />
+            </g>
+          </g>
+
+          <!-- Tiny golden Bibo-orb gliding along the dotted trail path -->
+          <g>
+            <circle r="7.5" fill="#f4b400" stroke="#141914" stroke-width="2.5" />
+            <circle r="2.5" fill="#f4eee2" />
+            <animateMotion dur="5.2s" repeatCount="indefinite" rotate="auto">
+              <mpath href="#topo-trail-path" />
+            </animateMotion>
+          </g>
+        </svg>
+
+        <!-- Playful In-Game Nano Banana Bibo Peeking from Poster Edges -->
+        <div class="mascot-stage">
+          <div class="mascot-peek peek-right" role="button" aria-label="Boop Bibo">
+            <div class="mascot-inner">
+              <canvas class="mascot-art" width="256" height="256"></canvas>
+            </div>
+          </div>
+
+          <div class="mascot-peek peek-left" role="button" aria-label="Boop Bibo">
+            <div class="mascot-inner">
+              <canvas class="mascot-art" width="256" height="256"></canvas>
+            </div>
+          </div>
+
+          <div class="mascot-peek peek-top" role="button" aria-label="Boop Bibo">
+            <div class="mascot-inner">
+              <canvas class="mascot-art" width="256" height="256"></canvas>
+            </div>
+          </div>
+
+          <!-- Secret Blue Bibo cameo summoned by Golden Beacon Overdrive! -->
+          <div id="secret-blue-peek" class="mascot-peek peek-bottom-secret hidden" role="button" aria-label="Wave at Blue Bibo">
+            <div class="mascot-inner">
+              <canvas id="secret-blue-canvas" class="mascot-art" width="256" height="256"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <div id="mascot-fx-layer" class="mascot-fx-layer" aria-hidden="true"></div>
+
+        <div class="splash-shell">
+          <div class="splash-top">
+            <span id="splash-field-tag" class="field-tag poster-missing-tag">MISSING · BIBO.RUN</span>
+            <div class="splash-top-right">
+              <span id="boop-counter" class="boop-counter hidden">BOOPS ×0</span>
+              <span id="live-bibo-pill" class="live-bibo-pill" aria-live="polite" title="Live Bibos online right now">
+                <span class="live-bibo-dot" aria-hidden="true"></span>
+                <span id="live-bibo-count">1</span>
+                <span id="live-bibo-label">BIBO LIVE</span>
+              </span>
+            </div>
+          </div>
+
+          <div class="splash-hero">
+            <h1 class="game-title">
+              <span class="title-lead">FIND MY</span>
+              <span class="title-stamp">WIFE</span>
+            </h1>
+
+            <div class="poster-portrait-stage">
+              <div class="poster-portrait-frame">
+                <img
+                  class="poster-wife-photo"
+                  src="./assets/art/bibo-wife-portrait.jpg"
+                  alt="Missing poster portrait of Bibo's Wife waving with a golden bow and red scarf"
+                  width="512"
+                  height="512"
+                />
+              </div>
+
+              <div id="hero-trail-mark" class="trail-mark poster-bibo-inset" role="button" aria-label="Tickle Bibo">
+                <span class="poster-please-bubble" aria-hidden="true">PLEASE!</span>
+                <canvas id="hero-bibo-canvas" class="hero-icon-art" width="280" height="280" aria-label="Animated Bibo"></canvas>
+              </div>
+            </div>
+
+            <div class="poster-reward-bar" aria-label="Reward 1,000,000 dollars — Help us at bibo.run">
+              <span class="reward-star" aria-hidden="true">★</span>
+              <span>REWARD: $1,000,000 · BIBO.RUN</span>
+              <span class="reward-star" aria-hidden="true">★</span>
+            </div>
+          </div>
+
+          <div class="splash-footer">
+            <button id="btn-launch-live" class="play-btn" type="button">
+              <span class="cta-label">FIND HER</span>
+              <span class="play-arrow" aria-hidden="true">→</span>
+            </button>
+
+            <nav class="splash-icon-bar" aria-label="Explore bibo.run">
+              <a class="splash-icon-btn icon-market" href="./market.html" title="Market" aria-label="Market">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6 8h12l-1 12H7L6 8Z" />
+                  <path d="M9 8V6a3 3 0 0 1 6 0v2" />
+                </svg>
+                <span>SHOP</span>
+                <span id="market-badge" class="market-badge hidden">0</span>
+              </a>
+              <a class="splash-icon-btn icon-stats" href="./stats.html" title="Stats" aria-label="Stats">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M5 19V11M12 19V5M19 19v-8" />
+                </svg>
+                <span>STATS</span>
+              </a>
+              <a class="splash-icon-btn icon-comics" href="./comics.html" title="Comics" aria-label="Comics">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 21.5v-16Z" />
+                  <path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H12v17h5.5a2.5 2.5 0 0 1 2.5 1.5v-16Z" />
+                </svg>
+                <span>COMIC</span>
+              </a>
+              <a class="splash-icon-btn icon-blog" href="./blog.html" title="Blog" aria-label="Blog">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="4" y="4" width="16" height="16" rx="2.5" />
+                  <path d="M8 9h8M8 13h8M8 17h5" />
+                </svg>
+                <span>BLOG</span>
+              </a>
+              <a class="splash-icon-btn" href="./art.html" title="Art" aria-label="Art">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="3" y="4" width="18" height="16" rx="2.5" />
+                  <circle cx="8.5" cy="9.5" r="1.6" />
+                  <path d="m21 16-5-5-7 7" />
+                </svg>
+                <span>ART</span>
+              </a>
+              <a class="splash-icon-btn" href="mailto:hello@bibo.run" title="Email hello@bibo.run" aria-label="Email hello@bibo.run">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="3" y="5" width="18" height="14" rx="2.5" />
+                  <path d="m4 7 8 6 8-6" />
+                </svg>
+                <span>MAIL</span>
+              </a>
+            </nav>
+
+            <aside id="pc-mobile-notice" class="pc-mobile-notice hidden" role="note" aria-label="Mobile availability notice">
+              <div class="pc-notice-head">
+                <span class="pc-notice-badge">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="6" y="2.5" width="12" height="19" rx="2.5" />
+                    <line x1="10.5" y1="18" x2="13.5" y2="18" />
+                  </svg>
+                  ANDROID &amp; iOS
+                </span>
+                <button id="btn-copy-mobile-link" class="pc-notice-copy" type="button">COPY LINK</button>
+              </div>
+              <p class="pc-notice-text">
+                <strong>bibo.run</strong> works on <strong>Android</strong> &amp; <strong>iOS</strong> — open it on your phone to help Bibo find his wife in AR.
+              </p>
+            </aside>
+
+            <div class="splash-bottom-meta">
+              <span id="splash-version-line" class="splash-version-line">v2.0.77</span>
+              <button id="btn-install-pwa" class="art-pack-link install-link hidden" type="button">＋ INSTALL</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Dynamic Paper Crease / Faceted Shadow Overlay (flashes across the poster as it crumples into a ball!) -->
+        <svg id="poster-fold-overlay" class="poster-fold-overlay" viewBox="0 0 400 720" preserveAspectRatio="none" aria-hidden="true">
+          <polygon points="0,0 205,155 0,275" fill="rgba(20,25,20,0.22)" />
+          <polygon points="400,0 205,155 400,255" fill="rgba(255,253,245,0.34)" />
+          <polygon points="0,275 205,155 182,395 0,490" fill="rgba(255,253,245,0.24)" />
+          <polygon points="400,255 205,155 182,395 400,470" fill="rgba(20,25,20,0.28)" />
+          <polygon points="0,490 182,395 225,565 0,720" fill="rgba(20,25,20,0.30)" />
+          <polygon points="400,470 182,395 225,565 400,720" fill="rgba(255,253,245,0.26)" />
+          <polygon points="0,720 225,565 400,720" fill="rgba(20,25,20,0.20)" />
+          <g fill="none" stroke="#141914" stroke-width="3.5" stroke-opacity="0.72" stroke-linejoin="round">
+            <polyline points="0,0 205,155 400,0" />
+            <polyline points="0,275 205,155 182,395 400,255" />
+            <polyline points="0,490 182,395 225,565 400,470" />
+            <polyline points="0,720 225,565 400,720" />
+            <line x1="205" y1="155" x2="225" y2="565" />
+            <line x1="88" y1="0" x2="182" y2="395" />
+            <line x1="322" y1="720" x2="182" y2="395" />
+          </g>
+        </svg>
+      </div>
+    </div>
+
+    <!-- Full-Screen 2D Canvas for Hand-Inked Crumpled Garbage Ball & Falling Paper Scraps -->
+    <canvas id="poster-crumple-canvas" class="poster-crumple-canvas hidden" aria-hidden="true"></canvas>
   </div><!-- /#xr-overlay -->
 
-  <!-- Sunlit Topographic Game Title Screen -->
-  <div id="splash-screen" class="splash-screen">
-    <svg class="topo-bg" viewBox="0 0 420 820" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-      <!-- Hand-plotted topographic contour loops -->
-      <g fill="none" stroke="#141914" stroke-opacity="0.11" stroke-width="1.3">
-        <path d="M-40 120 C 60 55, 190 45, 290 115 C 375 175, 430 140, 470 95" />
-        <path d="M-40 165 C 75 95, 210 95, 315 165 C 395 218, 445 190, 470 155" />
-        <path d="M-50 225 C 85 155, 225 160, 340 235 C 405 278, 445 255, 475 230" />
-        <path d="M-35 555 C 55 490, 175 470, 265 530 C 350 586, 415 565, 465 510" />
-        <path d="M-40 620 C 75 545, 215 540, 310 610 C 385 665, 435 645, 475 595" />
-        <path d="M-45 695 C 90 620, 235 625, 345 700 C 415 748, 455 728, 480 690" />
-        <ellipse cx="340" cy="95" rx="72" ry="44" transform="rotate(-14 340 95)" />
-        <ellipse cx="340" cy="95" rx="44" ry="25" transform="rotate(-14 340 95)" />
-        <ellipse cx="78" cy="645" rx="88" ry="52" transform="rotate(16 78 645)" />
-        <ellipse cx="78" cy="645" rx="52" ry="30" transform="rotate(16 78 645)" />
-      </g>
-
-      <!-- Winding vermilion trail across the map (animated marching dashes + moving orb runner) -->
-      <path
-        id="topo-trail-path"
-        class="topo-trail-line"
-        d="M 55 740 C 115 620, 315 605, 330 475 C 345 360, 95 365, 110 230 C 122 135, 265 130, 340 95"
-        fill="none"
-        stroke="#ff4d1a"
-        stroke-width="4.5"
-        stroke-linecap="round"
-        stroke-dasharray="10 12"
-      />
-
-      <!-- Plotted diamond orb waypoints + live summit pulse -->
-      <g stroke="#141914" stroke-width="2.5">
-        <polygon class="topo-diamond d1" points="110,217 121,230 110,243 99,230" fill="#f4b400" />
-        <polygon class="topo-diamond d2" points="330,462 341,475 330,488 319,475" fill="#f4b400" />
-        <g id="topo-summit-beacon" class="topo-summit-hotspot" role="button" aria-label="Hidden Summit Beacon">
-          <circle cx="340" cy="95" r="28" fill="transparent" stroke="none" />
-          <circle class="topo-summit-ring" cx="340" cy="95" r="14" fill="none" stroke="#ff4d1a" stroke-width="2.5" />
-          <circle cx="340" cy="95" r="9" fill="#ff4d1a" />
-          <circle cx="340" cy="95" r="3.5" fill="#f4eee2" stroke="none" />
-        </g>
-      </g>
-
-      <!-- Tiny golden Bibo-orb gliding along the dotted trail path -->
-      <g>
-        <circle r="7.5" fill="#f4b400" stroke="#141914" stroke-width="2.5" />
-        <circle r="2.5" fill="#f4eee2" />
-        <animateMotion dur="5.2s" repeatCount="indefinite" rotate="auto">
-          <mpath href="#topo-trail-path" />
-        </animateMotion>
-      </g>
-    </svg>
-
-    <!-- Playful In-Game Nano Banana Bibo Peeking from Screen Edges (matches your equipped Bibo & tappable for Easter eggs!) -->
-    <div class="mascot-stage">
-      <div class="mascot-peek peek-right" role="button" aria-label="Boop Bibo">
-        <div class="mascot-inner">
-          <canvas class="mascot-art" width="256" height="256"></canvas>
-        </div>
-      </div>
-
-      <div class="mascot-peek peek-left" role="button" aria-label="Boop Bibo">
-        <div class="mascot-inner">
-          <canvas class="mascot-art" width="256" height="256"></canvas>
-        </div>
-      </div>
-
-      <div class="mascot-peek peek-top" role="button" aria-label="Boop Bibo">
-        <div class="mascot-inner">
-          <canvas class="mascot-art" width="256" height="256"></canvas>
-        </div>
-      </div>
-
-      <!-- Secret Blue Bibo cameo summoned by Golden Beacon Overdrive! -->
-      <div id="secret-blue-peek" class="mascot-peek peek-bottom-secret hidden" role="button" aria-label="Wave at Blue Bibo">
-        <div class="mascot-inner">
-          <canvas id="secret-blue-canvas" class="mascot-art" width="256" height="256"></canvas>
-        </div>
-      </div>
-    </div>
-
-    <div id="mascot-fx-layer" class="mascot-fx-layer" aria-hidden="true"></div>
-
-    <div class="splash-shell">
-      <div class="splash-top">
-        <span id="splash-field-tag" class="field-tag">BIBO.RUN</span>
-        <div class="splash-top-right">
-          <span id="boop-counter" class="boop-counter hidden">BOOPS ×0</span>
-          <span id="live-bibo-pill" class="live-bibo-pill" aria-live="polite" title="Live Bibos online right now">
-            <span class="live-bibo-dot" aria-hidden="true"></span>
-            <span id="live-bibo-count">1</span>
-            <span id="live-bibo-label">BIBO LIVE</span>
-          </span>
-        </div>
-      </div>
-
-      <div class="splash-hero">
-        <div id="hero-trail-mark" class="trail-mark" role="button" aria-label="Tickle Bibo">
-          <canvas id="hero-bibo-canvas" class="hero-icon-art" width="280" height="280" aria-label="Animated Bibo"></canvas>
-        </div>
-
-        <h1 class="game-title">
-          <span class="title-lead">FIND MY</span>
-          <span class="title-stamp">WIFE</span>
-        </h1>
-        <p class="splash-tagline">
-          Help Bibo walk the AR trail &amp; bring her home.
-        </p>
-      </div>
-
-      <div class="splash-footer">
-        <button id="btn-launch-live" class="play-btn" type="button">
-          <span class="cta-label">FIND HER</span>
-          <span class="play-arrow" aria-hidden="true">→</span>
-        </button>
-
-        <nav class="splash-icon-bar" aria-label="Explore bibo.run">
-          <a class="splash-icon-btn icon-market" href="./market.html" title="Market" aria-label="Market">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M6 8h12l-1 12H7L6 8Z" />
-              <path d="M9 8V6a3 3 0 0 1 6 0v2" />
-            </svg>
-            <span>SHOP</span>
-            <span id="market-badge" class="market-badge hidden">0</span>
-          </a>
-          <a class="splash-icon-btn icon-stats" href="./stats.html" title="Stats" aria-label="Stats">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M5 19V11M12 19V5M19 19v-8" />
-            </svg>
-            <span>STATS</span>
-          </a>
-          <a class="splash-icon-btn icon-comics" href="./comics.html" title="Comics" aria-label="Comics">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 21.5v-16Z" />
-              <path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H12v17h5.5a2.5 2.5 0 0 1 2.5 1.5v-16Z" />
-            </svg>
-            <span>COMIC</span>
-          </a>
-          <a class="splash-icon-btn icon-blog" href="./blog.html" title="Blog" aria-label="Blog">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="4" y="4" width="16" height="16" rx="2.5" />
-              <path d="M8 9h8M8 13h8M8 17h5" />
-            </svg>
-            <span>BLOG</span>
-          </a>
-          <a class="splash-icon-btn" href="./art.html" title="Art" aria-label="Art">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="3" y="4" width="18" height="16" rx="2.5" />
-              <circle cx="8.5" cy="9.5" r="1.6" />
-              <path d="m21 16-5-5-7 7" />
-            </svg>
-            <span>ART</span>
-          </a>
-          <a class="splash-icon-btn" href="mailto:hello@bibo.run" title="Email hello@bibo.run" aria-label="Email hello@bibo.run">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="3" y="5" width="18" height="14" rx="2.5" />
-              <path d="m4 7 8 6 8-6" />
-            </svg>
-            <span>MAIL</span>
-          </a>
-        </nav>
-
-        <aside id="pc-mobile-notice" class="pc-mobile-notice hidden" role="note" aria-label="Mobile availability notice">
-          <div class="pc-notice-head">
-            <span class="pc-notice-badge">
-              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="6" y="2.5" width="12" height="19" rx="2.5" />
-                <line x1="10.5" y1="18" x2="13.5" y2="18" />
-              </svg>
-              ANDROID &amp; iOS
-            </span>
-            <button id="btn-copy-mobile-link" class="pc-notice-copy" type="button">COPY LINK</button>
-          </div>
-          <p class="pc-notice-text">
-            <strong>bibo.run</strong> works on <strong>Android</strong> &amp; <strong>iOS</strong> — open it on your phone to help Bibo find his wife in AR.
-          </p>
-        </aside>
-
-        <div class="splash-bottom-meta">
-          <span id="splash-version-line" class="splash-version-line">v2.0.76</span>
-          <button id="btn-install-pwa" class="art-pack-link install-link hidden" type="button">＋ INSTALL</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <script type="module" src="./js/app.js?v=89"></script>
+  <script type="module" src="./js/app.js?v=90"></script>
 </body>
 </html>

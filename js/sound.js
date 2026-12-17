@@ -367,3 +367,103 @@ export function playBossDefeat() {
   });
   vibrate([60, 40, 60, 40, 140]);
 }
+
+/**
+ * Tactile 3-stage paper crumple + tight wad crunch + gravity drop swoosh SFX!
+ * Syncs with playPosterCrumpleDrop() when the user taps FIND HER on the Missing Poster.
+ */
+export function playPaperCrumpleDrop() {
+  const ctx = ensureContext();
+  if (!ctx) {
+    vibrate([18, 24, 28, 22, 42]);
+    return;
+  }
+  const now = ctx.currentTime;
+
+  // Helper: procedural crisp crinkling paper burst (high-frequency micro-crackles!)
+  const scheduleCrinkle = (offsetSec, durSec, centerFreq, peakGain) => {
+    const start = now + offsetSec;
+    const len = Math.max(64, Math.floor(ctx.sampleRate * durSec));
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const ch = buf.getChannelData(0);
+    // Modulate white noise with irregular jagged crease spikes so it sounds unmistakably like paper!
+    let spike = 0;
+    for (let i = 0; i < len; i++) {
+      if (Math.random() < 0.018) spike = 0.65 + Math.random() * 0.65;
+      else spike *= 0.94;
+      const env = Math.sin((i / len) * Math.PI);
+      ch[i] = (Math.random() * 2 - 1) * (0.28 + spike) * env;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(1100, start);
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 1.4;
+    bp.frequency.setValueAtTime(centerFreq, start);
+    bp.frequency.exponentialRampToValueAtTime(centerFreq * 1.45, start + durSec * 0.65);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.exponentialRampToValueAtTime(peakGain, start + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + durSec);
+
+    src.connect(hp);
+    hp.connect(bp);
+    bp.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(start);
+  };
+
+  // Stage 1: Initial poster fold & grab crinkle
+  scheduleCrinkle(0.0, 0.23, 2100, 0.24);
+  // Stage 2A: Crunch #1 into wad
+  scheduleCrinkle(0.24, 0.16, 2600, 0.28);
+  // Stage 2B: Crunch #2 tight garbage ball squeeze
+  scheduleCrinkle(0.39, 0.15, 3100, 0.3);
+
+  // Stage 3: Falling whoosh as the paper ball drops off-screen
+  const dropStart = now + 0.55;
+  const dropLen = Math.floor(ctx.sampleRate * 0.26);
+  const dropBuf = ctx.createBuffer(1, dropLen, ctx.sampleRate);
+  const dch = dropBuf.getChannelData(0);
+  for (let i = 0; i < dropLen; i++) {
+    dch[i] = (Math.random() * 2 - 1) * (1 - i / dropLen);
+  }
+  const dSrc = ctx.createBufferSource();
+  dSrc.buffer = dropBuf;
+  const dFilt = ctx.createBiquadFilter();
+  dFilt.type = 'bandpass';
+  dFilt.Q.value = 1.8;
+  dFilt.frequency.setValueAtTime(1350, dropStart);
+  dFilt.frequency.exponentialRampToValueAtTime(240, dropStart + 0.25);
+  const dGain = ctx.createGain();
+  dGain.gain.setValueAtTime(0.001, dropStart);
+  dGain.gain.exponentialRampToValueAtTime(0.15, dropStart + 0.04);
+  dGain.gain.exponentialRampToValueAtTime(0.0001, dropStart + 0.26);
+  dSrc.connect(dFilt);
+  dFilt.connect(dGain);
+  dGain.connect(ctx.destination);
+  dSrc.start(dropStart);
+
+  // Playful soft paper-ball landing thump/pop as Bibo is revealed!
+  const thumpAt = now + 0.84;
+  const osc = ctx.createOscillator();
+  const oGain = ctx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(195, thumpAt);
+  osc.frequency.exponentialRampToValueAtTime(72, thumpAt + 0.12);
+  oGain.gain.setValueAtTime(0.001, thumpAt);
+  oGain.gain.exponentialRampToValueAtTime(0.16, thumpAt + 0.014);
+  oGain.gain.exponentialRampToValueAtTime(0.0001, thumpAt + 0.14);
+  osc.connect(oGain);
+  oGain.connect(ctx.destination);
+  osc.start(thumpAt);
+  osc.stop(thumpAt + 0.15);
+
+  vibrate([18, 22, 26, 20, 40, 140, 16]);
+}
