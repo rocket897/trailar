@@ -2,7 +2,7 @@
 // Offloads model download, preprocessing, ONNX Runtime Web (WebGPU / SIMD WASM), NMS, and
 // 3-lane clearance completely into `js/yolo-worker.js` so the main AR thread stays at 60 FPS.
 
-const WORKER_URL = new URL('./yolo-worker.js?v=63', import.meta.url);
+const WORKER_URL = new URL('./yolo-worker.js?v=64', import.meta.url);
 
 // Standard 80 COCO class names used by YOLOv8n
 export const COCO_CLASSES = [
@@ -40,9 +40,11 @@ export class YoloObstacleDetector {
     this.enabled = false;
     this.runningInference = false;
     this.backend = 'wasm';
-    this.inputSize = 320;
+    this.inputSize = 640;
     this._workerSupportsOffscreen = true;
-    this._bitmapResizeSupported = true;
+    this._consecutiveErrors = 0;
+    this.onResult = null;
+    this.onError = null;
 
     // Adaptive pacing: fast WebGPU runs ~5-6 FPS; slower WASM phones automatically back off
     this.minIntervalMs = 160;
@@ -110,7 +112,6 @@ export class YoloObstacleDetector {
       this._spawnWorker();
       this.worker.postMessage({
         type: 'init',
-        preferredInputSize: 320,
       });
       return await this._pendingInit.promise;
     } finally {
@@ -153,6 +154,7 @@ export class YoloObstacleDetector {
 
       if (msg.type === 'result') {
         this.runningInference = false;
+        this._consecutiveErrors = 0;
         this.lastLatencyMs = msg.latencyMs || 0;
         this.backend = msg.backend || this.backend;
         this.lastResultAt = performance.now();
@@ -169,6 +171,13 @@ export class YoloObstacleDetector {
         this.detections = Array.isArray(msg.detections) ? msg.detections : [];
         this.guidance = msg.guidance || createClearGuidance();
         this._syncDisplayBoxes(this.detections);
+        if (typeof this.onResult === 'function') {
+          this.onResult({
+            count: this.detections.length,
+            latencyMs: this.lastLatencyMs,
+            backend: this.backend,
+          });
+        }
         return;
       }
 
@@ -181,7 +190,12 @@ export class YoloObstacleDetector {
           }
         } else {
           this.runningInference = false;
+          this._consecutiveErrors += 1;
           console.warn('[YOLO] Worker inference error:', msg.message);
+          if (this._consecutiveErrors >= 3 && typeof this.onError === 'function') {
+            this.onError(msg.message || 'YOLO inference error');
+            this._consecutiveErrors = 0;
+          }
         }
       }
     };
@@ -283,27 +297,10 @@ export class YoloObstacleDetector {
     const screenH = window.innerHeight;
     const S = this.inputSize;
 
-    // Fast path: async createImageBitmap + zero-copy transfer into Worker OffscreenCanvas
+    // Fast path: plain async createImageBitmap + zero-copy transfer into Worker OffscreenCanvas
+    // (Avoids resizeWidth/resizeHeight options which can mis-orient portrait Android camera frames)
     if (this._workerSupportsOffscreen && typeof createImageBitmap === 'function') {
-      const scale = Math.min(S / vw, S / vh);
-      const drawW = Math.max(1, Math.round(vw * scale));
-      const drawH = Math.max(1, Math.round(vh * scale));
-
-      let bitmap = null;
-      if (this._bitmapResizeSupported) {
-        try {
-          bitmap = await createImageBitmap(videoEl, {
-            resizeWidth: drawW,
-            resizeHeight: drawH,
-            resizeQuality: 'low',
-          });
-        } catch {
-          this._bitmapResizeSupported = false;
-        }
-      }
-      if (!bitmap) {
-        bitmap = await createImageBitmap(videoEl);
-      }
+      const bitmap = await createImageBitmap(videoEl);
 
       if (!this.worker || !this.enabled) {
         bitmap.close();
@@ -319,7 +316,6 @@ export class YoloObstacleDetector {
           videoHeight: vh,
           screenW,
           screenH,
-          scale,
         },
         [bitmap]
       );

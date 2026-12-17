@@ -42,7 +42,7 @@ let session = null;
 let modelBytesCache = null;
 let inputName = 'images';
 let outputName = 'output0';
-let inputSize = 320;
+let inputSize = 640;
 let activeBackend = 'wasm';
 let ortLoaded = false;
 
@@ -121,7 +121,7 @@ async function fetchModelWithProgress(modelUrls) {
           self.postMessage({ type: 'progress', message: 'Loading cached YOLOv8n…', pct: 95 });
           const buf = await cachedRes.arrayBuffer();
           if (buf.byteLength > 1000000) {
-            return new Uint8Array(buf);
+            return { bytes: new Uint8Array(buf), url: resolvedUrl };
           }
         }
       }
@@ -181,7 +181,7 @@ async function fetchModelWithProgress(modelUrls) {
         }
       }
 
-      return merged;
+      return { bytes: merged, url: resolvedUrl };
     } catch (err) {
       lastError = err;
     }
@@ -214,45 +214,104 @@ async function createSession(bytes, preferWebGPU = true) {
   return s;
 }
 
-function resolveModelInputSize(sess, preferredSize) {
-  try {
-    const meta = sess.inputMetadata && sess.inputMetadata[0];
-    const shape = meta && meta.shape;
-    if (Array.isArray(shape) && shape.length >= 4) {
-      const h = shape[2];
-      // Static model dimension (e.g. 640 or 320): must match exact exported shape
-      if (typeof h === 'number' && Number.isFinite(h) && h >= 160) {
-        return h;
-      }
+function parseExpectedSizeFromError(err) {
+  const msg = String((err && err.message) || err || '');
+  // ORT format: "Got invalid dimensions for input: images ... index: 2 Got: 320 Expected: 640"
+  const m = msg.match(/Expected:\s*(\d+)/i);
+  if (m) {
+    const val = parseInt(m[1], 10);
+    if (Number.isFinite(val) && val >= 160 && val <= 1280) {
+      return val;
     }
-  } catch {
-    // Dynamic or hidden metadata
   }
-  // Dynamic-axis model: prefer fast 320x320 on mobile!
-  return preferredSize || 320;
+  return null;
 }
 
-async function initModel({ modelUrls, preferredInputSize = 320 } = {}) {
+/**
+ * Run a 1-time dummy warm-up pass during init so we:
+ *  1) Confirm the exact input resolution the ONNX graph expects (e.g. 640 vs 320),
+ *  2) Immediately fall back from WebGPU to SIMD WASM if the device GPU fails on run(),
+ *  3) Warm up shaders / WASM JIT before the first live camera frame arrives.
+ */
+async function warmupAndVerifyInputSize(initialSize) {
+  const candidates = initialSize === 320 ? [320, 640] : [640, 320];
+  let triedSizes = new Set();
+  let queue = [...candidates];
+  let lastErr = null;
+
+  while (queue.length > 0) {
+    const size = queue.shift();
+    if (triedSizes.has(size)) continue;
+    triedSizes.add(size);
+
+    ensureBuffers(size);
+    inputBuffer.fill(0);
+    const tensor = new ort.Tensor('float32', inputBuffer, [1, 3, size, size]);
+
+    try {
+      const outputs = await session.run({ [inputName]: tensor });
+      const outTensor = outputs[outputName];
+      if (!outTensor) {
+        const firstKey = Object.keys(outputs)[0];
+        if (firstKey) outputName = firstKey;
+      }
+      const verifiedOut = outputs[outputName];
+      if (verifiedOut) {
+        if (typeof verifiedOut.getData === 'function') {
+          await verifiedOut.getData();
+        }
+        if (typeof verifiedOut.dispose === 'function') {
+          verifiedOut.dispose();
+        }
+      }
+      return size;
+    } catch (err) {
+      lastErr = err;
+      const expected = parseExpectedSizeFromError(err);
+      if (expected && !triedSizes.has(expected)) {
+        queue.unshift(expected);
+        continue;
+      }
+      // If WebGPU failed for a non-shape reason (driver/shader error), retry on SIMD WASM
+      if (!expected && activeBackend === 'webgpu' && modelBytesCache) {
+        try {
+          await session.release?.();
+        } catch {
+          // ignore
+        }
+        session = await createSession(modelBytesCache, false);
+        triedSizes = new Set();
+        queue = [size, ...candidates];
+        continue;
+      }
+    }
+  }
+
+  throw lastErr || new Error('YOLO warm-up verification failed');
+}
+
+async function initModel({ modelUrls } = {}) {
   supportsOffscreen2d = checkOffscreenSupport();
   self.postMessage({ type: 'progress', message: 'Starting YOLO worker…', pct: 2 });
   loadOrtRuntime();
 
   self.postMessage({ type: 'progress', message: 'Fetching YOLOv8n…', pct: 5 });
-  modelBytesCache = await fetchModelWithProgress(modelUrls || DEFAULT_MODEL_URLS);
+  const fetched = await fetchModelWithProgress(modelUrls || DEFAULT_MODEL_URLS);
+  modelBytesCache = fetched.bytes;
 
-  self.postMessage({ type: 'progress', message: 'Compiling YOLOv8n…', pct: 98 });
+  self.postMessage({ type: 'progress', message: 'Compiling YOLOv8n…', pct: 97 });
   session = await createSession(modelBytesCache, true);
 
   inputName = (session.inputNames && session.inputNames[0]) || 'images';
   outputName = (session.outputNames && session.outputNames[0]) || 'output0';
 
-  const resolvedSize = resolveModelInputSize(session, preferredInputSize);
-  ensureBuffers(resolvedSize);
+  const initialGuess = /320/.test(fetched.url) ? 320 : 640;
+  self.postMessage({ type: 'progress', message: 'Warming up YOLOv8n…', pct: 99 });
+  const verifiedSize = await warmupAndVerifyInputSize(initialGuess);
+  ensureBuffers(verifiedSize);
 
-  // Release raw bytes once WASM fallback isn't needed; keep if on WebGPU in case first run falls back
-  if (activeBackend === 'wasm') {
-    modelBytesCache = null;
-  }
+  // Release raw ONNX bytes after confirmed working backend
+  modelBytesCache = null;
 
   self.postMessage({
     type: 'ready',
@@ -272,16 +331,17 @@ function rgbaToChwFloat32(rgba, size, dst) {
   }
 }
 
-function parseYoloOutput(outTensor, padX, padY, scale, vw, vh) {
-  const data = outTensor.data;
-  const dims = outTensor.dims;
-  const confThresh = 0.38;
+function parseYoloOutput(data, dims, padX, padY, scale, vw, vh) {
+  const confThresh = 0.28;
   const boxes = [];
 
+  if (!data || !dims || dims.length < 2) return boxes;
+
   const transposed = dims.length === 3 && dims[1] <= 128 && dims[2] > dims[1];
-  const numAttrs = transposed ? dims[1] : dims[2];
-  const numAnchors = transposed ? dims[2] : dims[1];
+  const numAttrs = dims.length === 3 ? (transposed ? dims[1] : dims[2]) : dims[1];
+  const numAnchors = dims.length === 3 ? (transposed ? dims[2] : dims[1]) : dims[0];
   const numClasses = numAttrs - 4;
+  if (numClasses <= 0 || numAnchors <= 0) return boxes;
 
   for (let i = 0; i < numAnchors; i++) {
     let bestScore = 0;
@@ -470,8 +530,14 @@ async function runInferenceOnInput({
 
   try {
     if (bitmap) {
-      const drawW = Math.round(videoWidth * scale);
-      const drawH = Math.round(videoHeight * scale);
+      // Use actual bitmap dimensions (matches video frame orientation reliably on Android/iOS)
+      const bw = bitmap.width || videoWidth;
+      const bh = bitmap.height || videoHeight;
+      videoWidth = bw;
+      videoHeight = bh;
+      scale = Math.min(S / bw, S / bh);
+      const drawW = Math.round(bw * scale);
+      const drawH = Math.round(bh * scale);
       padX = Math.floor((S - drawW) / 2);
       padY = Math.floor((S - drawH) / 2);
 
@@ -491,37 +557,15 @@ async function runInferenceOnInput({
     }
 
     const tensor = new ort.Tensor('float32', inputBuffer, [1, 3, S, S]);
-    let outputs;
-    try {
-      outputs = await session.run({ [inputName]: tensor });
-    } catch (runErr) {
-      // Auto-recover from mobile WebGPU shader/adapter quirks by falling back to SIMD WASM
-      if (activeBackend === 'webgpu' && modelBytesCache) {
-        try {
-          await session.release?.();
-        } catch {
-          // ignore
-        }
-        session = await createSession(modelBytesCache, false);
-        modelBytesCache = null;
-        outputs = await session.run({ [inputName]: tensor });
-      } else {
-        throw runErr;
-      }
-    }
-
-    // Free raw weights after first confirmed WebGPU inference
-    if (activeBackend === 'webgpu' && modelBytesCache) {
-      modelBytesCache = null;
-    }
-
+    const outputs = await session.run({ [inputName]: tensor });
     const outTensor = outputs[outputName];
-    const rawBoxes = parseYoloOutput(outTensor, padX, padY, scale, videoWidth, videoHeight);
+    const outData =
+      typeof outTensor.getData === 'function' ? await outTensor.getData() : outTensor.data;
+    const outDims = outTensor.dims;
+
+    const rawBoxes = parseYoloOutput(outData, outDims, padX, padY, scale, videoWidth, videoHeight);
     if (outTensor && typeof outTensor.dispose === 'function') {
       outTensor.dispose();
-    }
-    if (tensor && typeof tensor.dispose === 'function') {
-      tensor.dispose();
     }
 
     const kept = nms(rawBoxes, 0.45);

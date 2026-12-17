@@ -23,7 +23,7 @@ import {
 import { SensorController } from './sensors.js?v=61';
 import { ARRenderer } from './ar-renderer.js?v=58';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
-import { YoloObstacleDetector } from './yolo-detector.js?v=63';
+import { YoloObstacleDetector } from './yolo-detector.js?v=64';
 import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=62';
 import {
   drawHandshakeQrCanvas,
@@ -102,6 +102,14 @@ class TrailApp {
     };
     this.opticalFlow = new OpticalFlowStabilizer(64, 48);
     this.yolo = new YoloObstacleDetector(this.dom.yoloCanvas);
+    this.yolo.onResult = ({ count }) => {
+      if (!this.yolo.enabled) return;
+      this._setYoloButtonState('active', count > 0 ? `YOLO · ${count}` : 'YOLO ON');
+    };
+    this.yolo.onError = (message) => {
+      if (!this.yolo.enabled) return;
+      this.showToast(`YOLO error: ${String(message).slice(0, 72)}`);
+    };
     this._yoloWanted = false;
     try {
       this._yoloWanted = localStorage.getItem(YOLO_PREF_STORAGE_KEY) === '1';
