@@ -20,7 +20,7 @@ import {
   searchPlace,
   SOLO_CHAPTERS,
 } from './geo.js?v=57';
-import { SensorController } from './sensors.js?v=63';
+import { SensorController } from './sensors.js?v=64';
 import { ARRenderer } from './ar-renderer.js?v=61';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=20';
 import { YoloObstacleDetector, YOLO_MODELS } from './yolo-detector.js?v=71';
@@ -797,7 +797,10 @@ class TrailApp {
       lastX = e.clientX;
       lastY = e.clientY;
       movedDist += Math.hypot(dx, dy);
-      this.sensors.adjustHeadingByDrag(-dx * 0.35, dy * 0.2);
+      // Only allow drag-to-look on desktop/simulator without real device sensors (never spin the real AR trail!)
+      if (this.sensors.mode === 'sim' || (!this.sensors.hasOrientation && !this.ar.isXRActive)) {
+        this.sensors.adjustHeadingByDrag(-dx * 0.35, dy * 0.2);
+      }
     });
     window.addEventListener('pointerup', (e) => {
       if (!dragging) return;

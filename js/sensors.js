@@ -598,16 +598,12 @@ export class SensorController {
     if (this.mode === 'sim') {
       this.simHeading = ((this.simHeading + deltaDegX) % 360 + 360) % 360;
       this.simPitch = Math.max(-45, Math.min(35, this.simPitch + deltaDegY));
-    } else {
-      // In live mode without hardware orientation (e.g. desktop browser), allow manual heading/pitch nudge
-      if (!this.hasOrientation) {
-        this.smoothHeading = ((this.smoothHeading + deltaDegX) % 360 + 360) % 360;
-        this.stabilizedHeading = this.smoothHeading;
-        this.pitchDeg = Math.max(-45, Math.min(35, this.pitchDeg + deltaDegY));
-        this.stabilizedPitch = this.pitchDeg;
-      } else {
-        this.compassOffset = ((this.compassOffset + deltaDegX) % 360 + 360) % 360;
-      }
+    } else if (!this.hasOrientation) {
+      // Desktop fallback only when hardware orientation is unavailable
+      this.smoothHeading = ((this.smoothHeading + deltaDegX) % 360 + 360) % 360;
+      this.stabilizedHeading = this.smoothHeading;
+      this.pitchDeg = Math.max(-45, Math.min(35, this.pitchDeg + deltaDegY));
+      this.stabilizedPitch = this.pitchDeg;
     }
   }
 
