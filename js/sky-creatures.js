@@ -680,7 +680,7 @@ function buildHandInkedMonsterFrames(id) {
  */
 export async function loadSkyCreatureSprites() {
   const pestUrl = new URL('../assets/art/bibo-sky-pests.jpg?v=1', import.meta.url).href;
-  const bossUrl = new URL('../assets/art/bibo-boss-monsters.jpg?v=1', import.meta.url).href;
+  const bossUrl = new URL('../assets/art/bibo-boss-monsters.jpg?v=2', import.meta.url).href;
 
   const [pestImg, bossImg] = await Promise.all([
     loadImage(pestUrl).catch(() => null),
