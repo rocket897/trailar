@@ -297,6 +297,7 @@ export class ARRenderer {
       this.xrGroundLocked = false;
       this.xrGroundY = -EYE_HEIGHT;
       this.xrNorthOffsetRad = null;
+      this._xrNorthLockedWithCompass = false;
       this.xrAnchorPos = null;
       this.xrAnchorGps = null;
       this.xrLastEffectiveHeading = null;
@@ -384,6 +385,7 @@ export class ARRenderer {
     }
     this.xrGroundLocked = false;
     this.xrNorthOffsetRad = null;
+    this._xrNorthLockedWithCompass = false;
     this.xrAnchorPos = null;
     this.xrAnchorGps = null;
     this.xrLastEffectiveHeading = null;
@@ -2572,6 +2574,7 @@ export class ARRenderer {
   render({
     playerPos,
     headingDeg,
+    hasCompass = false,
     pitchDeg,
     rollDeg = 0,
     cameraQuat = null,
@@ -2617,16 +2620,15 @@ export class ARRenderer {
       }
       const xrYawRad = Math.atan2(xrFwd.x, -xrFwd.z);
 
-      // Align ENU North to XR world once, then gently correct magnetic drift
+      // Lock ENU North to ARCore 6DoF world ONCE (never continuously rotate worldGroup from noisy compass!)
       const targetNorthOffset = headingDeg * DEG2RAD - xrYawRad;
       if (this.xrNorthOffsetRad === null) {
         this.xrNorthOffsetRad = targetNorthOffset;
-      } else {
-        const diff = Math.atan2(
-          Math.sin(targetNorthOffset - this.xrNorthOffsetRad),
-          Math.cos(targetNorthOffset - this.xrNorthOffsetRad)
-        );
-        this.xrNorthOffsetRad += diff * 0.008;
+        this._xrNorthLockedWithCompass = Boolean(hasCompass);
+      } else if (!this._xrNorthLockedWithCompass && hasCompass) {
+        // Snap once when real compass finishes booting after frame 0, then stay 100% ARCore-locked!
+        this.xrNorthOffsetRad = targetNorthOffset;
+        this._xrNorthLockedWithCompass = true;
       }
 
       effectiveHeadingDeg = (((xrYawRad + this.xrNorthOffsetRad) / DEG2RAD) % 360 + 360) % 360;
@@ -2800,10 +2802,12 @@ export class ARRenderer {
       // Extract surface normal (Y-axis column of hit transform)
       this._xrTmpHitUp.setFromMatrixColumn(this._xrTmpHitMat, 1).normalize();
 
-      // Accept horizontal ground-like planes below eye level
+      // Accept horizontal ground-like planes below eye level; freeze once locked so tables/chairs don't shift floor!
       if (this._xrTmpHitUp.y > 0.78 && this._xrTmpHitPos.y < xrCamPos.y - 0.5) {
-        const smooth = this.xrGroundLocked ? 0.1 : 0.45;
-        this.xrGroundY += (this._xrTmpHitPos.y - this.xrGroundY) * smooth;
+        if (!this.xrGroundLocked || this._xrGroundLockTimer < 1.2) {
+          const smooth = this.xrGroundLocked ? 0.15 : 0.55;
+          this.xrGroundY += (this._xrTmpHitPos.y - this.xrGroundY) * smooth;
+        }
         this.xrGroundLocked = true;
         this._xrGroundLockTimer = Math.min(3, this._xrGroundLockTimer + dt);
         foundGround = true;

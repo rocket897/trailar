@@ -20,8 +20,8 @@ import {
   searchPlace,
   SOLO_CHAPTERS,
 } from './geo.js?v=57';
-import { SensorController } from './sensors.js?v=62';
-import { ARRenderer } from './ar-renderer.js?v=60';
+import { SensorController } from './sensors.js?v=63';
+import { ARRenderer } from './ar-renderer.js?v=61';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=20';
 import { YoloObstacleDetector, YOLO_MODELS } from './yolo-detector.js?v=71';
 import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=62';
@@ -2869,6 +2869,7 @@ class TrailApp {
       this.ar.render({
         playerPos: this.sensors.position,
         headingDeg: this.sensors.heading,
+        hasCompass: this.sensors.hasCompass,
         pitchDeg: this.sensors.pitch,
         rollDeg: this.sensors.roll,
         cameraQuat: this.sensors.cameraQuaternion,

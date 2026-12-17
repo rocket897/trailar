@@ -121,7 +121,7 @@ export class SensorController {
     this.hasOrientation = false;
     this.compassOffset = 0; // Manual calibration offset in degrees
     this._gyroQuat = null;
-    this._seenRelativeGyro = false;
+    this._seenAbsoluteOrientation = false;
     this._northAlignDeg = 0;
     this._northAlignInit = false;
 
@@ -510,67 +510,41 @@ export class SensorController {
 
     if (!hasAngles) return;
 
+    const isAbsoluteEvent = e.type === 'deviceorientationabsolute' || e.absolute === true;
+    if (isAbsoluteEvent) {
+      this._seenAbsoluteOrientation = true;
+    } else if (this._seenAbsoluteOrientation) {
+      // On Android Chrome, `deviceorientationabsolute` is Android's hardware-fused TYPE_ROTATION_VECTOR.
+      // Ignore duplicate relative `deviceorientation` events so they never conflict or lag behind!
+      return;
+    }
+
     const screenAngle =
       (window.screen && window.screen.orientation && window.screen.orientation.angle) ||
       window.orientation ||
       0;
 
     const qRaw = deviceOrientationToCameraQuat(e.alpha, e.beta, e.gamma, screenAngle);
-    const { headingDeg: rawHeading, pitchDeg: rawPitch, rollDeg: rawRoll } =
-      extractCameraAnglesFromQuat(qRaw);
+    const { headingDeg: rawHeading, pitchDeg: rawPitch } = extractCameraAnglesFromQuat(qRaw);
 
-    const isAbsoluteEvent = e.type === 'deviceorientationabsolute' || e.absolute === true;
+    // Apply hardware-fused 3D quaternion directly (zero artificial lag!)
+    this.hasOrientation = true;
+    this._gyroQuat = qRaw;
+
     const hasWebkitCompass =
       typeof e.webkitCompassHeading === 'number' && !Number.isNaN(e.webkitCompassHeading);
 
-    // Prefer fast, zero-magnetometer-jitter relative gyro (`deviceorientation`) for 60Hz camera lock,
-    // while using `deviceorientationabsolute` or `webkitCompassHeading` solely for gentle North alignment!
-    if (!isAbsoluteEvent) {
-      this._seenRelativeGyro = true;
-    }
-
-    if (isAbsoluteEvent && this._seenRelativeGyro) {
-      // Absolute magnetometer event while relative gyro is active -> gently align North offset only!
-      this.hasCompass = true;
-      if (this._gyroQuat) {
-        const gyroAngles = extractCameraAnglesFromQuat(this._gyroQuat);
-        const desiredOffset = ((rawHeading - gyroAngles.headingDeg + 540) % 360) - 180;
-        if (!this._northAlignInit) {
-          this._northAlignDeg = desiredOffset;
-          this._northAlignInit = true;
-        } else {
-          let diff = ((desiredOffset - this._northAlignDeg + 540) % 360) - 180;
-          // Very gentle drift pull so indoor magnetic spikes never jerk Bibo!
-          this._northAlignDeg = ((this._northAlignDeg + diff * 0.035 + 540) % 360) - 180;
-        }
-      }
-      return;
-    }
-
-    // Drive primary 3D camera quaternion with near-zero-lag slerp (0.72 kills micro-jitter with <1 frame lag)
-    this.hasOrientation = true;
-    if (!this._gyroQuat) {
-      this._gyroQuat = qRaw;
-    } else {
-      this._gyroQuat = qSlerp(this._gyroQuat, qRaw, 0.72);
-    }
-
-    // iOS Safari: align relative gyro yaw gently to webkitCompassHeading
-    if (hasWebkitCompass) {
-      this.hasCompass = true;
-      const gyroAngles = extractCameraAnglesFromQuat(this._gyroQuat);
-      const desiredOffset = ((e.webkitCompassHeading - gyroAngles.headingDeg + 540) % 360) - 180;
-      if (!this._northAlignInit) {
-        this._northAlignDeg = desiredOffset;
-        this._northAlignInit = true;
-      } else {
-        let diff = ((desiredOffset - this._northAlignDeg + 540) % 360) - 180;
-        this._northAlignDeg = ((this._northAlignDeg + diff * 0.04 + 540) % 360) - 180;
-      }
-    } else if (isAbsoluteEvent) {
+    if (isAbsoluteEvent) {
       this.hasCompass = true;
       this._northAlignDeg = 0;
       this._northAlignInit = true;
+    } else if (hasWebkitCompass) {
+      // iOS Safari: lock relative gyro yaw to magnetic North once (never drag camera during turns!)
+      this.hasCompass = true;
+      if (!this._northAlignInit) {
+        this._northAlignDeg = ((e.webkitCompassHeading - rawHeading + 540) % 360) - 180;
+        this._northAlignInit = true;
+      }
     }
 
     const alignedQuat = this.cameraQuaternion || this._gyroQuat;
