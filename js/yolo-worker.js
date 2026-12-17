@@ -332,7 +332,7 @@ function rgbaToChwFloat32(rgba, size, dst) {
 }
 
 function parseYoloOutput(data, dims, padX, padY, scale, vw, vh) {
-  const confThresh = 0.28;
+  const confThresh = 0.18;
   const boxes = [];
 
   if (!data || !dims || dims.length < 2) return boxes;
@@ -394,7 +394,7 @@ function parseYoloOutput(data, dims, padX, padY, scale, vw, vh) {
     const x2 = Math.min(vw, (cx + w * 0.5 - padX) / scale);
     const y2 = Math.min(vh, (cy + h * 0.5 - padY) / scale);
 
-    if (x2 - x1 < 8 || y2 - y1 < 8) continue;
+    if (x2 - x1 < 6 || y2 - y1 < 6) continue;
 
     boxes.push({
       x1,
@@ -429,13 +429,14 @@ function nms(boxes, iouThresh) {
     const candidate = boxes[i];
     let keep = true;
     for (let j = 0; j < selected.length; j++) {
-      if (iou(candidate, selected[j]) > iouThresh) {
+      // Class-aware NMS so overlapping distinct objects (e.g. person + phone + chair) all keep boxes
+      if (selected[j].classId === candidate.classId && iou(candidate, selected[j]) > iouThresh) {
         keep = false;
         break;
       }
     }
     if (keep) selected.push(candidate);
-    if (selected.length >= 16) break;
+    if (selected.length >= 40) break;
   }
   return selected;
 }

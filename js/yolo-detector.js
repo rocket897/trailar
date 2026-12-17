@@ -2,7 +2,7 @@
 // Offloads model download, preprocessing, ONNX Runtime Web (WebGPU / SIMD WASM), NMS, and
 // 3-lane clearance completely into `js/yolo-worker.js` so the main AR thread stays at 60 FPS.
 
-const WORKER_URL = new URL('./yolo-worker.js?v=64', import.meta.url);
+const WORKER_URL = new URL('./yolo-worker.js?v=65', import.meta.url);
 
 // Standard 80 COCO class names used by YOLOv8n
 export const COCO_CLASSES = [
@@ -417,7 +417,8 @@ export class YoloObstacleDetector {
   }
 
   /**
-   * Draw sleek AR corner-bracket bounding boxes and a subtle 3-lane clearance indicator.
+   * Draw full bounding boxes + corner accents for ALL detected COCO objects,
+   * a 3-lane clearance bar, and a compact live inference telemetry tag.
    */
   _drawOverlay(now) {
     if (!this.ctx) return;
@@ -425,15 +426,7 @@ export class YoloObstacleDetector {
     const dt = Math.min(0.1, Math.max(0.001, (now - this._lastDrawAt) / 1000));
     this._lastDrawAt = now;
 
-    const hasBoxes = this._displayBoxes.length > 0;
     const lanes = this.guidance.lanes || { left: 0, center: 0, right: 0 };
-    const hasLaneThreat = lanes.left > 0.05 || lanes.center > 0.05 || lanes.right > 0.05;
-
-    if (!hasBoxes && !hasLaneThreat) {
-      this.clearOverlay();
-      return;
-    }
-
     const ctx = this.ctx;
     const w = window.innerWidth;
     const h = window.innerHeight;
@@ -452,52 +445,60 @@ export class YoloObstacleDetector {
 
       const bw = d.sx2 - d.sx1;
       const bh = d.sy2 - d.sy1;
-      if (bw < 10 || bh < 10) continue;
+      if (bw < 6 || bh < 6) continue;
 
       const isCloseObstacle = d.isObstacle && d.ny2 >= 0.42 && bh / Math.max(1, h) >= 0.14;
-      const color = isCloseObstacle ? '#ff4d1a' : '#00e5c3';
+      const color = isCloseObstacle ? '#ff4d1a' : d.isObstacle ? '#f4b400' : '#00e5c3';
 
-      const corner = Math.min(18, bw * 0.25, bh * 0.25);
+      // Translucent tint + full bounding rectangle so every detected object stands out clearly
+      ctx.fillStyle = isCloseObstacle
+        ? 'rgba(255, 77, 26, 0.14)'
+        : d.isObstacle
+          ? 'rgba(244, 180, 0, 0.08)'
+          : 'rgba(0, 229, 195, 0.08)';
+      ctx.fillRect(d.sx1, d.sy1, bw, bh);
+
       ctx.strokeStyle = color;
-      ctx.lineWidth = isCloseObstacle ? 2.6 : 1.7;
+      ctx.lineWidth = isCloseObstacle ? 2.6 : 2.0;
+      ctx.strokeRect(d.sx1, d.sy1, bw, bh);
+
+      // Crisp thick corner accents
+      const corner = Math.min(16, bw * 0.25, bh * 0.25);
+      ctx.lineWidth = isCloseObstacle ? 3.4 : 2.8;
       ctx.beginPath();
-      // Top-left
       ctx.moveTo(d.sx1, d.sy1 + corner);
       ctx.lineTo(d.sx1, d.sy1);
       ctx.lineTo(d.sx1 + corner, d.sy1);
-      // Top-right
       ctx.moveTo(d.sx2 - corner, d.sy1);
       ctx.lineTo(d.sx2, d.sy1);
       ctx.lineTo(d.sx2, d.sy1 + corner);
-      // Bottom-left
       ctx.moveTo(d.sx1, d.sy2 - corner);
       ctx.lineTo(d.sx1, d.sy2);
       ctx.lineTo(d.sx1 + corner, d.sy2);
-      // Bottom-right
       ctx.moveTo(d.sx2 - corner, d.sy2);
       ctx.lineTo(d.sx2, d.sy2);
       ctx.lineTo(d.sx2, d.sy2 - corner);
       ctx.stroke();
 
-      if (isCloseObstacle) {
-        ctx.fillStyle = 'rgba(255, 77, 26, 0.12)';
-        ctx.fillRect(d.sx1, d.sy1, bw, bh);
-      }
-
       const label = `${d.label.toUpperCase()} ${Math.round(d.score * 100)}%`;
       const tw = ctx.measureText(label).width + 12;
-      const ty = Math.max(20, d.sy1 - 4);
-      ctx.fillStyle = isCloseObstacle ? 'rgba(255, 77, 26, 0.92)' : 'rgba(20, 25, 20, 0.8)';
-      ctx.fillRect(d.sx1, ty - 16, tw, 17);
-      ctx.fillStyle = '#f4eee2';
-      ctx.fillText(label, d.sx1 + 6, ty - 4);
+      const lx = Math.max(4, Math.min(w - tw - 4, d.sx1));
+      const ty = Math.max(22, d.sy1 - 2);
+      ctx.fillStyle = isCloseObstacle
+        ? 'rgba(255, 77, 26, 0.94)'
+        : d.isObstacle
+          ? 'rgba(20, 25, 20, 0.88)'
+          : 'rgba(11, 24, 28, 0.86)';
+      ctx.fillRect(lx, ty - 17, tw, 18);
+      ctx.fillStyle = isCloseObstacle ? '#fff' : color;
+      ctx.fillText(label, lx + 6, ty - 4);
     }
 
-    // Subtle 3-lane clearance bar above the bottom dock
-    const barW = Math.min(200, w * 0.48);
+    // Subtle 3-lane clearance bar + live YOLO telemetry above the bottom dock
+    const barW = Math.min(220, w * 0.56);
     const segW = (barW - 8) / 3;
     const startX = (w - barW) * 0.5;
-    const barY = h - 98;
+    const barY = h - 96;
     const laneKeys = ['left', 'center', 'right'];
 
     for (let idx = 0; idx < 3; idx++) {
@@ -505,11 +506,21 @@ export class YoloObstacleDetector {
       const x = startX + idx * (segW + 4);
       ctx.fillStyle =
         val >= 0.45
-          ? 'rgba(255, 77, 26, 0.88)'
+          ? 'rgba(255, 77, 26, 0.9)'
           : val >= 0.25
-            ? 'rgba(244, 180, 0, 0.85)'
+            ? 'rgba(244, 180, 0, 0.88)'
             : 'rgba(0, 229, 195, 0.65)';
       ctx.fillRect(x, barY, segW, 5);
     }
+
+    const statsTag = `YOLO ${this.backend.toUpperCase()} · ${this.lastLatencyMs || '…'}ms · ${this._displayBoxes.length} OBJ`;
+    ctx.font = '700 10px "Space Mono", -apple-system, BlinkMacSystemFont, monospace';
+    const stW = ctx.measureText(statsTag).width + 14;
+    const stX = (w - stW) * 0.5;
+    const stY = barY - 8;
+    ctx.fillStyle = 'rgba(20, 25, 20, 0.78)';
+    ctx.fillRect(stX, stY - 14, stW, 16);
+    ctx.fillStyle = '#00e5c3';
+    ctx.fillText(statsTag, stX + 7, stY - 3);
   }
 }
