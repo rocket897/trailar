@@ -1473,26 +1473,26 @@ body.xr-active #yolo-canvas {
 /* Bottom-Right Circular Red Camera Snap Button */
 .snap-fab {
   position: fixed;
-  right: max(16px, env(safe-area-inset-right));
-  bottom: max(18px, env(safe-area-inset-bottom));
+  right: max(18px, env(safe-area-inset-right));
+  bottom: max(20px, env(safe-area-inset-bottom));
   z-index: 26;
-  width: 56px;
-  height: 56px;
+  width: 74px;
+  height: 74px;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   background: #e52521;
   color: #fffdf8;
-  border: 3px solid var(--ink);
-  box-shadow: 0 4px 0 var(--ink), inset 0 0 0 3px rgba(255, 255, 255, 0.28);
+  border: 3.5px solid var(--ink);
+  box-shadow: 0 5px 0 var(--ink), inset 0 0 0 4px rgba(255, 255, 255, 0.3);
   cursor: pointer;
   transition: transform 0.08s ease, box-shadow 0.08s ease, background 0.14s ease;
 }
 
 .snap-fab:active {
-  transform: translateY(2px) scale(0.94);
-  box-shadow: 0 2px 0 var(--ink), inset 0 0 0 3px rgba(255, 255, 255, 0.35);
+  transform: translateY(3px) scale(0.94);
+  box-shadow: 0 2px 0 var(--ink), inset 0 0 0 4px rgba(255, 255, 255, 0.38);
 }
 
 .snap-fab.snapping {
@@ -1909,7 +1909,7 @@ body.xr-active #yolo-canvas {
 .beacon-consent-card {
   position: fixed;
   left: 50%;
-  bottom: max(84px, calc(env(safe-area-inset-bottom) + 78px));
+  bottom: max(106px, calc(env(safe-area-inset-bottom) + 98px));
   transform: translateX(-50%);
   width: min(92vw, 390px);
   z-index: 55;
