@@ -4,6 +4,7 @@ import { haversineDistance, offsetLatLng } from './geo.js?v=48';
 
 const DEG2RAD = Math.PI / 180;
 const SQRT1_2 = Math.SQRT1_2;
+const ORIENTATION_TIMEOUT_MS = 250;
 const MAX_VALID_GPS_ACCURACY_M = 100; // Reject coarse cell-tower/WiFi fixes (>100m) even on first fix
 const MAX_GPS_STALE_MS = 45000; // Invalidate GPS lock if no valid update arrives for 45s
 const MAX_WALKING_SPEED_MPS = 16; // > 57 km/h sustained jump indicates GPS spoof or vehicle teleport
@@ -121,7 +122,12 @@ export class SensorController {
     this.hasOrientation = false;
     this.compassOffset = 0; // Manual calibration offset in degrees
     this._gyroQuat = null;
-    this._seenAbsoluteOrientation = false;
+    this._poseHistory = [];
+    this._videoFrameId = null;
+    this._captureTime = null;
+    this._lastOrientationAt = -Infinity;
+    this._lastAbsoluteAt = -Infinity;
+    this._relativeNorthDeg = null;
     this._northAlignDeg = 0;
     this._northAlignInit = false;
 
@@ -214,6 +220,10 @@ export class SensorController {
     return this.mode === 'sim' ? this.simPitch : this.stabilizedPitch;
   }
 
+  get needsOpticalFlow() {
+    return this.mode === 'live' && performance.now() - this._lastOrientationAt > ORIENTATION_TIMEOUT_MS;
+  }
+
   get roll() {
     return this.mode === 'sim' ? 0 : this.rollDeg;
   }
@@ -232,6 +242,23 @@ export class SensorController {
       w: Math.cos(yawAlignRad * 0.5),
     };
     return qNorm(qMul(qYaw, this._gyroQuat));
+  }
+
+  // Only delay the overlay when we know the actual capture time of the visible
+  // frame. On browsers without this metadata, use the latest hardware pose.
+  get videoPose() {
+    const t = this._captureTime;
+    if (!this._gyroQuat || !this.cameraActive || this.mode !== 'live' ||
+        !Number.isFinite(t) || performance.now() - t > ORIENTATION_TIMEOUT_MS) return null;
+    const poses = this._poseHistory;
+    for (let i = poses.length - 2; i >= 0; i--) {
+      const a = poses[i];
+      const b = poses[i + 1];
+      if (t < a.at || t > b.at || b.at <= a.at) continue;
+      const quaternion = qSlerp(a.quaternion, b.quaternion, (t - a.at) / (b.at - a.at));
+      return { quaternion, heading: extractCameraAnglesFromQuat(quaternion).headingDeg };
+    }
+    return null;
   }
 
   /**
@@ -296,6 +323,14 @@ export class SensorController {
       this.videoEl.srcObject = stream;
       await this.videoEl.play().catch(() => {});
       this.cameraActive = true;
+      if (typeof this.videoEl.requestVideoFrameCallback === 'function') {
+        const onFrame = (_, metadata) => {
+          if (this.cameraStream !== stream) return;
+          this._captureTime = metadata.captureTime;
+          this._videoFrameId = this.videoEl.requestVideoFrameCallback(onFrame);
+        };
+        this._videoFrameId = this.videoEl.requestVideoFrameCallback(onFrame);
+      }
       return true;
     } catch {
       this.cameraActive = false;
@@ -304,6 +339,10 @@ export class SensorController {
   }
 
   stopCamera() {
+    if (this._videoFrameId !== null) this.videoEl.cancelVideoFrameCallback?.(this._videoFrameId);
+    this._videoFrameId = null;
+    this._captureTime = null;
+    this._poseHistory.length = 0;
     if (this.cameraStream) {
       this.cameraStream.getTracks().forEach((t) => t.stop());
       this.cameraStream = null;
@@ -500,25 +539,10 @@ export class SensorController {
   }
 
   _onOrientation(e) {
-    const hasAngles =
-      typeof e.alpha === 'number' &&
-      e.alpha !== null &&
-      typeof e.beta === 'number' &&
-      e.beta !== null &&
-      typeof e.gamma === 'number' &&
-      e.gamma !== null;
+    if (!Number.isFinite(e.alpha) || !Number.isFinite(e.beta) || !Number.isFinite(e.gamma)) return;
 
-    if (!hasAngles) return;
-
+    const now = performance.now();
     const isAbsoluteEvent = e.type === 'deviceorientationabsolute' || e.absolute === true;
-    if (isAbsoluteEvent) {
-      this._seenAbsoluteOrientation = true;
-    } else if (this._seenAbsoluteOrientation) {
-      // On Android Chrome, `deviceorientationabsolute` is Android's hardware-fused TYPE_ROTATION_VECTOR.
-      // Ignore duplicate relative `deviceorientation` events so they never conflict or lag behind!
-      return;
-    }
-
     const screenAngle =
       (window.screen && window.screen.orientation && window.screen.orientation.angle) ||
       window.orientation ||
@@ -527,18 +551,33 @@ export class SensorController {
     const qRaw = deviceOrientationToCameraQuat(e.alpha, e.beta, e.gamma, screenAngle);
     const { headingDeg: rawHeading, pitchDeg: rawPitch } = extractCameraAnglesFromQuat(qRaw);
 
-    // Apply hardware-fused 3D quaternion directly (zero artificial lag!)
+    // Pair the heading frames while both streams are live. If Android stops
+    // sending absolute poses, the relative gyro can take over without losing north.
+    if (!isAbsoluteEvent && now - this._lastAbsoluteAt <= ORIENTATION_TIMEOUT_MS) {
+      if (now - this._lastAbsoluteAt < 35 || this._relativeNorthDeg === null) {
+        this._relativeNorthDeg = this.stabilizedHeading - rawHeading;
+      }
+      return;
+    }
+
+    const firstPose = !this.hasOrientation;
+    const resumed = this.needsOpticalFlow;
+    const hadCompass = this.hasCompass;
+    const previousHeading = this.heading;
     this.hasOrientation = true;
+    this._lastOrientationAt = now;
+    this.opticalFlowActive = false;
     this._gyroQuat = qRaw;
 
-    const hasWebkitCompass =
-      typeof e.webkitCompassHeading === 'number' && !Number.isNaN(e.webkitCompassHeading);
-
     if (isAbsoluteEvent) {
+      this._lastAbsoluteAt = now;
       this.hasCompass = true;
       this._northAlignDeg = 0;
       this._northAlignInit = true;
-    } else if (hasWebkitCompass) {
+    } else if (Number.isFinite(this._lastAbsoluteAt)) {
+      this._relativeNorthDeg ??= this.stabilizedHeading - rawHeading;
+      this._northAlignDeg = this._relativeNorthDeg;
+    } else if (Number.isFinite(e.webkitCompassHeading)) {
       // iOS Safari: lock relative gyro yaw to magnetic North once (never drag camera during turns!)
       this.hasCompass = true;
       if (!this._northAlignInit) {
@@ -548,6 +587,13 @@ export class SensorController {
     }
 
     const alignedQuat = this.cameraQuaternion || this._gyroQuat;
+    if (this._videoFrameId !== null) {
+      const at = e.timeStamp > 0 && Math.abs(now - e.timeStamp) < ORIENTATION_TIMEOUT_MS
+        ? e.timeStamp : now;
+      if (resumed || hadCompass !== this.hasCompass) this._poseHistory.length = 0;
+      this._poseHistory.push({ at, quaternion: alignedQuat });
+      if (this._poseHistory.length > 32) this._poseHistory.shift();
+    }
     const aligned = extractCameraAnglesFromQuat(alignedQuat);
     this.rawHeading = rawHeading;
     this.smoothHeading = aligned.headingDeg;
@@ -556,6 +602,10 @@ export class SensorController {
     this.pitchDeg = rawPitch;
     this.stabilizedPitch = Math.max(-75, Math.min(75, aligned.pitchDeg));
     this.rollDeg = aligned.rollDeg;
+    // Notify once per coordinate-frame change, never on ordinary camera turns.
+    if (firstPose || (!hadCompass && this.hasCompass)) {
+      this._emit(this.heading - previousHeading);
+    }
   }
 
   /**
@@ -563,18 +613,21 @@ export class SensorController {
    * (prevents slow 30ms optical flow from fighting the 60Hz hardware gyro!).
    */
   applyOpticalFlow(deltaYawDeg, deltaPitchDeg, confidence) {
-    if (this.mode === 'sim' || this.hasOrientation) {
+    if (!this.needsOpticalFlow) {
       this.opticalFlowActive = false;
       return;
     }
 
     if (confidence > 0.2) {
       this.opticalFlowActive = true;
+      if (!deltaYawDeg && !deltaPitchDeg) return;
+      // Let the renderer use the updated angles instead of a stale quaternion.
+      this._gyroQuat = null;
       this.stabilizedHeading =
         ((this.stabilizedHeading + deltaYawDeg) % 360 + 360) % 360;
       this.stabilizedPitch = Math.max(
-        -50,
-        Math.min(45, this.stabilizedPitch + deltaPitchDeg)
+        -85,
+        Math.min(85, this.stabilizedPitch + deltaPitchDeg)
       );
     } else {
       this.opticalFlowActive = false;
@@ -637,7 +690,7 @@ export class SensorController {
     this._emit();
   }
 
-  _emit() {
-    if (this.onUpdate) this.onUpdate(this);
+  _emit(headingCorrection = null) {
+    if (this.onUpdate) this.onUpdate(this, headingCorrection);
   }
 }

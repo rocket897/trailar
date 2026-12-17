@@ -18,14 +18,21 @@ import {
 
 const DEG2RAD = Math.PI / 180;
 const EYE_HEIGHT = 1.65; // meters
+const CAMERA_FOV = 64; // Estimated field of view along the long edge of the video
+
+function trailSignature(waypoints) {
+  const last = waypoints[waypoints.length - 1];
+  return `${waypoints.length}:${last.lat.toFixed(5)},${last.lng.toFixed(5)}`;
+}
 
 export class ARRenderer {
-  constructor(canvas) {
+  constructor(canvas, video = null) {
     this.canvas = canvas;
+    this.video = video;
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(
-      64,
+      CAMERA_FOV,
       window.innerWidth / window.innerHeight,
       0.1,
       650
@@ -56,12 +63,12 @@ export class ARRenderer {
     this.xrNorthOffsetRad = null;
     this.xrAnchorPos = null;
     this.xrAnchorGps = null;
+    this._xrGpsFixAt = 0;
     this.xrLastEffectiveHeading = null;
     this.xrLastEffectivePos = null;
     this.xrLastPitchDeg = null;
     this._xrTmpPos = new THREE.Vector3();
     this._xrTmpQuat = new THREE.Quaternion();
-    this._xrTmpScale = new THREE.Vector3();
     this._xrTmpFwd = new THREE.Vector3();
     this._xrTmpHitMat = new THREE.Matrix4();
     this._xrTmpHitPos = new THREE.Vector3();
@@ -216,6 +223,7 @@ export class ARRenderer {
     };
 
     window.addEventListener('resize', () => this.resize());
+    video?.addEventListener('resize', () => this.resize());
     this.applyWardrobe(this._currentEquipped);
     this._bootSprites();
     // Upgrade Marketplace skin, gear & following pet to Nano Banana artwork once loaded!
@@ -300,6 +308,7 @@ export class ARRenderer {
       this._xrNorthLockedWithCompass = false;
       this.xrAnchorPos = null;
       this.xrAnchorGps = null;
+      this._xrGpsFixAt = 0;
       this.xrLastEffectiveHeading = null;
       this.xrLastEffectivePos = null;
       this._xrGroundLockTimer = 0;
@@ -388,6 +397,7 @@ export class ARRenderer {
     this._xrNorthLockedWithCompass = false;
     this.xrAnchorPos = null;
     this.xrAnchorGps = null;
+    this._xrGpsFixAt = 0;
     this.xrLastEffectiveHeading = null;
     this.xrLastEffectivePos = null;
     this.xrLastPitchDeg = null;
@@ -416,6 +426,12 @@ export class ARRenderer {
     const w = window.innerWidth;
     const h = window.innerHeight;
     this.camera.aspect = w / h;
+    // Three needs the *visible vertical* angle. Match the video's object-fit:
+    // cover crop, including landscape phones and the switch back from XR.
+    const vw = this.video?.videoWidth;
+    const vh = this.video?.videoHeight;
+    const visibleFraction = vw && vh ? Math.min(vh, vw / this.camera.aspect) / Math.max(vw, vh) : 1;
+    this.camera.fov = 2 * Math.atan(Math.tan(CAMERA_FOV * DEG2RAD / 2) * visibleFraction) / DEG2RAD;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
   }
@@ -959,6 +975,20 @@ export class ARRenderer {
     this.buddyState.hopTimer = 0;
     this.buddyState.trailSig = '';
     this.buddy.visible = false;
+  }
+
+  // Keep Bibo's progress along the starter trail when we learn its GPS origin
+  // or compass reference after the first frame.
+  rebaseTrailBuddy(previous, origin, correctionDeg, waypoints) {
+    const st = this.buddyState;
+    if (!st.pos) return;
+    const { east, north } = latLngToLocalENU(previous, st.pos);
+    const angle = correctionDeg * DEG2RAD;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    st.pos = offsetLatLng(origin, east * cos + north * sin, north * cos - east * sin);
+    st.yaw -= angle;
+    st.trailSig = trailSignature(waypoints);
   }
 
   /**
@@ -2236,7 +2266,7 @@ export class ARRenderer {
 
     const st = this.buddyState;
     const lastIdx = waypoints.length - 1;
-    const trailSig = `${waypoints.length}:${waypoints[lastIdx].lat.toFixed(5)},${waypoints[lastIdx].lng.toFixed(5)}`;
+    const trailSig = trailSignature(waypoints);
     const trailFinished = activeIndex >= waypoints.length;
 
     // Spawn buddy ~4.5m ahead of player along the path on a new trail (or if very far away)
@@ -2575,6 +2605,7 @@ export class ARRenderer {
     playerPos,
     headingDeg,
     hasCompass = false,
+    gpsFixAt = 0,
     pitchDeg,
     rollDeg = 0,
     cameraQuat = null,
@@ -2605,9 +2636,12 @@ export class ARRenderer {
     let xrFwd = null;
 
     if (isXR) {
-      const xrCam = this.renderer.xr.getCamera(this.camera);
-      xrCam.matrixWorld.decompose(this._xrTmpPos, this._xrTmpQuat, this._xrTmpScale);
-      xrCamPos = this._xrTmpPos;
+      // Use the pose for this frame, before Three updates its camera during render.
+      const pose = this.xrRefSpace && xrFrame.getViewerPose(this.xrRefSpace);
+      if (!pose) return;
+      xrCamPos = this._xrTmpPos.copy(pose.transform.position);
+      this._xrTmpQuat.copy(pose.transform.orientation);
+      if (!this.xrAnchorPos) this.xrGroundY = xrCamPos.y - EYE_HEIGHT;
 
       // Horizontal forward direction in XR world space
       xrFwd = this._xrTmpFwd.set(0, 0, -1).applyQuaternion(this._xrTmpQuat);
@@ -2637,37 +2671,8 @@ export class ARRenderer {
       // Ground-plane hit-testing: pin trail & orbs onto real sidewalk height
       this._updateXRGroundLock(xrFrame, xrCamPos, dt);
 
-      // Anchor worldGroup in ARCore 6DoF space — NEVER let stationary GPS jitter slide the 6DoF world!
-      if (!this.xrAnchorPos || !this.xrAnchorGps) {
-        this.xrAnchorPos = new THREE.Vector3(xrCamPos.x, 0, xrCamPos.z);
-        this.xrAnchorGps = playerPos ? { lat: playerPos.lat, lng: playerPos.lng } : null;
-      } else if (playerPos) {
-        // Compute current player GPS from rock-solid ARCore 6DoF walking displacement
-        const dx = xrCamPos.x - this.xrAnchorPos.x;
-        const dz = xrCamPos.z - this.xrAnchorPos.z;
-        const cosN = Math.cos(this.xrNorthOffsetRad);
-        const sinN = Math.sin(this.xrNorthOffsetRad);
-        const localEast = dx * cosN - dz * sinN;
-        const localNorth = -(dx * sinN + dz * cosN);
-        this.xrLastEffectivePos = offsetLatLng(this.xrAnchorGps, localEast, localNorth);
-
-        // Only re-anchor gently if high-accuracy GPS diverges >12m from 6DoF odometry (long multi-block walk)
-        const acc = Number.isFinite(playerPos.accuracy) ? playerPos.accuracy : 99;
-        const driftM = haversineDistance(this.xrLastEffectivePos, playerPos);
-        if (acc <= 18 && driftM > 12) {
-          this.xrAnchorGps = {
-            lat: this.xrLastEffectivePos.lat + (playerPos.lat - this.xrLastEffectivePos.lat) * 0.25,
-            lng: this.xrLastEffectivePos.lng + (playerPos.lng - this.xrLastEffectivePos.lng) * 0.25,
-          };
-          this.xrAnchorPos.set(xrCamPos.x, 0, xrCamPos.z);
-        }
-      }
-
-      this.worldGroup.position.set(
-        this.xrAnchorPos ? this.xrAnchorPos.x : xrCamPos.x,
-        this.xrGroundY,
-        this.xrAnchorPos ? this.xrAnchorPos.z : xrCamPos.z
-      );
+      this._updateXRPosition(xrCamPos, playerPos, gpsFixAt);
+      this.worldGroup.position.set(this.xrAnchorPos.x, this.xrGroundY, this.xrAnchorPos.z);
       this.worldGroup.rotation.set(0, this.xrNorthOffsetRad, 0);
       renderOriginPos = this.xrAnchorGps || playerPos;
       this.simBackdrop.visible = false;
@@ -2784,6 +2789,46 @@ export class ARRenderer {
     }
   }
 
+  // A first GPS fix describes the current camera position. Back out any
+  // walking that XR already tracked while waiting for that fix.
+  xrOriginForFix(fix) {
+    if (!this.xrAnchorGps || !this.xrLastEffectivePos) return fix;
+    const { east, north } = latLngToLocalENU(this.xrLastEffectivePos, this.xrAnchorGps);
+    return offsetLatLng(fix, east, north);
+  }
+
+  _updateXRPosition(cameraPos, playerPos, gpsFixAt) {
+    if (!this.xrAnchorPos || !this.xrAnchorGps) {
+      this.xrAnchorPos = new THREE.Vector3(cameraPos.x, 0, cameraPos.z);
+      this.xrAnchorGps = playerPos ? { lat: playerPos.lat, lng: playerPos.lng } : null;
+      this.xrLastEffectivePos = this.xrAnchorGps;
+      this._xrGpsFixAt = gpsFixAt;
+      return;
+    }
+
+    if (gpsFixAt && !this._xrGpsFixAt) {
+      this.xrAnchorGps = this.xrOriginForFix(playerPos);
+      this._xrGpsFixAt = gpsFixAt;
+    }
+
+    const dx = cameraPos.x - this.xrAnchorPos.x;
+    const dz = cameraPos.z - this.xrAnchorPos.z;
+    const cos = Math.cos(this.xrNorthOffsetRad);
+    const sin = Math.sin(this.xrNorthOffsetRad);
+    const pos = offsetLatLng(this.xrAnchorGps, dx * cos - dz * sin, -(dx * sin + dz * cos));
+    this.xrLastEffectivePos = pos;
+
+    // Never reapply an old GPS fix as the camera moves between samples.
+    if (!gpsFixAt || gpsFixAt === this._xrGpsFixAt) return;
+    this._xrGpsFixAt = gpsFixAt;
+    if (playerPos && playerPos.accuracy <= 18 && haversineDistance(pos, playerPos) > 12) {
+      const dLat = (playerPos.lat - pos.lat) * 0.25;
+      const dLng = (playerPos.lng - pos.lng) * 0.25;
+      this.xrAnchorGps = { lat: this.xrAnchorGps.lat + dLat, lng: this.xrAnchorGps.lng + dLng };
+      this.xrLastEffectivePos = { lat: pos.lat + dLat, lng: pos.lng + dLng };
+    }
+  }
+
   _updateXRGroundLock(xrFrame, xrCamPos, dt) {
     if (!this.xrHitTestSource || !this.xrRefSpace) {
       this.xrReticle.visible = false;
@@ -2825,11 +2870,7 @@ export class ARRenderer {
       }
     }
 
-    if (!foundGround && !this.xrGroundLocked) {
-      // Gently track default eye-height estimate until a real plane is found
-      this.xrGroundY += (xrCamPos.y - EYE_HEIGHT - this.xrGroundY) * 0.1;
-      this.xrReticle.visible = false;
-    }
+    if (!foundGround) this.xrReticle.visible = false;
   }
 
   _updateWaypoints(playerPos, renderOriginPos, waypoints, activeIndex, elapsed) {

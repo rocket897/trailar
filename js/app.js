@@ -20,9 +20,9 @@ import {
   searchPlace,
   SOLO_CHAPTERS,
 } from './geo.js?v=57';
-import { SensorController } from './sensors.js?v=64';
-import { ARRenderer } from './ar-renderer.js?v=61';
-import { OpticalFlowStabilizer } from './optical-flow.js?v=20';
+import { SensorController } from './sensors.js?v=65';
+import { ARRenderer } from './ar-renderer.js?v=62';
+import { OpticalFlowStabilizer } from './optical-flow.js?v=21';
 import { YoloObstacleDetector, YOLO_MODELS } from './yolo-detector.js?v=71';
 import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=62';
 import {
@@ -93,12 +93,14 @@ function isMobileDevice() {
   return false;
 }
 
-class TrailApp {
+export class TrailApp {
   constructor() {
     this.dom = this._grabDOM();
 
-    this.sensors = new SensorController(this.dom.video, () => this._onSensorUpdate());
-    this.ar = new ARRenderer(this.dom.canvas);
+    this.sensors = new SensorController(this.dom.video, (_, headingCorrection) =>
+      this._onSensorUpdate(headingCorrection)
+    );
+    this.ar = new ARRenderer(this.dom.canvas, this.dom.video);
     this._skySaves = 0;
     this._skyCombo = 0;
     this._lastSkySaveAt = 0;
@@ -188,8 +190,7 @@ class TrailApp {
     this._routeRetryTimer = null;
     this.victoryShown = false;
     this.isAutoStarterQuest = false;
-    this.reanchoredStarterToGps = false;
-    this.realignedStarterToHeading = false;
+    this._starter = null;
     this.questStartSteps = 0;
     this._lastDisplayedSteps = -1;
     this._syncedSteps = 0;
@@ -2269,7 +2270,9 @@ class TrailApp {
         ? this.ar.xrLastEffectiveHeading
         : this.sensors.heading;
     this.rawCheckpoints = buildDemoTrail(this.sensors.position, this._soloChapterIdx, faceHeading);
-    this.realignedStarterToHeading = Boolean(this.sensors.hasCompass);
+    this._starter = auto
+      ? { origin: this.sensors.position, heading: faceHeading, hasGps: this.sensors.hasRealGps }
+      : null;
     this.waypoints = densifyRoute(this.rawCheckpoints, 16);
     this.activeIndex = 0;
     this.victoryShown = false;
@@ -2348,8 +2351,7 @@ class TrailApp {
       if (saved.activeChapterName) this._activeChapterName = saved.activeChapterName;
       if (Number.isFinite(saved.soloChapterIdx)) this._soloChapterIdx = saved.soloChapterIdx;
       this.isAutoStarterQuest = Boolean(saved.isAutoStarterQuest);
-      this.reanchoredStarterToGps = true;
-      this.realignedStarterToHeading = true;
+      this._starter = null;
       this.victoryShown = false;
       this._onDuoStatus(this.duo.status, this.duo.partner, this.duo.mode);
       const total = this._collectedOrbOffset + this.waypoints.length;
@@ -2551,7 +2553,7 @@ class TrailApp {
     this._rebuildTrail();
   }
 
-  _onSensorUpdate() {
+  _onSensorUpdate(headingCorrection = null) {
     // If matched at a Public Golden Beacon and our GPS just locked, route Orange Bibo to the Golden Beacon!
     if (this.sensors.hasRealGps && this.duo.status === 'matched' && this.duo.beacon) {
       this._routeToGoldenBeacon(this.duo.beacon);
@@ -2571,41 +2573,30 @@ class TrailApp {
       }
     }
 
-    // Align auto-spawned starter trail straight ahead once real compass heading arrives
-    if (
-      this.sensors.hasCompass &&
-      this.isAutoStarterQuest &&
-      !this.realignedStarterToHeading &&
-      this.activeIndex === 0 &&
-      !this.duoRouteTarget
-    ) {
-      this.realignedStarterToHeading = true;
-      const faceHeading =
-        this.ar.isXRActive && this.ar.xrLastEffectiveHeading !== null
-          ? this.ar.xrLastEffectiveHeading
-          : this.sensors.heading;
-      this.rawCheckpoints = buildDemoTrail(this.sensors.position, this._soloChapterIdx, faceHeading);
-      this.waypoints = densifyRoute(this.rawCheckpoints, 16);
-      this.ar.resetTrailBuddy();
-    }
+    const start = this._starter;
+    if (!start || !this.isAutoStarterQuest || this.activeIndex !== 0 || this.duoRouteTarget) return;
 
-    // Re-anchor the initial auto-spawned quest onto the player's real GPS location on first fix
-    if (
-      this.sensors.hasRealGps &&
-      this.isAutoStarterQuest &&
-      !this.reanchoredStarterToGps &&
-      this.activeIndex === 0 &&
-      !this.duoRouteTarget
-    ) {
-      this.reanchoredStarterToGps = true;
-      const faceHeading =
-        this.ar.isXRActive && this.ar.xrLastEffectiveHeading !== null
-          ? this.ar.xrLastEffectiveHeading
-          : this.sensors.heading;
-      this.rawCheckpoints = buildDemoTrail(this.sensors.position, this._soloChapterIdx, faceHeading);
-      this.waypoints = densifyRoute(this.rawCheckpoints, 16);
-      this.ar.resetTrailBuddy();
+    // A GPS fix relocates the starting point, never the direction. Only a change
+    // of heading reference (first pose or north calibration) can rotate the trail.
+    const firstFix = !start.hasGps && this.sensors.hasRealGps;
+    let correction = headingCorrection || 0;
+    if (headingCorrection !== null && this.ar.isXRActive) {
+      // XR already tracks turns before the compass starts. Apply only the
+      // difference between XR's provisional north and the first compass pose.
+      correction = this.sensors.hasCompass
+        ? angleDeltaDeg(this.ar.xrLastEffectiveHeading ?? start.heading, this.sensors.heading)
+        : 0;
     }
+    if (!firstFix && !correction) return;
+
+    const origin = firstFix ? this.ar.xrOriginForFix(this.sensors.position) : start.origin;
+    start.heading = (start.heading + correction + 360) % 360;
+    this.rawCheckpoints = buildDemoTrail(origin, this._soloChapterIdx, start.heading);
+    this.waypoints = densifyRoute(this.rawCheckpoints, 16);
+    this.ar.rebaseTrailBuddy(start.origin, origin, correction, this.waypoints);
+    start.origin = origin;
+    if (firstFix) start.hasGps = true;
+    this._saveActiveTrail();
   }
 
   _updateGameplayAndHUD() {
@@ -2833,8 +2824,8 @@ class TrailApp {
       const dt = Math.min((now - this._lastFrameTime) / 1000, 0.1);
       this._lastFrameTime = now;
 
-      // Only use optical-flow rotation fallback if hardware 3D gyro orientation isn't active
-      if (!xrFrame && this.sensors.cameraActive && !this.sensors.hasOrientation) {
+      // Fall back to the video when orientation is unavailable or stops updating.
+      if (!xrFrame && this.sensors.cameraActive && this.sensors.needsOpticalFlow) {
         const flow = this.opticalFlow.sample(this.dom.video, this.ar.camera.fov);
         if (!flow.skipped) {
           this.sensors.applyOpticalFlow(
@@ -2843,6 +2834,8 @@ class TrailApp {
             flow.confidence
           );
         }
+      } else if (this.opticalFlow.hasPrev) {
+        this.opticalFlow.reset();
       }
 
       // Keep Duo Matchmaker synced with latest position, steps, and orbs
@@ -2869,13 +2862,15 @@ class TrailApp {
       this._syncYoloAlertUI(yoloGuidance);
 
       // Render AR scene first so WebXR 6DoF pose & ground-lock are fresh for HUD
+      const videoPose = !xrFrame ? this.sensors.videoPose : null;
       this.ar.render({
         playerPos: this.sensors.position,
-        headingDeg: this.sensors.heading,
+        headingDeg: videoPose?.heading ?? this.sensors.heading,
         hasCompass: this.sensors.hasCompass,
+        gpsFixAt: this.sensors.hasRealGps ? this.sensors.lastValidGpsAt : 0,
         pitchDeg: this.sensors.pitch,
         rollDeg: this.sensors.roll,
-        cameraQuat: this.sensors.cameraQuaternion,
+        cameraQuat: videoPose?.quaternion ?? this.sensors.cameraQuaternion,
         waypoints: this.waypoints,
         activeIndex: this.activeIndex,
         obstacles: this.obstacles,
