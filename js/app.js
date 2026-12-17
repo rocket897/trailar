@@ -21,7 +21,7 @@ import {
   SOLO_CHAPTERS,
 } from './geo.js?v=57';
 import { SensorController } from './sensors.js?v=70';
-import { ARRenderer } from './ar-renderer.js?v=67';
+import { ARRenderer } from './ar-renderer.js?v=68';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=22';
 import { GroundPlaneVIO } from './visual-slam.js?v=2';
 import { WeaponThrowAnimator } from './weapon-throw.js?v=1';
@@ -47,16 +47,21 @@ import {
 import {
   playBeaconChord,
   playBiboBonk,
+  playBlinkPoof,
+  playBossAlert,
+  playBossDefeat,
   playBreadcrumbChime,
   playCreaturePop,
   playLaserZap,
   playMascotBoop,
+  playMonsterHit,
   playPetSqueak,
   playRerouteChime,
+  playShieldClang,
   playVictoryFanfare,
   playWeaponThrow,
   unlockAudio,
-} from './sound.js?v=40';
+} from './sound.js?v=41';
 import {
   captureCompressedSnapshot,
   downloadSnapshot,
@@ -111,6 +116,10 @@ class TrailApp {
       const cries = ['EEP! SHOOT IT!', 'BONK! HALP!', 'SAVE ME!!', `OUCH! ${creatureName.toUpperCase()}!`];
       const msg = cries[Math.floor(Math.random() * cries.length)];
       this._spawnHudBubble(sx, sy - 44, msg, true);
+    };
+    this.ar.onBossSpawned = ({ name, maxHp }) => {
+      playBossAlert();
+      this.showToast(`👑 ${name.toUpperCase()} BOSS (${maxHp} HP) — HIT WHEN SHIELD DROPS!`);
     };
     this.ar.onPartnerFound = (partner) => {
       playBreadcrumbChime();
@@ -1416,15 +1425,50 @@ class TrailApp {
       getTarget: () => this.ar.getSkyCreatureScreenPos(locked.id),
       durationMs: 195,
       onImpact: () => {
-        const hit = this.ar.defeatSkyCreatureById(locked.id);
-        const ix = hit ? hit.sx : locked.sx;
-        const iy = hit ? hit.sy : locked.sy;
-        const now = performance.now();
-        this._skyCombo = now - this._lastSkySaveAt < 5500 ? this._skyCombo + 1 : 1;
-        this._lastSkySaveAt = now;
-        this._skySaves += 1;
+        const res = this.ar.hitSkyCreatureById(locked.id);
+        if (!res) return;
+        const ix = res.sx;
+        const iy = res.sy;
 
-        playCreaturePop(this._skyCombo);
+        if (res.outcome === 'blocked') {
+          playShieldClang();
+          this._spawnZapRing(ix, iy, false);
+          this._spawnHudBubble(ix, iy - 34, '🛡 SHIELDED! WAIT!', false);
+          return;
+        }
+
+        if (res.outcome === 'damaged') {
+          if (res.reaction === 'blink') {
+            playBlinkPoof();
+            this._spawnZapRing(ix, iy, true);
+            this._spawnHudBubble(ix, iy - 34, `POOF! CATCH ME! (${res.hp}/${res.maxHp})`, false);
+          } else if (res.reaction === 'armor-crack') {
+            playMonsterHit(res.hp, res.maxHp);
+            this._spawnZapRing(ix, iy, true);
+            this._spawnHudBubble(ix, iy - 34, `ARMOR CRACK!! (${res.hp}/${res.maxHp})`, true);
+          } else if (res.reaction === 'dodge') {
+            playMonsterHit(res.hp, res.maxHp);
+            this._spawnZapRing(ix, iy, true);
+            this._spawnHudBubble(ix, iy - 34, `DODGED! (${res.hp}/${res.maxHp})`, false);
+          } else {
+            playMonsterHit(res.hp, res.maxHp);
+            this._spawnZapRing(ix, iy, true);
+            this._spawnHudBubble(ix, iy - 34, `BOSS HIT!! (${res.hp}/${res.maxHp})`, true);
+          }
+          return;
+        }
+
+        // Defeated!
+        const now = performance.now();
+        this._skyCombo = now - this._lastSkySaveAt < 6000 ? this._skyCombo + 1 : 1;
+        this._lastSkySaveAt = now;
+        this._skySaves += res.points || 1;
+
+        if (res.isBoss) {
+          playBossDefeat();
+        } else {
+          playCreaturePop(this._skyCombo);
+        }
         this._spawnZapRing(ix, iy, true);
 
         if (this.dom.savesPill && this.dom.savesCount) {
@@ -1433,14 +1477,18 @@ class TrailApp {
           this._popPill(this.dom.savesPill);
         }
 
-        const isMega = this._skyCombo >= 3 || locked.wasDiving;
+        const isMega = res.isBoss || this._skyCombo >= 3 || locked.wasDiving;
         const hitWord = weaponType === 'kunai' ? 'BULLSEYE!!' : 'SLASH!!';
-        const tag = locked.wasDiving
-          ? 'SAVED BIBO!! ★'
-          : this._skyCombo >= 2
-            ? `${hitWord} ×${this._skyCombo}`
-            : `${hitWord} ★`;
-        this._spawnHudBubble(ix, iy - 30, tag, isMega);
+        const tag = res.isBoss
+          ? `👑 BOSS SLAIN!! +${res.points} ⚡`
+          : locked.wasDiving
+            ? `SAVED BIBO!! +${res.points} ⚡`
+            : res.points > 1
+              ? `MONSTER KO!! +${res.points} ⚡`
+              : this._skyCombo >= 2
+                ? `${hitWord} ×${this._skyCombo}`
+                : `${hitWord} ★`;
+        this._spawnHudBubble(ix, iy - 32, tag, isMega);
       },
     });
     playWeaponThrow(weaponType);

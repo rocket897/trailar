@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { haversineDistance, latLngToLocalENU, offsetLatLng } from './geo.js?v=48';
 import { loadBiboSpriteSets } from './bibo-sprites.js?v=25';
-import { loadSkyCreatureSprites } from './sky-creatures.js?v=1';
+import { loadSkyCreatureSprites } from './sky-creatures.js?v=2';
 import { createHandInkedPropTextures } from './bibo-props-2d.js?v=29';
 import {
   drawAccessoryArtwork,
@@ -130,10 +130,13 @@ export class ARRenderer {
     this.skyCreatureSpecs = null;
     this.skyCreatures = [];
     this.shotProjectiles = [];
-    this._skySpawnCooldown = 2.6;
+    this._skySpawnCooldown = 2.4;
     this._skyNextId = 1;
+    this._skySpawnCount = 0;
+    this._skyKillCount = 0;
     this.buddyBonkTimer = 0;
     this.onBiboBonked = null;
+    this.onBossSpawned = null;
     this._raycaster = new THREE.Raycaster();
     this._ndc = new THREE.Vector2();
     this.destinationBeacon = this._createDestinationBeacon();
@@ -1166,8 +1169,60 @@ export class ARRenderer {
   }
 
   /**
+   * Draw/update a crisp comic segmented HP bar texture floating above multi-hit monsters & bosses.
+   */
+  _redrawMonsterHpBar(c) {
+    if (!c.hpCanvas || !c.hpTex) return;
+    const ctx = c.hpCanvas.getContext('2d');
+    const w = c.hpCanvas.width;
+    const h = c.hpCanvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    // Outer thick #141914 pill border
+    ctx.fillStyle = '#141914';
+    ctx.beginPath();
+    ctx.roundRect(4, 4, w - 8, h - 8, 12);
+    ctx.fill();
+
+    if (c.shieldActive) {
+      // Electric cobalt-gold SHIELD active banner!
+      ctx.fillStyle = '#2155cd';
+      ctx.beginPath();
+      ctx.roundRect(10, 10, w - 20, h - 20, 8);
+      ctx.fill();
+      ctx.fillStyle = '#fef08a';
+      ctx.font = '800 18px "Space Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('SHIELD!', w * 0.5, h * 0.52);
+    } else {
+      const maxHp = Math.max(1, c.maxHp);
+      const padX = 11;
+      const gap = 5;
+      const innerW = w - padX * 2;
+      const segW = (innerW - gap * (maxHp - 1)) / maxHp;
+      for (let i = 0; i < maxHp; i++) {
+        const sx = padX + i * (segW + gap);
+        const filled = i < c.hp;
+        ctx.fillStyle = filled
+          ? c.spec.tier === 'boss'
+            ? '#e52521'
+            : c.spec.mechanic === 'armor' && c.hp === maxHp
+              ? '#f4b400'
+              : '#ff4d1a'
+          : '#333b33';
+        ctx.beginPath();
+        ctx.roundRect(sx, 11, segW, h - 22, 6);
+        ctx.fill();
+      }
+    }
+    c.hpTex.needsUpdate = true;
+  }
+
+  /**
    * Lock onto the closest flying sky creature under a screen tap so a thrown Ninja Star / Kunai
-   * can fly from the bottom edge of the screen straight into it before popping it on impact!
+   * can fly from the bottom edge of the screen straight into it before impacting!
+   * Multi-HP monsters allow rapid consecutive throws until enough hits are in flight.
    */
   lockSkyCreatureTarget(clientX, clientY) {
     if (!this.skyCreatures.length) return null;
@@ -1177,28 +1232,35 @@ export class ARRenderer {
 
     for (let i = 0; i < this.skyCreatures.length; i++) {
       const c = this.skyCreatures[i];
-      if (!c.group.visible || c.incomingShot) continue;
+      if (!c.group.visible) continue;
+      // Allow tapping shielded boss (so you see/hear the shield clang!), or any creature with remaining HP
+      if (!c.shieldActive && c.hp - (c.pendingHits || 0) <= 0) continue;
       c.group.getWorldPosition(worldPos);
       const scr = this._projectToScreen(worldPos);
       if (!scr) continue;
       const dist = Math.hypot(clientX - scr.sx, clientY - scr.sy);
-      if (dist <= 115 && (!best || dist < best.dist)) {
+      const hitRadius = c.spec.tier === 'boss' ? 132 : 115;
+      if (dist <= hitRadius && (!best || dist < best.dist)) {
         best = { creature: c, dist, sx: scr.sx, sy: scr.sy };
       }
     }
 
     if (!best) return null;
-    best.creature.incomingShot = true;
+    if (!best.creature.shieldActive) {
+      best.creature.pendingHits = (best.creature.pendingHits || 0) + 1;
+    }
     // Flash target reticle bright white/gold while weapon is flying toward it!
-    if (best.creature.ringMesh) {
+    if (best.creature.ringMesh && !best.creature.shieldActive) {
       best.creature.ringMesh.material.color.setHex(0xfffdf8);
       best.creature.ringMesh.material.opacity = 1;
-      best.creature.ringMesh.scale.setScalar(1.3);
+      best.creature.ringMesh.scale.setScalar(1.28);
     }
     return {
       id: best.creature.id,
       creatureId: best.creature.spec.id,
       creatureName: best.creature.spec.name,
+      tier: best.creature.spec.tier,
+      mechanic: best.creature.spec.mechanic,
       wasDiving: best.creature.phase === 'dive',
       accent: best.creature.spec.accent,
       sx: best.sx,
@@ -1219,49 +1281,147 @@ export class ARRenderer {
   }
 
   /**
-   * Pop a locked creature at the exact moment the thrown Ninja Star / Kunai strikes it!
+   * Apply impact damage (or shield bounce / armor crack / dodge / blink / KO!) when a thrown
+   * Ninja Star or Kunai reaches the target creature!
    */
-  defeatSkyCreatureById(id) {
+  hitSkyCreatureById(id) {
     const idx = this.skyCreatures.findIndex((item) => item.id === id);
     if (idx < 0) return null;
-    const creature = this.skyCreatures[idx];
+    const c = this.skyCreatures[idx];
+    c.pendingHits = Math.max(0, (c.pendingHits || 0) - 1);
+
     this.worldGroup.updateMatrixWorld(true);
     const worldPos = new THREE.Vector3();
-    creature.group.getWorldPosition(worldPos);
+    c.group.getWorldPosition(worldPos);
     const scr = this._projectToScreen(worldPos);
+    const sx = scr ? scr.sx : window.innerWidth * 0.5;
+    const sy = scr ? scr.sy : window.innerHeight * 0.45;
 
+    // 1) Sky Wyvern Boss Shield deflects hits!
+    if (c.shieldActive) {
+      c.hitFlashTimer = 0.16;
+      this.spawnCreaturePopBurst(c.group.position.x, c.group.position.y, c.group.position.z, 6);
+      return {
+        outcome: 'blocked',
+        hit: false,
+        creatureId: c.spec.id,
+        creatureName: c.spec.name,
+        hp: c.hp,
+        maxHp: c.maxHp,
+        sx,
+        sy,
+      };
+    }
+
+    // 2) Apply 1 damage
+    c.hp = Math.max(0, c.hp - 1);
+    c.hitFlashTimer = 0.24;
+
+    if (c.hp > 0) {
+      // Survived hit! Execute signature complex monster counter-mechanic!
+      this._redrawMonsterHpBar(c);
+      this.spawnCreaturePopBurst(c.group.position.x, c.group.position.y, c.group.position.z, 8);
+
+      const bx = this.buddy.position.x;
+      const bz = this.buddy.position.z;
+      let reaction = 'hit';
+
+      if (c.spec.mechanic === 'armor') {
+        // Beetle Knight: armor cracks, knocks back away from Bibo & brief stun!
+        c.armorBroken = true;
+        c.stunTimer = 0.55;
+        c.phase = 'swoop';
+        c.phaseTimer = 0;
+        c.group.position.y += 0.38;
+        c.orbitRadius = Math.min(4.2, c.orbitRadius + 0.7);
+        reaction = 'armor-crack';
+      } else if (c.spec.mechanic === 'dodge') {
+        // Cyclops Gargoyle: snaps sideways in a fast lateral juke!
+        c.orbitDir *= -1;
+        c.orbitAngle += c.orbitDir * 1.05;
+        c.baseY = 2.0 + Math.random() * 1.15;
+        c.phase = 'swoop';
+        c.phaseTimer = 0;
+        c.swoopDuration = 2.2 + Math.random() * 1.2;
+        reaction = 'dodge';
+      } else if (c.spec.mechanic === 'blink') {
+        // Lantern Yokai: POOF! Teleports to the opposite side of Bibo!
+        c.orbitAngle += Math.PI * (0.78 + Math.random() * 0.35);
+        c.group.position.x = bx + Math.cos(c.orbitAngle) * c.orbitRadius;
+        c.group.position.z = bz + Math.sin(c.orbitAngle) * c.orbitRadius;
+        c.group.position.y = 2.3 + Math.random() * 0.8;
+        c.blinkFadeTimer = 0.42;
+        c.phase = 'swoop';
+        c.phaseTimer = 0;
+        this.spawnCreaturePopBurst(c.group.position.x, c.group.position.y, c.group.position.z, 6);
+        reaction = 'blink';
+      } else if (c.spec.mechanic === 'shield-boss') {
+        // Sky Wyvern Boss: recoils & interrupts dive!
+        c.stunTimer = 0.3;
+        c.group.position.y += 0.3;
+        if (c.phase === 'dive') {
+          c.phase = 'swoop';
+          c.phaseTimer = 0;
+        }
+        reaction = 'boss-hit';
+      }
+
+      return {
+        outcome: 'damaged',
+        hit: true,
+        reaction,
+        creatureId: c.spec.id,
+        creatureName: c.spec.name,
+        tier: c.spec.tier,
+        hp: c.hp,
+        maxHp: c.maxHp,
+        sx,
+        sy,
+      };
+    }
+
+    // 3) DEFEATED! Big explosion & happy Bibo celebration!
+    const isBoss = c.spec.tier === 'boss';
     this.spawnCreaturePopBurst(
-      creature.group.position.x,
-      creature.group.position.y,
-      creature.group.position.z
+      c.group.position.x,
+      c.group.position.y,
+      c.group.position.z,
+      isBoss ? 28 : 16
     );
+    if (isBoss) {
+      this.spawnMeetupConfettiBurst(c.group.position.x, -c.group.position.z, false);
+    }
 
-    this._disposeSkyCreature(creature);
+    this._disposeSkyCreature(c);
     this.skyCreatures.splice(idx, 1);
 
-    // Happy celebratory hop from Bibo when you save him!
-    this.buddyState.hopTimer = 0.72;
-    this._skySpawnCooldown = Math.max(this._skySpawnCooldown, 1.8);
+    this._skyKillCount += 1;
+    this.buddyState.hopTimer = isBoss ? 1.15 : 0.72;
+    this._skySpawnCooldown = Math.max(this._skySpawnCooldown, isBoss ? 3.2 : 1.8);
 
     return {
+      outcome: 'killed',
       hit: true,
-      creatureId: creature.spec.id,
-      creatureName: creature.spec.name,
-      wasDiving: creature.phase === 'dive',
-      accent: creature.spec.accent,
-      sx: scr ? scr.sx : window.innerWidth * 0.5,
-      sy: scr ? scr.sy : window.innerHeight * 0.45,
+      isBoss,
+      points: c.spec.points || 1,
+      creatureId: c.spec.id,
+      creatureName: c.spec.name,
+      tier: c.spec.tier,
+      wasDiving: c.phase === 'dive',
+      accent: c.spec.accent,
+      sx,
+      sy,
     };
   }
 
-  /**
-   * Shoot at a flying sky creature by screen tap coordinates!
-   * Uses a generous 115px auto-aim radius (plus WebXR ArrayCamera[0] projection!) so shooting is effortless.
-   */
+  defeatSkyCreatureById(id) {
+    return this.hitSkyCreatureById(id);
+  }
+
   shootSkyCreature(clientX, clientY) {
     const locked = this.lockSkyCreatureTarget(clientX, clientY);
     if (!locked) return null;
-    return this.defeatSkyCreatureById(locked.id);
+    return this.hitSkyCreatureById(locked.id);
   }
 
   /**
@@ -1325,7 +1485,7 @@ export class ARRenderer {
     });
   }
 
-  spawnCreaturePopBurst(x, y, z) {
+  spawnCreaturePopBurst(x, y, z, count = 16) {
     const textures = [
       this.propTex.burstStarGold,
       this.propTex.burstStarBlaze,
@@ -1333,7 +1493,7 @@ export class ARRenderer {
       this.propTex.burstConfettiBlaze,
       this.propTex.burstConfettiPaper,
     ];
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < count; i++) {
       const tex = textures[i % textures.length];
       const mat = new THREE.MeshBasicMaterial({
         map: tex,
@@ -1373,6 +1533,17 @@ export class ARRenderer {
       c.ringMesh.geometry.dispose();
       c.ringMesh.material.dispose();
     }
+    if (c.shieldMesh) {
+      c.shieldMesh.geometry.dispose();
+      c.shieldMesh.material.dispose();
+    }
+    if (c.hpMesh) {
+      c.hpMesh.geometry.dispose();
+      c.hpMesh.material.dispose();
+    }
+    if (c.hpTex) {
+      c.hpTex.dispose();
+    }
   }
 
   _clearSkyCreatures() {
@@ -1382,9 +1553,39 @@ export class ARRenderer {
     this.skyCreatures = [];
   }
 
+  _pickNextSkyCreatureSpec() {
+    const pests = this.skyCreatureSpecs.filter((s) => s.tier === 'pest');
+    const monsters = this.skyCreatureSpecs.filter((s) => s.tier === 'monster');
+    const bosses = this.skyCreatureSpecs.filter((s) => s.tier === 'boss');
+    const hasBossActive = this.skyCreatures.some((c) => c.spec.tier === 'boss');
+
+    // Spawn the Crowned Sky Wyvern Mini-Boss every 4th kill (or 5th spawn if none active yet!)
+    if (
+      bosses.length > 0 &&
+      !hasBossActive &&
+      ((this._skyKillCount > 0 && this._skyKillCount % 4 === 0) || this._skySpawnCount === 4)
+    ) {
+      return bosses[0];
+    }
+
+    // 1st spawn = quick warm-up pest; 2nd spawn = guaranteed multi-hit monster so player meets them fast!
+    if (this._skySpawnCount === 0 && pests.length > 0) {
+      return pests[Math.floor(Math.random() * pests.length)];
+    }
+    if (this._skySpawnCount === 1 && monsters.length > 0) {
+      return monsters[Math.floor(Math.random() * monsters.length)];
+    }
+
+    // Mix 55% multi-hit complex monsters and 45% fast 1-HP Nano Banana pests!
+    const pickMonster = monsters.length > 0 && (pests.length === 0 || Math.random() < 0.55);
+    const pool = pickMonster ? monsters : pests.length ? pests : this.skyCreatureSpecs;
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
   _spawnSkyCreature(effectiveHeadingDeg) {
     if (!this.skyCreatureSpecs || !this.skyCreatureSpecs.length || !this.buddy.visible) return;
-    const spec = this.skyCreatureSpecs[Math.floor(Math.random() * this.skyCreatureSpecs.length)];
+    const spec = this._pickNextSkyCreatureSpec();
+    this._skySpawnCount += 1;
     const bx = this.buddy.position.x;
     const bz = this.buddy.position.z;
 
@@ -1395,16 +1596,16 @@ export class ARRenderer {
     const rightZ = Math.sin(headRad);
 
     const side = Math.random() < 0.5 ? -1 : 1;
-    const lateral = side * (2.6 + Math.random() * 2.5);
-    const ahead = 1.4 + Math.random() * 2.8;
+    const lateral = side * (2.5 + Math.random() * 2.4);
+    const ahead = 1.6 + Math.random() * 2.6;
     const spawnX = bx + rightX * lateral + fwdX * ahead;
     const spawnZ = bz + rightZ * lateral + fwdZ * ahead;
-    const spawnY = 2.6 + Math.random() * 1.4;
+    const spawnY = (spec.tier === 'boss' ? 3.1 : 2.6) + Math.random() * 1.1;
 
     const group = new THREE.Group();
     group.position.set(spawnX, spawnY, spawnZ);
 
-    const size = 1.25 * spec.scale;
+    const size = 1.28 * spec.scale;
     const spriteMat = new THREE.MeshBasicMaterial({
       map: spec.frames[0],
       transparent: true,
@@ -1416,7 +1617,7 @@ export class ARRenderer {
     group.add(spriteMesh);
 
     const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xf4b400,
+      color: spec.tier === 'boss' ? 0xe52521 : 0xf4b400,
       transparent: true,
       opacity: 0.65,
       side: THREE.DoubleSide,
@@ -1429,23 +1630,81 @@ export class ARRenderer {
     ringMesh.position.z = -0.04;
     group.add(ringMesh);
 
-    this.skyCreatureGroup.add(group);
-    this.skyCreatures.push({
+    // Shimmering cobalt-gold magic shield bubble for the Sky Wyvern Boss!
+    let shieldMesh = null;
+    if (spec.mechanic === 'shield-boss') {
+      const shieldMat = new THREE.MeshBasicMaterial({
+        color: 0x3b82f6,
+        transparent: true,
+        opacity: 0.32,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      shieldMesh = new THREE.Mesh(new THREE.CircleGeometry(size * 0.58, 28), shieldMat);
+      shieldMesh.position.z = 0.05;
+      shieldMesh.visible = false;
+      group.add(shieldMesh);
+    }
+
+    // Crisp floating comic HP bar above multi-hit monsters & bosses (hp > 1)
+    let hpCanvas = null;
+    let hpTex = null;
+    let hpMesh = null;
+    if (spec.hp > 1) {
+      hpCanvas = document.createElement('canvas');
+      hpCanvas.width = 160;
+      hpCanvas.height = 42;
+      hpTex = new THREE.CanvasTexture(hpCanvas);
+      hpTex.colorSpace = THREE.SRGBColorSpace;
+      const hpMat = new THREE.MeshBasicMaterial({
+        map: hpTex,
+        transparent: true,
+        opacity: 1,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      hpMesh = new THREE.Mesh(new THREE.PlaneGeometry(size * 0.78, size * 0.21), hpMat);
+      hpMesh.position.set(0, size * 0.58, 0.06);
+      group.add(hpMesh);
+    }
+
+    const creature = {
       id: this._skyNextId++,
       spec,
       group,
       spriteMesh,
       ringMesh,
+      shieldMesh,
+      hpCanvas,
+      hpTex,
+      hpMesh,
+      hp: spec.hp,
+      maxHp: spec.hp,
+      pendingHits: 0,
+      armorBroken: false,
+      shieldActive: false,
+      shieldTimer: 2.4, // Boss stays vulnerable first, then cycles shield!
+      hitFlashTimer: 0,
+      stunTimer: 0,
+      blinkFadeTimer: 0,
       phase: 'swoop', // 'swoop' -> 'dive' -> 'retreat'
       phaseTimer: 0,
-      swoopDuration: 3.0 + Math.random() * 1.8,
+      swoopDuration: (spec.tier === 'boss' ? 4.4 : 3.0) + Math.random() * 1.6,
       orbitAngle: Math.atan2(spawnZ - bz, spawnX - bx),
       orbitDir: side,
-      orbitRadius: 2.3 + Math.random() * 1.2,
-      baseY: 2.0 + Math.random() * 0.75,
+      orbitRadius: (spec.tier === 'boss' ? 3.2 : 2.3) + Math.random() * 1.1,
+      baseY: (spec.tier === 'boss' ? 2.5 : 2.0) + Math.random() * 0.7,
       bobPhase: Math.random() * Math.PI * 2,
       flapOffset: Math.random() * 10,
-    });
+    };
+
+    if (hpMesh) this._redrawMonsterHpBar(creature);
+    this.skyCreatureGroup.add(group);
+    this.skyCreatures.push(creature);
+
+    if (spec.tier === 'boss' && typeof this.onBossSpawned === 'function') {
+      this.onBossSpawned({ name: spec.name, maxHp: spec.hp });
+    }
   }
 
   _updateSkyCreatures(dt, elapsed, effectiveHeadingDeg, paused = false) {
@@ -1481,21 +1740,57 @@ export class ARRenderer {
         continue;
       }
 
-      if (c.phase === 'swoop') {
+      if (c.hitFlashTimer > 0) {
+        c.hitFlashTimer = Math.max(0, c.hitFlashTimer - dt);
+      }
+      if (c.stunTimer > 0) {
+        c.stunTimer = Math.max(0, c.stunTimer - dt);
+      }
+      if (c.blinkFadeTimer > 0) {
+        c.blinkFadeTimer = Math.max(0, c.blinkFadeTimer - dt);
+      }
+
+      // Sky Wyvern Boss Shield Cycle (3.0s vulnerable <-> 1.6s shimmering magic shield!)
+      if (c.spec.mechanic === 'shield-boss') {
+        c.shieldTimer -= dt;
+        if (c.shieldTimer <= 0) {
+          c.shieldActive = !c.shieldActive;
+          c.shieldTimer = c.shieldActive ? 1.65 : 3.1;
+          if (c.shieldMesh) c.shieldMesh.visible = c.shieldActive;
+          this._redrawMonsterHpBar(c);
+        }
+        if (c.shieldMesh && c.shieldActive) {
+          c.shieldMesh.material.opacity = 0.24 + 0.14 * Math.sin(elapsed * 10);
+          c.shieldMesh.scale.setScalar(1 + 0.05 * Math.sin(elapsed * 10));
+        }
+      }
+
+      if (c.stunTimer > 0) {
+        // Stunned wobble recoil after armor crack / boss hit
+        c.spriteMesh.rotation.z = Math.sin(elapsed * 38) * 0.32;
+      } else if (c.phase === 'swoop') {
         c.orbitAngle += dt * c.orbitDir * (0.95 + c.spec.speed * 0.2);
         const targetX = bx + Math.cos(c.orbitAngle) * c.orbitRadius;
         const targetZ = bz + Math.sin(c.orbitAngle) * c.orbitRadius;
         const targetY = c.baseY + Math.sin(elapsed * 3.4 + c.bobPhase) * 0.35;
-        const lerpT = Math.min(1, dt * 2.2);
+        const lerpT = Math.min(1, dt * (c.spec.mechanic === 'dodge' ? 4.4 : 2.3));
         c.group.position.x += (targetX - c.group.position.x) * lerpT;
         c.group.position.y += (targetY - c.group.position.y) * lerpT;
         c.group.position.z += (targetZ - c.group.position.z) * lerpT;
 
-        c.ringMesh.material.color.setHex(0xf4b400);
-        c.ringMesh.material.opacity = 0.42 + 0.22 * Math.sin(elapsed * 5 + c.bobPhase);
-        c.ringMesh.scale.setScalar(1 + 0.06 * Math.sin(elapsed * 5 + c.bobPhase));
+        if (c.shieldActive) {
+          c.ringMesh.material.color.setHex(0x3b82f6);
+          c.ringMesh.material.opacity = 0.85;
+          c.ringMesh.scale.setScalar(1.16 + 0.06 * Math.sin(elapsed * 10));
+        } else {
+          c.ringMesh.material.color.setHex(
+            c.spec.mechanic === 'armor' && !c.armorBroken ? 0xd97706 : 0xf4b400
+          );
+          c.ringMesh.material.opacity = 0.44 + 0.22 * Math.sin(elapsed * 5 + c.bobPhase);
+          c.ringMesh.scale.setScalar(1 + 0.06 * Math.sin(elapsed * 5 + c.bobPhase));
+        }
 
-        if (c.phaseTimer >= c.swoopDuration) {
+        if (c.phaseTimer >= c.swoopDuration && !c.shieldActive) {
           c.phase = 'dive';
           c.phaseTimer = 0;
         }
@@ -1552,7 +1847,7 @@ export class ARRenderer {
         }
       }
 
-      // 2-frame Nano Banana wing-flap cycle + banking tilt + billboard facing camera
+      // 2-frame wing-flap cycle + hit-flash recoil + yokai blink fade + billboard facing camera
       const flapRate = c.phase === 'dive' ? c.spec.flapHz * 1.45 : c.spec.flapHz;
       const frameIdx = Math.floor((elapsed + c.flapOffset) * flapRate) % 2;
       const frameTex = c.spec.frames[frameIdx];
@@ -1560,8 +1855,14 @@ export class ARRenderer {
         c.spriteMesh.material.map = frameTex;
         c.spriteMesh.material.needsUpdate = true;
       }
-      c.spriteMesh.rotation.z =
-        Math.sin(elapsed * 7 + c.bobPhase) * (c.phase === 'dive' ? 0.18 : 0.1);
+      if (c.stunTimer <= 0) {
+        c.spriteMesh.rotation.z =
+          Math.sin(elapsed * 7 + c.bobPhase) * (c.phase === 'dive' ? 0.18 : 0.1);
+      }
+      const flashScale = c.hitFlashTimer > 0 ? 1 + (c.hitFlashTimer / 0.24) * 0.24 : 1;
+      c.spriteMesh.scale.setScalar(flashScale);
+      c.spriteMesh.material.color.setHex(c.hitFlashTimer > 0.08 ? 0xffe4b5 : 0xffffff);
+      c.spriteMesh.material.opacity = c.blinkFadeTimer > 0 ? 1 - c.blinkFadeTimer / 0.48 : 1;
       c.group.lookAt(camLocal);
     }
   }

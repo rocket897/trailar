@@ -283,3 +283,87 @@ export function playWeaponThrow(type = 'shuriken') {
 
   vibrate(16);
 }
+
+/**
+ * Heavy armor-crack / monster damage thud when hitting a multi-HP monster!
+ */
+export function playMonsterHit(hpLeft = 1, maxHp = 2) {
+  const ctx = ensureContext();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  const progress = 1 - hpLeft / Math.max(1, maxHp);
+  const pitch = 210 + progress * 240;
+
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'sawtooth';
+  osc.frequency.setValueAtTime(pitch * 1.4, now);
+  osc.frequency.exponentialRampToValueAtTime(pitch * 0.55, now + 0.11);
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.exponentialRampToValueAtTime(0.16, now + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.13);
+
+  playTone(520 + progress * 300, 0.03, 0.09, 'triangle', 0.11);
+  vibrate([22, 18, 22]);
+}
+
+/**
+ * Metallic deflect clang when hitting the Sky Wyvern's active magic shield!
+ */
+export function playShieldClang() {
+  const ctx = ensureContext();
+  if (!ctx) return;
+  playTone(980, 0, 0.11, 'square', 0.09);
+  playTone(1420, 0.015, 0.14, 'triangle', 0.1);
+  playTone(740, 0.04, 0.12, 'sine', 0.09);
+  vibrate([30, 20, 15]);
+}
+
+/**
+ * Playful yokai vanish-poof chime when Lantern Ghost blinks to the other side!
+ */
+export function playBlinkPoof() {
+  const ctx = ensureContext();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(880, now);
+  osc.frequency.exponentialRampToValueAtTime(260, now + 0.12);
+  osc.frequency.exponentialRampToValueAtTime(1120, now + 0.22);
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.exponentialRampToValueAtTime(0.13, now + 0.02);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.25);
+  vibrate(25);
+}
+
+/**
+ * Dramatic mini-boss arrival horn when the Crowned Sky Wyvern swoops in!
+ */
+export function playBossAlert() {
+  playTone(220, 0.0, 0.16, 'sawtooth', 0.1);
+  playTone(261.63, 0.14, 0.16, 'sawtooth', 0.1);
+  playTone(329.63, 0.28, 0.26, 'sawtooth', 0.12);
+  playTone(440, 0.32, 0.34, 'triangle', 0.13);
+  vibrate([50, 40, 50, 40, 110]);
+}
+
+/**
+ * Epic celebratory boss-slain chord when knocking out a multi-HP Sky Wyvern!
+ */
+export function playBossDefeat() {
+  const notes = [392.0, 523.25, 659.25, 783.99, 1046.5, 1318.5];
+  notes.forEach((f, i) => {
+    playTone(f, i * 0.07, i === notes.length - 1 ? 0.45 : 0.16, 'triangle', 0.14);
+  });
+  vibrate([60, 40, 60, 40, 140]);
+}
