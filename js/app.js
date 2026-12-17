@@ -23,7 +23,7 @@ import {
 import { SensorController } from './sensors.js?v=61';
 import { ARRenderer } from './ar-renderer.js?v=58';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
-import { YoloObstacleDetector } from './yolo-detector.js?v=67';
+import { YoloObstacleDetector, YOLO_MODELS } from './yolo-detector.js?v=68';
 import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=62';
 import {
   drawHandshakeQrCanvas,
@@ -71,6 +71,7 @@ const AUTO_REROUTE_COOLDOWN_MS = 12000;
 const ACTIVE_TRAIL_STORAGE_KEY = 'bibo_active_trail_v1';
 const ACTIVE_TRAIL_TTL_MS = 2 * 60 * 60 * 1000; // Preserve unfinished solo trail for 2 hours
 const YOLO_PREF_STORAGE_KEY = 'bibo_yolo_enabled_v1';
+const YOLO_MODEL_STORAGE_KEY = 'bibo_yolo_model_v1';
 
 function isMobileDevice() {
   if (navigator.userAgentData && navigator.userAgentData.mobile === true) {
@@ -101,16 +102,30 @@ class TrailApp {
       this.showToast(`Bibo spotted Bibo #${targetNum} (${partner?.name || 'Explorer'}) ahead!`);
     };
     this.opticalFlow = new OpticalFlowStabilizer(64, 48);
-    this.yolo = new YoloObstacleDetector(this.dom.yoloCanvas);
+    let savedYoloModel = 'v8n-seg';
+    try {
+      const storedModel = localStorage.getItem(YOLO_MODEL_STORAGE_KEY);
+      if (storedModel && YOLO_MODELS.some((m) => m.id === storedModel)) {
+        savedYoloModel = storedModel;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    this.yolo = new YoloObstacleDetector(this.dom.yoloCanvas, savedYoloModel);
     this.yolo.onResult = ({ count }) => {
-      if (!this.yolo.enabled) return;
-      this._setYoloButtonState('active', count > 0 ? `YOLO · ${count}` : 'YOLO ON');
+      if (!this.yolo.enabled || this.yolo.loading) return;
+      this._setYoloButtonState(
+        'active',
+        count > 0 ? `${this.yolo.modelName} · ${count}` : `${this.yolo.modelName}`
+      );
     };
     this.yolo.onError = (message) => {
       if (!this.yolo.enabled) return;
       this.showToast(`YOLO error: ${String(message).slice(0, 72)}`);
     };
     this._yoloWanted = false;
+    this._switchingYoloModelId = null;
+    this._lastPerfUiAt = 0;
     try {
       this._yoloWanted = localStorage.getItem(YOLO_PREF_STORAGE_KEY) === '1';
     } catch {
@@ -242,6 +257,14 @@ class TrailApp {
       btnYoloRadar: $('btn-yolo-radar'),
       yoloRadarLabel: $('yolo-radar-label'),
       yoloAlertPill: $('yolo-alert-pill'),
+      perfStatsBar: $('perf-stats-bar'),
+      perfFps: $('perf-fps'),
+      perfCpu: $('perf-cpu'),
+      perfRamKey: $('perf-ram-key'),
+      perfRam: $('perf-ram'),
+      perfInferWrap: $('perf-infer-wrap'),
+      perfMs: $('perf-ms'),
+      yoloModelBar: $('yolo-model-bar'),
       questPill: $('quest-pill'),
       duoPill: $('duo-pill'),
       duoText: $('duo-text'),
@@ -685,6 +708,16 @@ class TrailApp {
     // Bottom dock buttons — 1-tap SHARE SNAP while running (no extra modal); DETOUR switches to nearest live Bibo
     if (this.dom.btnYoloRadar) {
       this.dom.btnYoloRadar.addEventListener('click', () => this._toggleYoloRadar());
+    }
+    if (this.dom.yoloModelBar) {
+      this.dom.yoloModelBar.addEventListener('click', (e) => {
+        const chip = e.target.closest('.yolo-model-chip[data-model]');
+        if (!chip) return;
+        const modelId = chip.getAttribute('data-model');
+        if (modelId) {
+          this._switchYoloModel(modelId);
+        }
+      });
     }
     if (this.dom.btnSnapPostcard) {
       this.dom.btnSnapPostcard.addEventListener('click', () => this._snapAndShareInRun());
@@ -2675,6 +2708,7 @@ class TrailApp {
 
   _startLoop() {
     this.ar.startLoop((now, xrFrame) => {
+      const frameStart = performance.now();
       const dt = Math.min((now - this._lastFrameTime) / 1000, 0.1);
       this._lastFrameTime = now;
 
@@ -2737,7 +2771,120 @@ class TrailApp {
       }
 
       this._updateGameplayAndHUD();
+
+      this.yolo.recordFrameSample(performance.now() - frameStart, now);
+      this._updatePerfHUD(now);
     });
+  }
+
+  _updatePerfHUD(now) {
+    if (!this.dom.perfStatsBar || now - this._lastPerfUiAt < 500) return;
+    this._lastPerfUiAt = now;
+
+    const s = this.yolo.getPerfStats(now);
+    if (this.dom.perfFps) {
+      this.dom.perfFps.textContent = s.fps > 0 ? String(s.fps) : '--';
+      this.dom.perfFps.classList.toggle('bad', s.fps > 0 && s.fps < 28);
+      this.dom.perfFps.classList.toggle('warn', s.fps >= 28 && s.fps < 48);
+    }
+    if (this.dom.perfCpu) {
+      this.dom.perfCpu.textContent = `${s.cpuPct}%`;
+      this.dom.perfCpu.classList.toggle('bad', s.cpuPct > 75);
+      this.dom.perfCpu.classList.toggle('warn', s.cpuPct >= 45 && s.cpuPct <= 75);
+    }
+    if (this.dom.perfRam && this.dom.perfRamKey) {
+      if (s.ramMeasured && s.ramMb > 0) {
+        this.dom.perfRamKey.textContent = 'RAM';
+        this.dom.perfRam.textContent = `${s.ramMb}MB`;
+      } else if (s.modelMb > 0) {
+        this.dom.perfRamKey.textContent = 'MOD';
+        this.dom.perfRam.textContent = `${s.modelMb}MB`;
+      } else {
+        this.dom.perfRamKey.textContent = 'RAM';
+        this.dom.perfRam.textContent = '—';
+      }
+    }
+    if (this.dom.perfInferWrap && this.dom.perfMs) {
+      const showInfer = this.yolo.enabled && !this.yolo.loading;
+      this.dom.perfInferWrap.classList.toggle('hidden', !showInfer);
+      if (showInfer) {
+        this.dom.perfMs.textContent =
+          s.latencyMs > 0 ? `${s.latencyMs}ms · ${s.yoloHz.toFixed(1)}Hz` : '…';
+      }
+    }
+  }
+
+  _syncYoloModelBar() {
+    const bar = this.dom.yoloModelBar;
+    if (!bar) return;
+    const visible = this.yolo.enabled || this.yolo.loading || Boolean(this._switchingYoloModelId);
+    bar.classList.toggle('hidden', !visible);
+    if (!visible) return;
+
+    const chips = bar.querySelectorAll('.yolo-model-chip[data-model]');
+    for (let i = 0; i < chips.length; i++) {
+      const chip = chips[i];
+      const id = chip.getAttribute('data-model');
+      const isLoadingThis =
+        (this._switchingYoloModelId && id === this._switchingYoloModelId) ||
+        (this.yolo.loading && !this._switchingYoloModelId && id === this.yolo.modelId);
+      const isActive = !isLoadingThis && id === this.yolo.modelId && this.yolo.enabled;
+      chip.classList.toggle('loading', Boolean(isLoadingThis));
+      chip.classList.toggle('active', Boolean(isActive));
+      chip.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    }
+  }
+
+  async _switchYoloModel(modelId) {
+    unlockAudio();
+    if (this.yolo.loading) return;
+    const spec = YOLO_MODELS.find((m) => m.id === modelId);
+    if (!spec) return;
+    if (this.yolo.enabled && this.yolo.isReady && this.yolo.modelId === modelId) return;
+
+    try {
+      localStorage.setItem(YOLO_MODEL_STORAGE_KEY, modelId);
+    } catch {
+      // ignore storage errors
+    }
+
+    this._switchingYoloModelId = modelId;
+    this._syncYoloModelBar();
+    this._setYoloButtonState('loading', `${spec.shortName} …`);
+
+    try {
+      await this.yolo.switchModel(modelId, (msg, pct) => {
+        const shortLbl =
+          typeof pct === 'number' && pct > 0 && pct < 100
+            ? `${spec.shortName} ${pct}%`
+            : `${spec.shortName} …`;
+        this._setYoloButtonState('loading', shortLbl);
+      });
+
+      this._switchingYoloModelId = null;
+      if (this.ar.isXRActive || !this.sensors.cameraActive) {
+        this._setYoloButtonState('off', 'YOLO');
+        this._syncYoloModelBar();
+        return;
+      }
+
+      this.yolo.setEnabled(true);
+      this._yoloWanted = true;
+      this._setYoloButtonState('active', this.yolo.modelName);
+      this._syncYoloModelBar();
+      const mb =
+        this.yolo.modelByteSize > 0
+          ? `${(this.yolo.modelByteSize / 1048576).toFixed(1)} MB`
+          : spec.sizeLabel;
+      this.showToast(`Switched to ${spec.shortName} (${mb} · ${spec.tag})`);
+    } catch (err) {
+      console.warn('[bibo.run] YOLO model switch failed:', err);
+      this._switchingYoloModelId = null;
+      this.yolo.setEnabled(false);
+      this._setYoloButtonState('off', 'YOLO');
+      this._syncYoloModelBar();
+      this.showToast(`Could not load ${spec.shortName} — check connection and retry.`);
+    }
   }
 
   _setYoloButtonState(state, label = 'YOLO') {
@@ -2807,16 +2954,20 @@ class TrailApp {
 
     try {
       if (!this.yolo.isReady) {
-        this._setYoloButtonState('loading', 'YOLO …');
+        this._setYoloButtonState('loading', `${this.yolo.modelName} …`);
+        this._syncYoloModelBar();
         await this.yolo.load((msg, pct) => {
           const shortLbl =
-            typeof pct === 'number' && pct > 0 && pct < 100 ? `YOLO ${pct}%` : 'YOLO …';
+            typeof pct === 'number' && pct > 0 && pct < 100
+              ? `${this.yolo.modelName} ${pct}%`
+              : `${this.yolo.modelName} …`;
           this._setYoloButtonState('loading', shortLbl);
         });
       }
 
       if (this.ar.isXRActive || !this.sensors.cameraActive) {
         this._setYoloButtonState('off', 'YOLO');
+        this._syncYoloModelBar();
         return;
       }
 
@@ -2827,16 +2978,21 @@ class TrailApp {
       } catch {
         // ignore storage errors
       }
-      this._setYoloButtonState('active', this.yolo.hasSegmentation ? 'SEG ON' : 'YOLO ON');
+      this._setYoloButtonState('active', this.yolo.modelName);
+      this._syncYoloModelBar();
       if (!silent) {
         const modeTag = this.yolo.backend === 'webgpu' ? 'WebGPU Worker' : 'WASM Worker';
-        const segTag = this.yolo.hasSegmentation ? 'YOLO-Seg outlines' : 'YOLO radar';
-        this.showToast(`${segTag} ON (${modeTag} · ${this.yolo.inputSize}px · 60 FPS AR)`);
+        const mb =
+          this.yolo.modelByteSize > 0
+            ? ` · ${(this.yolo.modelByteSize / 1048576).toFixed(1)} MB`
+            : '';
+        this.showToast(`${this.yolo.modelName} ON (${modeTag}${mb} · ${this.yolo.inputSize}px)`);
       }
     } catch (err) {
       console.warn('[bibo.run] YOLO radar load failed:', err);
       this.yolo.setEnabled(false);
       this._setYoloButtonState('off', 'YOLO');
+      this._syncYoloModelBar();
       if (!silent) {
         this.showToast('Could not load YOLO model — check connection and try again.');
       }
@@ -2856,6 +3012,7 @@ class TrailApp {
         // ignore
       }
       this._setYoloButtonState('off', 'YOLO');
+      this._syncYoloModelBar();
       this._syncYoloAlertUI(this.yolo.guidance);
       this.showToast('YOLO obstacle radar OFF');
       return;

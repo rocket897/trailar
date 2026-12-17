@@ -1,10 +1,48 @@
-// bibo.run — Frame-Drop-Free YOLOv8n-Seg Instance Segmentation (Web Worker + Zero-Copy ImageBitmap)
+// bibo.run — Frame-Drop-Free Multi-Model YOLO Vision (Web Worker + Zero-Copy ImageBitmap)
 // Offloads model download, preprocessing, ONNX Runtime Web (SIMD WASM), NMS, mask contour tracing,
-// and 3-lane clearance completely into `js/yolo-worker.js` so the main AR thread stays at 60 FPS.
+// pose skeletons, and 3-lane clearance completely into `js/yolo-worker.js` so AR stays at 60 FPS.
 
-const WORKER_URL = new URL('./yolo-worker.js?v=67', import.meta.url);
+const WORKER_URL = new URL('./yolo-worker.js?v=68', import.meta.url);
 
-// Standard 80 COCO class names used by YOLOv8n
+export const YOLO_MODELS = [
+  {
+    id: 'v8n-seg',
+    shortName: 'v8n-Seg',
+    sizeLabel: '13.8M',
+    tag: 'Outlines',
+    task: 'seg',
+  },
+  {
+    id: 'v10n-q8',
+    shortName: 'v10n Q8',
+    sizeLabel: '2.7M',
+    tag: 'Fast',
+    task: 'det-v10',
+  },
+  {
+    id: 'v8n-det',
+    shortName: 'v8n Box',
+    sizeLabel: '12.8M',
+    tag: 'Boxes',
+    task: 'det',
+  },
+  {
+    id: 'v10n-fp32',
+    shortName: 'v10n FP32',
+    sizeLabel: '9.4M',
+    tag: 'NMS-Free',
+    task: 'det-v10',
+  },
+  {
+    id: 'v8n-pose',
+    shortName: 'v8n-Pose',
+    sizeLabel: '3.8M',
+    tag: 'Skeleton',
+    task: 'pose',
+  },
+];
+
+// Standard 80 COCO class names
 export const COCO_CLASSES = [
   'person', 'bicycle', 'car', 'motorcycle', 'airplane', 'bus', 'train', 'truck', 'boat',
   'traffic light', 'fire hydrant', 'stop sign', 'parking meter', 'bench', 'bird', 'cat',
@@ -19,6 +57,16 @@ export const COCO_CLASSES = [
   'toothbrush',
 ];
 
+// 17-keypoint COCO human skeleton bone pairs
+const POSE_EDGES = [
+  [0, 1], [0, 2], [1, 3], [2, 4], // head
+  [5, 6], [5, 11], [6, 12], [11, 12], // torso
+  [5, 7], [7, 9], // left arm
+  [6, 8], [8, 10], // right arm
+  [11, 13], [13, 15], // left leg
+  [12, 14], [14, 16], // right leg
+];
+
 function createClearGuidance() {
   return {
     status: 'clear', // 'clear' | 'steer-left' | 'steer-right' | 'stop'
@@ -30,7 +78,7 @@ function createClearGuidance() {
 }
 
 export class YoloObstacleDetector {
-  constructor(overlayCanvas) {
+  constructor(overlayCanvas, initialModelId = 'v8n-seg') {
     this.overlayCanvas = overlayCanvas;
     this.ctx = overlayCanvas ? overlayCanvas.getContext('2d') : null;
 
@@ -40,7 +88,15 @@ export class YoloObstacleDetector {
     this.enabled = false;
     this.runningInference = false;
     this.backend = 'wasm';
-    this.hasSegmentation = false;
+
+    const validModel = YOLO_MODELS.find((m) => m.id === initialModelId) || YOLO_MODELS[0];
+    this.modelId = validModel.id;
+    this.modelName = validModel.shortName;
+    this.activeTask = validModel.task;
+    this.hasSegmentation = validModel.task === 'seg';
+    this.hasPose = validModel.task === 'pose';
+    this.modelByteSize = 0;
+
     this.inputSize = 640;
     this._workerSupportsOffscreen = true;
     this._consecutiveErrors = 0;
@@ -48,15 +104,26 @@ export class YoloObstacleDetector {
     this.onError = null;
 
     // Adaptive pacing: leaves generous breathing room between background WASM inferences
-    this.minIntervalMs = 260;
+    this.minIntervalMs = 180;
     this.maxIntervalMs = 950;
-    this.intervalMs = 300;
+    this.intervalMs = 260;
     this.lastInferenceTime = 0;
     this.lastResultAt = 0;
     this.lastLatencyMs = 0;
+    this.lastInferMs = 0;
+    this.lastWorkerHeapBytes = 0;
     this.lastMaxScore = 0;
     this.lastTopLabel = '';
     this.lastAvgLuma = 0;
+
+    // Live FPS / CPU / RAM telemetry trackers
+    this._fpsWindowStart = performance.now();
+    this._fpsFrameCount = 0;
+    this._currentFps = 0;
+    this._lastFrameStamp = performance.now();
+    this._emaFrameDeltaMs = 16.67;
+    this._emaMainWorkMs = 1.5;
+    this._workerRuns = []; // [{ at, ms }] within rolling 2500ms window
 
     // Only created lazily if browser lacks OffscreenCanvas 2D in Worker
     this._fallbackCanvas = null;
@@ -92,10 +159,96 @@ export class YoloObstacleDetector {
   }
 
   /**
-   * Spawn the YOLO Web Worker and initialize YOLOv8n off the main thread.
+   * Call once per animation frame with the main-thread work duration (ms) to compute live FPS & CPU%.
    */
-  async load(onProgress = () => {}) {
-    if (this._ready) return true;
+  recordFrameSample(workMs, now = performance.now()) {
+    const delta = now - this._lastFrameStamp;
+    this._lastFrameStamp = now;
+    if (delta > 0 && delta < 250) {
+      this._emaFrameDeltaMs = this._emaFrameDeltaMs * 0.9 + delta * 0.1;
+    }
+    if (typeof workMs === 'number' && workMs >= 0 && workMs < 250) {
+      this._emaMainWorkMs = this._emaMainWorkMs * 0.88 + workMs * 0.12;
+    }
+
+    this._fpsFrameCount += 1;
+    const elapsed = now - this._fpsWindowStart;
+    if (elapsed >= 500) {
+      this._currentFps = Math.round((this._fpsFrameCount * 1000) / elapsed);
+      this._fpsFrameCount = 0;
+      this._fpsWindowStart = now;
+    }
+  }
+
+  /**
+   * Return live FPS, CPU%, RAM MB, inference ms, Hz, and active model info for HUD comparison.
+   */
+  getPerfStats(now = performance.now()) {
+    // Prune worker inference samples older than 2.5s
+    const windowMs = 2500;
+    const cutoff = now - windowMs;
+    while (this._workerRuns.length > 0 && this._workerRuns[0].at < cutoff) {
+      this._workerRuns.shift();
+    }
+
+    let workerBusyMs = 0;
+    for (let i = 0; i < this._workerRuns.length; i++) {
+      workerBusyMs += this._workerRuns[i].ms;
+    }
+    const workerCpuPct = this.enabled
+      ? Math.min(100, Math.round((workerBusyMs / windowMs) * 100))
+      : 0;
+    const yoloHz = this.enabled
+      ? Math.round((this._workerRuns.length / (windowMs / 1000)) * 10) / 10
+      : 0;
+
+    const mainCpuPct = Math.min(
+      100,
+      Math.round((this._emaMainWorkMs / Math.max(8, this._emaFrameDeltaMs)) * 100)
+    );
+    const cpuPct = Math.min(100, mainCpuPct + workerCpuPct);
+
+    let mainHeapBytes = 0;
+    let ramMeasured = false;
+    try {
+      if (performance && performance.memory && performance.memory.usedJSHeapSize) {
+        mainHeapBytes = performance.memory.usedJSHeapSize;
+        ramMeasured = true;
+      }
+    } catch {
+      // Non-Chromium browsers do not expose performance.memory
+    }
+
+    const workerHeapBytes = this.worker ? this.lastWorkerHeapBytes || 0 : 0;
+    const activeWasmEstBytes = this._ready && this.modelByteSize > 0 ? this.modelByteSize * 1.8 : 0;
+    const totalRamBytes = mainHeapBytes + workerHeapBytes + activeWasmEstBytes;
+
+    return {
+      fps: this._currentFps,
+      cpuPct,
+      mainCpuPct,
+      workerCpuPct,
+      ramMb: totalRamBytes > 0 ? Math.round(totalRamBytes / 1048576) : 0,
+      ramMeasured,
+      modelMb: this.modelByteSize > 0 ? Math.round((this.modelByteSize / 1048576) * 10) / 10 : 0,
+      latencyMs: this.enabled ? this.lastLatencyMs : 0,
+      inferMs: this.enabled ? this.lastInferMs : 0,
+      yoloHz,
+      modelId: this.modelId,
+      modelName: this.modelName,
+      task: this.activeTask,
+      cores: (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 4,
+    };
+  }
+
+  /**
+   * Spawn the YOLO Web Worker and initialize the selected YOLO model off the main thread.
+   */
+  async load(onProgress = () => {}, modelId = this.modelId) {
+    const valid = YOLO_MODELS.find((m) => m.id === modelId);
+    const targetId = valid ? valid.id : this.modelId;
+
+    if (this._ready && this.modelId === targetId) return true;
     if (this._pendingInit) {
       this._onProgress = onProgress;
       return this._pendingInit.promise;
@@ -105,7 +258,22 @@ export class YoloObstacleDetector {
       throw new Error('Web Workers are not supported in this browser');
     }
 
+    this.modelId = targetId;
+    if (valid) {
+      this.modelName = valid.shortName;
+      this.activeTask = valid.task;
+    }
+
     this.loading = true;
+    this._ready = false;
+    this.runningInference = false;
+    this._workerRuns = [];
+    this.lastLatencyMs = 0;
+    this.lastInferMs = 0;
+    this.detections = [];
+    this._displayBoxes = [];
+    this.guidance = createClearGuidance();
+    this.clearOverlay();
     this._onProgress = onProgress;
 
     this._pendingInit = {};
@@ -115,15 +283,24 @@ export class YoloObstacleDetector {
     });
 
     try {
+      const hadWorker = Boolean(this.worker);
       this._spawnWorker();
       this.worker.postMessage({
-        type: 'init',
+        type: hadWorker ? 'switch-model' : 'init',
+        modelId: targetId,
       });
       return await this._pendingInit.promise;
     } finally {
       this.loading = false;
       this._pendingInit = null;
     }
+  }
+
+  /**
+   * Hot-switch to another YOLO model inside the existing Web Worker, releasing the old session first.
+   */
+  async switchModel(modelId, onProgress = () => {}) {
+    return this.load(onProgress, modelId);
   }
 
   _spawnWorker() {
@@ -145,36 +322,64 @@ export class YoloObstacleDetector {
         this._ready = true;
         this.inputSize = msg.inputSize || 640;
         this.backend = msg.backend || 'wasm';
+        this.modelId = msg.modelId || this.modelId;
+        this.modelName = msg.modelName || this.modelName;
+        this.activeTask = msg.task || this.activeTask;
+        this.modelByteSize = msg.modelByteSize || 0;
         this.hasSegmentation = Boolean(msg.hasSegmentation);
+        this.hasPose = Boolean(msg.hasPose);
         this._workerSupportsOffscreen = Boolean(msg.supportsOffscreen2d);
+        if (typeof msg.workerHeapBytes === 'number') {
+          this.lastWorkerHeapBytes = msg.workerHeapBytes;
+        }
         if (this._onProgress) {
-          const tag = this.hasSegmentation ? 'YOLO-Seg' : 'YOLO';
           this._onProgress(
-            `${tag} Ready (${this.backend.toUpperCase()} ${this.inputSize}px)`,
+            `${this.modelName} Ready (${this.backend.toUpperCase()} ${this.inputSize}px)`,
             100
           );
         }
         if (this._pendingInit) {
           this._pendingInit.resolve(true);
         }
+        if (this.enabled) {
+          this._needsRedraw = true;
+        }
         return;
       }
 
       if (msg.type === 'result') {
+        // Ignore stale results from a previous model during hot-switch
+        if (this.loading || (msg.modelId && msg.modelId !== this.modelId)) {
+          this.runningInference = false;
+          return;
+        }
+        const now = performance.now();
         this.runningInference = false;
         this._consecutiveErrors = 0;
         this.lastLatencyMs = msg.latencyMs || 0;
+        this.lastInferMs = msg.inferMs || this.lastLatencyMs;
         this.backend = msg.backend || this.backend;
         if (typeof msg.hasSegmentation === 'boolean') {
           this.hasSegmentation = msg.hasSegmentation;
         }
+        if (typeof msg.hasPose === 'boolean') {
+          this.hasPose = msg.hasPose;
+        }
+        if (typeof msg.modelByteSize === 'number' && msg.modelByteSize > 0) {
+          this.modelByteSize = msg.modelByteSize;
+        }
+        if (typeof msg.workerHeapBytes === 'number') {
+          this.lastWorkerHeapBytes = msg.workerHeapBytes;
+        }
         this.lastMaxScore = msg.maxScore || 0;
         this.lastTopLabel = msg.topLabel || '';
         this.lastAvgLuma = typeof msg.avgLuma === 'number' ? msg.avgLuma : 0;
-        this.lastResultAt = performance.now();
+        this.lastResultAt = now;
+
+        this._workerRuns.push({ at: now, ms: this.lastLatencyMs });
 
         // Adapt inference interval dynamically so background CPU never starves the 60 FPS AR loop
-        const targetInterval = Math.round(this.lastLatencyMs * 1.55);
+        const targetInterval = Math.round(this.lastLatencyMs * 1.45);
         this.intervalMs = Math.max(
           this.minIntervalMs,
           Math.min(this.maxIntervalMs, targetInterval)
@@ -191,6 +396,7 @@ export class YoloObstacleDetector {
             count: this.detections.length,
             latencyMs: this.lastLatencyMs,
             backend: this.backend,
+            modelId: this.modelId,
           });
         }
         return;
@@ -233,6 +439,9 @@ export class YoloObstacleDetector {
     }
     this._ready = false;
     this.runningInference = false;
+    this.lastWorkerHeapBytes = 0;
+    this.modelByteSize = 0;
+    this._workerRuns = [];
   }
 
   dispose() {
@@ -246,6 +455,7 @@ export class YoloObstacleDetector {
     if (!this.enabled) {
       this.detections = [];
       this._displayBoxes = [];
+      this._workerRuns = [];
       this.guidance = createClearGuidance();
       this._needsRedraw = false;
       this.clearOverlay();
@@ -265,7 +475,7 @@ export class YoloObstacleDetector {
    * Zero-copy async frame capture + worker inference keeps main-thread cost < 0.5 ms/frame.
    */
   tick(videoEl) {
-    if (!this.enabled || !this._ready || document.hidden) {
+    if (!this.enabled || !this._ready || this.loading || document.hidden) {
       this.clearOverlay();
       return this.guidance;
     }
@@ -307,7 +517,7 @@ export class YoloObstacleDetector {
   }
 
   async _dispatchFrameToWorker(videoEl) {
-    if (!this.worker || !this._ready) {
+    if (!this.worker || !this._ready || this.loading) {
       this.runningInference = false;
       return;
     }
@@ -319,11 +529,10 @@ export class YoloObstacleDetector {
     const S = this.inputSize;
 
     // Fast path: plain async createImageBitmap + zero-copy transfer into Worker OffscreenCanvas
-    // (Avoids resizeWidth/resizeHeight options which can mis-orient portrait Android camera frames)
     if (this._workerSupportsOffscreen && typeof createImageBitmap === 'function') {
       const bitmap = await createImageBitmap(videoEl);
 
-      if (!this.worker || !this.enabled) {
+      if (!this.worker || !this.enabled || this.loading) {
         bitmap.close();
         this.runningInference = false;
         return;
@@ -343,8 +552,7 @@ export class YoloObstacleDetector {
       return;
     }
 
-    // Fallback for older browsers lacking OffscreenCanvas 2D in Worker:
-    // Letterbox on a tiny canvas, then transfer raw RGBA ArrayBuffer zero-copy to Worker
+    // Fallback for older browsers lacking OffscreenCanvas 2D in Worker
     if (!this._fallbackCanvas || this._fallbackCanvas.width !== S) {
       this._fallbackCanvas = document.createElement('canvas');
       this._fallbackCanvas.width = S;
@@ -456,10 +664,66 @@ export class YoloObstacleDetector {
     ctx.closePath();
   }
 
+  _drawPoseSkeleton(ctx, d, color, isCloseObstacle, w) {
+    const kps = d.keypoints;
+    const kpThresh = 0.3;
+
+    // Draw anatomical bone connections with double-stroke neon glow
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let e = 0; e < POSE_EDGES.length; e++) {
+      const [a, b] = POSE_EDGES[e];
+      const ca = kps[a * 3 + 2];
+      const cb = kps[b * 3 + 2];
+      if (ca < kpThresh || cb < kpThresh) continue;
+      ctx.moveTo(kps[a * 3], kps[a * 3 + 1]);
+      ctx.lineTo(kps[b * 3], kps[b * 3 + 1]);
+    }
+    ctx.strokeStyle = isCloseObstacle ? 'rgba(255, 77, 26, 0.36)' : 'rgba(0, 229, 195, 0.34)';
+    ctx.lineWidth = 6.5;
+    ctx.stroke();
+
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.8;
+    ctx.stroke();
+
+    // Draw glowing joint dots
+    let topX = (d.sx1 + d.sx2) * 0.5;
+    let topY = d.sy1;
+    let foundTop = false;
+    for (let k = 0; k < 17; k++) {
+      const conf = kps[k * 3 + 2];
+      if (conf < kpThresh) continue;
+      const kx = kps[k * 3];
+      const ky = kps[k * 3 + 1];
+      if (!foundTop || ky < topY) {
+        topX = kx;
+        topY = ky;
+        foundTop = true;
+      }
+      ctx.beginPath();
+      ctx.arc(kx, ky, 4.0, 0, Math.PI * 2);
+      ctx.fillStyle = '#141914';
+      ctx.fill();
+      ctx.lineWidth = 2.0;
+      ctx.strokeStyle = color;
+      ctx.stroke();
+    }
+
+    const label = `POSE ${Math.round(d.score * 100)}%`;
+    const tw = ctx.measureText(label).width + 12;
+    const lx = Math.max(4, Math.min(w - tw - 4, topX - tw * 0.5));
+    const ty = Math.max(24, topY - 10);
+    ctx.fillStyle = isCloseObstacle ? 'rgba(255, 77, 26, 0.94)' : 'rgba(11, 24, 28, 0.88)';
+    ctx.fillRect(lx, ty - 17, tw, 18);
+    ctx.fillStyle = isCloseObstacle ? '#fff' : color;
+    ctx.fillText(label, lx + 6, ty - 4);
+  }
+
   /**
-   * Draw smooth silhouette outlines + translucent shape masks for ALL detected COCO objects
-   * (falling back to bounding boxes when a detection has no mask contour), plus a 3-lane
-   * clearance bar and a compact live inference telemetry tag.
+   * Draw smooth silhouette outlines (Seg), human skeletons (Pose), or bounding boxes (Det),
+   * plus a 3-lane clearance bar and a compact live inference telemetry tag.
    */
   _drawOverlay(now) {
     if (!this.ctx) return;
@@ -481,9 +745,9 @@ export class YoloObstacleDetector {
     for (let i = 0; i < this._displayBoxes.length; i++) {
       const d = this._displayBoxes[i];
       const hasContours = Array.isArray(d.contours) && d.contours.length > 0;
+      const hasKeypoints = Array.isArray(d.keypoints) && d.keypoints.length === 51;
 
-      if (hasContours) {
-        // Snap bbox metadata for silhouette detections so 2D overlay only redraws on new worker results
+      if (hasContours || hasKeypoints) {
         d.sx1 = d.tx1;
         d.sy1 = d.ty1;
         d.sx2 = d.tx2;
@@ -514,14 +778,14 @@ export class YoloObstacleDetector {
       const isCloseObstacle = d.isObstacle && d.ny2 >= 0.42 && bh / Math.max(1, h) >= 0.14;
       const color = isCloseObstacle ? '#ff4d1a' : d.isObstacle ? '#f4b400' : '#00e5c3';
 
-      if (hasContours) {
-        // Build unified path for outer silhouette + any interior holes
+      if (hasKeypoints) {
+        this._drawPoseSkeleton(ctx, d, color, isCloseObstacle, w);
+      } else if (hasContours) {
         ctx.beginPath();
         for (let c = 0; c < d.contours.length; c++) {
           this._traceSmoothContour(ctx, d.contours[c]);
         }
 
-        // Translucent shape fill with evenodd rule so interior cutouts stay clear
         ctx.fillStyle = isCloseObstacle
           ? 'rgba(255, 77, 26, 0.22)'
           : d.isObstacle
@@ -529,7 +793,6 @@ export class YoloObstacleDetector {
             : 'rgba(0, 229, 195, 0.14)';
         ctx.fill('evenodd');
 
-        // Fast double-stroke neon outline (avoids expensive mobile canvas shadowBlur)
         ctx.lineJoin = 'round';
         ctx.lineCap = 'round';
         ctx.strokeStyle = isCloseObstacle
@@ -544,7 +807,6 @@ export class YoloObstacleDetector {
         ctx.lineWidth = isCloseObstacle ? 2.6 : 2.1;
         ctx.stroke();
 
-        // Anchor label pill right at the top-most point of the object's silhouette
         const ax = typeof d.anchorX === 'number' ? d.anchorX : (d.sx1 + d.sx2) * 0.5;
         const ay = typeof d.anchorY === 'number' ? d.anchorY : d.sy1;
         ctx.beginPath();
@@ -565,7 +827,6 @@ export class YoloObstacleDetector {
         ctx.fillStyle = isCloseObstacle ? '#fff' : color;
         ctx.fillText(label, lx + 6, ty - 4);
       } else {
-        // Fallback bounding box when no mask contour is available
         ctx.fillStyle = isCloseObstacle
           ? 'rgba(255, 77, 26, 0.14)'
           : d.isObstacle
@@ -637,8 +898,7 @@ export class YoloObstacleDetector {
             ? ` · max:${this.lastTopLabel.toUpperCase()} ${maxPct}%`
             : ''
         : '';
-    const modeLabel = this.hasSegmentation ? 'YOLO-SEG' : 'YOLO';
-    const statsTag = `${modeLabel} ${this.backend.toUpperCase()} · ${this.lastLatencyMs || '…'}ms · ${this._displayBoxes.length} OBJ${diagExtra}`;
+    const statsTag = `${this.modelName.toUpperCase()} · ${this.lastLatencyMs || '…'}ms · ${this._displayBoxes.length} OBJ${diagExtra}`;
     ctx.font = '700 10px "Space Mono", -apple-system, BlinkMacSystemFont, monospace';
     const stW = ctx.measureText(statsTag).width + 14;
     const stX = (w - stW) * 0.5;

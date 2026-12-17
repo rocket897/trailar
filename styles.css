@@ -966,6 +966,141 @@ body.xr-active #yolo-canvas {
   color: var(--gold);
 }
 
+.perf-stats-bar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: nowrap;
+  gap: 5px;
+  max-width: min(94vw, 400px);
+  padding: 4px 10px;
+  background: rgba(20, 25, 20, 0.84);
+  color: var(--paper);
+  border: 1.5px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+  line-height: 1.2;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.perf-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.perf-k {
+  opacity: 0.65;
+  font-size: 9px;
+}
+
+.perf-v {
+  color: #00e5c3;
+}
+
+.perf-v.warn {
+  color: var(--gold);
+}
+
+.perf-v.bad {
+  color: #ff6b4a;
+}
+
+.perf-sep {
+  opacity: 0.38;
+}
+
+.perf-infer-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.perf-infer-wrap.hidden {
+  display: none;
+}
+
+.yolo-model-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(96vw, 440px);
+  padding: 2px 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.yolo-model-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.yolo-model-bar.hidden {
+  display: none;
+}
+
+.yolo-model-chip {
+  flex: 0 0 auto;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 5px 9px;
+  background: rgba(20, 25, 20, 0.82);
+  color: var(--paper);
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  border-radius: 10px;
+  cursor: pointer;
+  font-family: var(--font-mono);
+  line-height: 1.15;
+  transition: transform 0.08s ease, background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.yolo-model-chip:active {
+  transform: scale(0.95);
+}
+
+.yolo-model-chip .ym-name {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.yolo-model-chip .ym-meta {
+  font-size: 8.5px;
+  font-weight: 600;
+  opacity: 0.72;
+}
+
+.yolo-model-chip.active {
+  background: var(--pine);
+  color: var(--paper);
+  border-color: #00e5c3;
+  box-shadow: 0 0 0 1px #00e5c3;
+}
+
+.yolo-model-chip.active .ym-meta {
+  color: #00e5c3;
+  opacity: 1;
+}
+
+.yolo-model-chip.loading {
+  background: var(--gold);
+  color: var(--ink);
+  border-color: var(--ink);
+}
+
+.yolo-model-chip.loading .ym-meta {
+  color: var(--ink);
+  opacity: 0.85;
+}
+
 .stat-svg {
   flex-shrink: 0;
 }
