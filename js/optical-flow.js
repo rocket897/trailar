@@ -1,69 +1,5 @@
-// Track global motion in the visible part of the video when no gyro pose is available.
-// Search several pixels in either direction: a single-step gradient estimate misses
-// most of a fast pan, especially on a narrow portrait display.
-const RADIUS = 8;
-const SIDE = 2 * RADIUS + 1;
-
-function subpixel(left, center, right) {
-  const curvature = 2 * center - left - right;
-  return curvature > 1e-6 ? (right - left) / (2 * curvature) : 0;
-}
-
-function matchFrames(prev, curr, w, h, scores) {
-  // Normalized correlation ignores global exposure changes between frames.
-  let sum = 0, sumSq = 0, count = 0;
-  for (let y = RADIUS; y < h - RADIUS; y += 2) {
-    for (let x = RADIUS; x < w - RADIUS; x += 2) {
-      const a = prev[y * w + x];
-      sum += a;
-      sumSq += a * a;
-      count++;
-    }
-  }
-  const variance = sumSq * count - sum * sum;
-  if (!count || variance < 16 * count * count) return null;
-
-  let best = -1, peak = 0;
-  for (let dy = -RADIUS; dy <= RADIUS; dy++) {
-    for (let dx = -RADIUS; dx <= RADIUS; dx++) {
-      const offset = dy * w + dx;
-      let total = 0, squared = 0, product = 0;
-      for (let y = RADIUS; y < h - RADIUS; y += 2) {
-        for (let x = RADIUS; x < w - RADIUS; x += 2) {
-          const idx = y * w + x;
-          const b = curr[idx + offset];
-          total += b;
-          squared += b * b;
-          product += prev[idx] * b;
-        }
-      }
-      const v = squared * count - total * total;
-      const score = v < 16 * count * count ? 0 :
-        (product * count - sum * total) / Math.sqrt(variance * v);
-      const index = (dy + RADIUS) * SIDE + dx + RADIUS;
-      scores[index] = score;
-      if (score > best) {
-        best = score;
-        peak = index;
-      }
-    }
-  }
-
-  let dx = peak % SIDE - RADIUS;
-  let dy = Math.floor(peak / SIDE) - RADIUS;
-  if (best < 0.6 || Math.abs(dx) === RADIUS || Math.abs(dy) === RADIUS) return null;
-  // Reject ambiguous matches (repeating patterns or a single straight edge).
-  for (let i = 0; i < scores.length; i++) {
-    if (scores[i] < best - 0.015) continue;
-    if (Math.abs(i % SIDE - peak % SIDE) > 1 ||
-        Math.abs(Math.floor(i / SIDE) - Math.floor(peak / SIDE)) > 1) return null;
-  }
-  if (best < 0.9999) {
-    dx += subpixel(scores[peak - 1], best, scores[peak + 1]);
-    dy += subpixel(scores[peak - SIDE], best, scores[peak + SIDE]);
-  }
-  return { dx, dy, confidence: Math.min(1, best) };
-}
+// Lightweight Global Optical Flow Stabilizer (Lucas-Kanade on 64x48 grayscale video)
+// Tracks frame-to-frame camera pan/tilt to smooth out noisy mobile compass jitter.
 
 export class OpticalFlowStabilizer {
   constructor(width = 64, height = 48) {
@@ -74,7 +10,6 @@ export class OpticalFlowStabilizer {
     this.canvas.height = height;
     this.ctx = this.canvas.getContext('2d', { willReadFrequently: true });
 
-    this.scores = new Float32Array(SIDE * SIDE);
     this.prevGray = new Float32Array(width * height);
     this.currGray = new Float32Array(width * height);
     this.hasPrev = false;
@@ -103,7 +38,6 @@ export class OpticalFlowStabilizer {
     if (now - this.lastTickAt < this.minIntervalMs) {
       return { deltaYawDeg: 0, deltaPitchDeg: 0, confidence: this.active ? 0.5 : 0, skipped: true };
     }
-    if (now - this.lastTickAt > 250) this.reset();
     this.lastTickAt = now;
 
     const w = this.w;
@@ -112,9 +46,6 @@ export class OpticalFlowStabilizer {
     const vh = videoEl.videoHeight;
     const screenAspect = (window.innerWidth || 1) / Math.max(1, window.innerHeight || 1);
     const videoAspect = vw / Math.max(1, vh);
-    if (this.screenAspect !== screenAspect || this.videoAspect !== videoAspect) this.reset();
-    this.screenAspect = screenAspect;
-    this.videoAspect = videoAspect;
     let sx = 0;
     let sy = 0;
     let sw = vw;
@@ -146,20 +77,80 @@ export class OpticalFlowStabilizer {
       return { deltaYawDeg: 0, deltaPitchDeg: 0, confidence: 0 };
     }
 
-    const match = matchFrames(this.prevGray, curr, w, h, this.scores);
-    this.prevGray.set(curr);
-    this.active = Boolean(match);
-    if (!match) return { deltaYawDeg: 0, deltaPitchDeg: 0, confidence: 0 };
+    const prev = this.prevGray;
 
-    // Match the perspective projection at the center of the screen. The video
-    // crop is stretched into w by h samples, so each axis has a different scale.
-    const span = 2 * Math.tan((vFovDeg * Math.PI) / 360);
-    const dx = Math.abs(match.dx) < 0.04 ? 0 : match.dx;
-    const dy = Math.abs(match.dy) < 0.04 ? 0 : match.dy;
+    // Global Lucas-Kanade least-squares over interior 2px-strided grid
+    let sxx = 0;
+    let sxy = 0;
+    let syy = 0;
+    let sxt = 0;
+    let syt = 0;
+    let used = 0;
+
+    for (let y = 3; y < h - 3; y += 2) {
+      const row = y * w;
+      for (let x = 3; x < w - 3; x += 2) {
+        const idx = row + x;
+        const ix = (curr[idx + 1] - curr[idx - 1]) * 0.5;
+        const iy = (curr[idx + w] - curr[idx - w]) * 0.5;
+        const gradSq = ix * ix + iy * iy;
+        if (gradSq < 36) continue; // Ignore flat sky / blank surfaces
+
+        const it = curr[idx] - prev[idx];
+        sxx += ix * ix;
+        sxy += ix * iy;
+        syy += iy * iy;
+        sxt += ix * it;
+        syt += iy * it;
+        used++;
+      }
+    }
+
+    // Swap buffers for next frame
+    this.prevGray.set(curr);
+
+    if (used < 28) {
+      this.active = false;
+      return { deltaYawDeg: 0, deltaPitchDeg: 0, confidence: 0 };
+    }
+
+    const det = sxx * syy - sxy * sxy;
+    if (det < 1e4) {
+      this.active = false;
+      return { deltaYawDeg: 0, deltaPitchDeg: 0, confidence: 0 };
+    }
+
+    // Solve [sxx sxy; sxy syy] * [dx; dy] = -[sxt; syt]
+    const dx = -(syy * sxt - sxy * syt) / det;
+    const dy = -(sxx * syt - sxy * sxt) / det;
+
+    // Reject motion-blur outliers / sudden occlusions
+    const flowMag = Math.hypot(dx, dy);
+    if (!Number.isFinite(flowMag) || flowMag > 6.5) {
+      this.active = false;
+      return { deltaYawDeg: 0, deltaPitchDeg: 0, confidence: 0 };
+    }
+
+    // Ignore sub-pixel sensor noise when phone is held still
+    const cleanDx = Math.abs(dx) < 0.04 ? 0 : dx;
+    const cleanDy = Math.abs(dy) < 0.04 ? 0 : dy;
+
+    // Convert pixel shift into degrees based on viewport FOV
+    const aspect = (window.innerWidth || 1) / Math.max(1, window.innerHeight || 1);
+    const hFovDeg = 2 * Math.atan(Math.tan((vFovDeg * Math.PI) / 360) * aspect) * (180 / Math.PI);
+
+    // Camera panning right (+yaw) shifts image pixels left (dx < 0)
+    // Camera tilting up (+pitch) shifts image pixels down (dy > 0)
+    const deltaYawDeg = -cleanDx * (hFovDeg / w);
+    const deltaPitchDeg = cleanDy * (vFovDeg / h);
+
+    const confidence = Math.min(1, used / 140);
+    this.active = confidence > 0.25;
+
     return {
-      deltaYawDeg: -Math.atan(dx * span * screenAspect / w) * 180 / Math.PI,
-      deltaPitchDeg: Math.atan(dy * span / h) * 180 / Math.PI,
-      confidence: match.confidence,
+      deltaYawDeg,
+      deltaPitchDeg,
+      confidence,
     };
   }
 }
