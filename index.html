@@ -31,7 +31,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Space+Mono:wght@700&display=swap" rel="stylesheet" />
 
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css?v=56" />
+  <link rel="stylesheet" href="./styles.css?v=57" />
 
   <script type="importmap">
     {
@@ -48,6 +48,7 @@
     <div id="sim-sky"></div>
     <video id="camera-video" autoplay playsinline muted></video>
     <canvas id="ar-canvas"></canvas>
+    <canvas id="yolo-canvas" aria-hidden="true"></canvas>
   </div>
 
   <!-- WebXR DOM Overlay Container (renders Game HUD over native ARCore camera) -->
@@ -63,6 +64,11 @@
           <span id="step-count" class="stat-value">0</span>
           <span class="stat-label">STEPS</span>
         </div>
+
+        <button id="btn-yolo-radar" class="stat-tile stat-tile-radar" type="button" aria-pressed="false" title="Toggle YOLO obstacle radar">
+          <span class="radar-dot" aria-hidden="true"></span>
+          <span id="yolo-radar-label" class="radar-label">YOLO</span>
+        </button>
 
         <div id="orb-pill" class="stat-tile stat-tile-gold">
           <svg class="stat-svg" viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true">
@@ -85,6 +91,8 @@
         <span class="duo-dot" aria-hidden="true"></span>
         <span id="duo-text">BIBO #1 · FINDING BIBO #2…</span>
       </button>
+
+      <div id="yolo-alert-pill" class="yolo-alert-pill hidden" role="status" aria-live="polite"></div>
     </header>
 
     <!-- Edge-of-Screen Off-Axis Turn Prompt -->
@@ -378,7 +386,7 @@
         </aside>
 
         <div class="splash-bottom-meta">
-          <span id="splash-version-line" class="splash-version-line">v2.0.44</span>
+          <span id="splash-version-line" class="splash-version-line">v2.0.45</span>
           <span class="splash-meta-sep" aria-hidden="true">·</span>
           <a class="splash-contact-link" href="mailto:hello@bibo.run" aria-label="Email hello@bibo.run" title="hello@bibo.run">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -392,6 +400,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=62"></script>
+  <script type="module" src="./js/app.js?v=63"></script>
 </body>
 </html>

@@ -23,6 +23,7 @@ import {
 import { SensorController } from './sensors.js?v=61';
 import { ARRenderer } from './ar-renderer.js?v=58';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
+import { YoloObstacleDetector } from './yolo-detector.js?v=63';
 import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=62';
 import {
   drawHandshakeQrCanvas,
@@ -69,6 +70,7 @@ const OFF_ROUTE_THRESHOLD_METERS = 35; // Auto-reroute distance in walking-route
 const AUTO_REROUTE_COOLDOWN_MS = 12000;
 const ACTIVE_TRAIL_STORAGE_KEY = 'bibo_active_trail_v1';
 const ACTIVE_TRAIL_TTL_MS = 2 * 60 * 60 * 1000; // Preserve unfinished solo trail for 2 hours
+const YOLO_PREF_STORAGE_KEY = 'bibo_yolo_enabled_v1';
 
 function isMobileDevice() {
   if (navigator.userAgentData && navigator.userAgentData.mobile === true) {
@@ -99,6 +101,15 @@ class TrailApp {
       this.showToast(`Bibo spotted Bibo #${targetNum} (${partner?.name || 'Explorer'}) ahead!`);
     };
     this.opticalFlow = new OpticalFlowStabilizer(64, 48);
+    this.yolo = new YoloObstacleDetector(this.dom.yoloCanvas);
+    this._yoloWanted = false;
+    try {
+      this._yoloWanted = localStorage.getItem(YOLO_PREF_STORAGE_KEY) === '1';
+    } catch {
+      this._yoloWanted = false;
+    }
+    this._lastYoloAlertText = '';
+    this._lastYoloAlertStatus = 'clear';
     this.duo = new DuoMatchmaker({
       onStatusChange: (status, partner, beacon) => this._onDuoStatus(status, partner, beacon),
       onBeaconProposal: (proposal) => this._onBeaconProposal(proposal),
@@ -205,6 +216,7 @@ class TrailApp {
       stage: $('ar-stage'),
       video: $('camera-video'),
       canvas: $('ar-canvas'),
+      yoloCanvas: $('yolo-canvas'),
       splash: $('splash-screen'),
       mascotFxLayer: $('mascot-fx-layer'),
       boopCounter: $('boop-counter'),
@@ -219,6 +231,9 @@ class TrailApp {
       stepCount: $('step-count'),
       orbPill: $('orb-pill'),
       orbCount: $('orb-count'),
+      btnYoloRadar: $('btn-yolo-radar'),
+      yoloRadarLabel: $('yolo-radar-label'),
+      yoloAlertPill: $('yolo-alert-pill'),
       questPill: $('quest-pill'),
       duoPill: $('duo-pill'),
       duoText: $('duo-text'),
@@ -393,6 +408,13 @@ class TrailApp {
         const res = await this.sensors.startLiveSensors();
         if (res.camera) {
           this.dom.video.classList.add('active');
+          if (this._yoloWanted && !this.yolo.enabled && !this.yolo.loading) {
+            setTimeout(() => {
+              if (this.sensors.cameraActive && !this.ar.isXRActive && this._yoloWanted) {
+                this._enableYoloRadar({ silent: true });
+              }
+            }, 900);
+          }
         }
       }
 
@@ -653,6 +675,9 @@ class TrailApp {
     });
 
     // Bottom dock buttons — 1-tap SHARE SNAP while running (no extra modal); DETOUR switches to nearest live Bibo
+    if (this.dom.btnYoloRadar) {
+      this.dom.btnYoloRadar.addEventListener('click', () => this._toggleYoloRadar());
+    }
     if (this.dom.btnSnapPostcard) {
       this.dom.btnSnapPostcard.addEventListener('click', () => this._snapAndShareInRun());
     }
@@ -1930,6 +1955,13 @@ class TrailApp {
     const ok = await this.sensors.startCamera();
     if (ok) {
       this.dom.video.classList.add('active');
+      if (this._yoloWanted && !this.yolo.enabled && !this.yolo.loading) {
+        setTimeout(() => {
+          if (this.sensors.cameraActive && !this.ar.isXRActive && this._yoloWanted) {
+            this._enableYoloRadar({ silent: true });
+          }
+        }, 900);
+      }
     }
   }
 
@@ -2665,6 +2697,13 @@ class TrailApp {
         });
       }
 
+      // Frame-drop-free YOLO obstacle radar (runs off-main-thread in Web Worker)
+      const yoloActive = !xrFrame && this.sensors.cameraActive && this.yolo.enabled;
+      const yoloGuidance = yoloActive
+        ? this.yolo.tick(this.dom.video)
+        : (this.yolo.clearOverlay(), null);
+      this._syncYoloAlertUI(yoloGuidance);
+
       // Render AR scene first so WebXR 6DoF pose & ground-lock are fresh for HUD
       this.ar.render({
         playerPos: this.sensors.position,
@@ -2674,6 +2713,8 @@ class TrailApp {
         activeIndex: this.activeIndex,
         obstacles: this.obstacles,
         cameraFeedActive: this.sensors.cameraActive,
+        obstacleNudgeDeg: yoloGuidance ? yoloGuidance.nudgeDeg : 0,
+        obstacleStatus: yoloGuidance ? yoloGuidance.status : 'clear',
         duoPartner: this.duo.status === 'matched' ? this.duo.partner : null,
         duoMode: this.duo.mode,
         goldenBeacon: this.duo.status === 'matched' ? this.duo.beacon : null,
@@ -2688,6 +2729,106 @@ class TrailApp {
 
       this._updateGameplayAndHUD();
     });
+  }
+
+  _setYoloButtonState(state, label = 'YOLO') {
+    const btn = this.dom.btnYoloRadar;
+    const lbl = this.dom.yoloRadarLabel;
+    if (btn) {
+      btn.classList.toggle('loading', state === 'loading');
+      btn.classList.toggle('active', state === 'active');
+      btn.setAttribute('aria-pressed', state === 'active' ? 'true' : 'false');
+    }
+    if (lbl) {
+      lbl.textContent = label;
+    }
+  }
+
+  _syncYoloAlertUI(guidance) {
+    const el = this.dom.yoloAlertPill;
+    if (!el) return;
+    const status = (this.yolo.enabled && guidance && guidance.status) || 'clear';
+    const text = (this.yolo.enabled && guidance && guidance.message) || '';
+    if (status === this._lastYoloAlertStatus && text === this._lastYoloAlertText) return;
+
+    this._lastYoloAlertStatus = status;
+    this._lastYoloAlertText = text;
+    if (!text || status === 'clear') {
+      el.classList.add('hidden');
+      el.classList.remove('stop');
+      el.textContent = '';
+    } else {
+      el.textContent = text;
+      el.classList.toggle('stop', status === 'stop');
+      el.classList.remove('hidden');
+    }
+  }
+
+  async _enableYoloRadar({ silent = false } = {}) {
+    if (this.yolo.loading) return;
+    if (this.ar.isXRActive || !this.sensors.cameraActive) {
+      if (!silent) {
+        this.showToast('YOLO radar needs standard camera mode (WebXR owns camera feed).');
+      }
+      return;
+    }
+
+    try {
+      if (!this.yolo.isReady) {
+        this._setYoloButtonState('loading', 'YOLO …');
+        await this.yolo.load((msg, pct) => {
+          const shortLbl =
+            typeof pct === 'number' && pct > 0 && pct < 100 ? `YOLO ${pct}%` : 'YOLO …';
+          this._setYoloButtonState('loading', shortLbl);
+        });
+      }
+
+      if (this.ar.isXRActive || !this.sensors.cameraActive) {
+        this._setYoloButtonState('off', 'YOLO');
+        return;
+      }
+
+      this.yolo.setEnabled(true);
+      this._yoloWanted = true;
+      try {
+        localStorage.setItem(YOLO_PREF_STORAGE_KEY, '1');
+      } catch {
+        // ignore storage errors
+      }
+      this._setYoloButtonState('active', 'YOLO ON');
+      if (!silent) {
+        const modeTag = this.yolo.backend === 'webgpu' ? 'WebGPU Worker' : 'WASM Worker';
+        this.showToast(`YOLO radar ON (${modeTag} · ${this.yolo.inputSize}px · 60 FPS AR)`);
+      }
+    } catch (err) {
+      console.warn('[bibo.run] YOLO radar load failed:', err);
+      this.yolo.setEnabled(false);
+      this._setYoloButtonState('off', 'YOLO');
+      if (!silent) {
+        this.showToast('Could not load YOLO model — check connection and try again.');
+      }
+    }
+  }
+
+  async _toggleYoloRadar() {
+    unlockAudio();
+    if (this.yolo.loading) return;
+
+    if (this.yolo.enabled) {
+      this.yolo.setEnabled(false);
+      this._yoloWanted = false;
+      try {
+        localStorage.setItem(YOLO_PREF_STORAGE_KEY, '0');
+      } catch {
+        // ignore
+      }
+      this._setYoloButtonState('off', 'YOLO');
+      this._syncYoloAlertUI(this.yolo.guidance);
+      this.showToast('YOLO obstacle radar OFF');
+      return;
+    }
+
+    await this._enableYoloRadar({ silent: false });
   }
 
   async _snapAndShareInRun() {
