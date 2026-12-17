@@ -2,6 +2,8 @@
 // Offloads model download, preprocessing, ONNX Runtime Web (SIMD WASM), NMS, mask contour tracing,
 // pose skeletons, and 3-lane clearance completely into `js/yolo-worker.js` so AR stays at 60 FPS.
 
+import { getYoloStickerIcon } from './yolo-icons.js?v=71';
+
 const WORKER_URL = new URL('./yolo-worker.js?v=69', import.meta.url);
 
 export const YOLO_MODELS = [
@@ -643,6 +645,68 @@ export class YoloObstacleDetector {
     ctx.closePath();
   }
 
+  _drawLabelWithSticker(ctx, d, anchorX, anchorY, color, isCloseObstacle, w, centerAnchor, customText = null) {
+    const label = customText || `${d.label.toUpperCase()} ${Math.round(d.score * 100)}%`;
+    const sticker = getYoloStickerIcon(d.classId, () => {
+      if (this.enabled) this._needsRedraw = true;
+    });
+
+    const pillH = 22;
+    const badgeR = 16;
+    const iconSize = 26;
+    const textW = ctx.measureText(label).width;
+    const padLeft = sticker ? badgeR + 10 : 8;
+    const pillW = textW + padLeft + 8;
+
+    const minLeft = sticker ? badgeR + 4 : 4;
+    const rawLx = centerAnchor ? anchorX - pillW * 0.5 : anchorX + (sticker ? badgeR * 0.55 : 0);
+    const lx = Math.max(minLeft, Math.min(w - pillW - 4, rawLx));
+    const ty = Math.max(badgeR * 2 + 4, anchorY - 4);
+    const pillTop = ty - pillH;
+
+    // Rounded ink-bordered label pill
+    const r = 6;
+    ctx.beginPath();
+    ctx.moveTo(lx + r, pillTop);
+    ctx.lineTo(lx + pillW - r, pillTop);
+    ctx.quadraticCurveTo(lx + pillW, pillTop, lx + pillW, pillTop + r);
+    ctx.lineTo(lx + pillW, pillTop + pillH - r);
+    ctx.quadraticCurveTo(lx + pillW, pillTop + pillH, lx + pillW - r, pillTop + pillH);
+    ctx.lineTo(lx + r, pillTop + pillH);
+    ctx.quadraticCurveTo(lx, pillTop + pillH, lx, pillTop + pillH - r);
+    ctx.lineTo(lx, pillTop + r);
+    ctx.quadraticCurveTo(lx, pillTop, lx + r, pillTop);
+    ctx.closePath();
+
+    ctx.fillStyle = isCloseObstacle
+      ? 'rgba(255, 77, 26, 0.95)'
+      : d.isObstacle
+        ? 'rgba(20, 25, 20, 0.90)'
+        : 'rgba(11, 24, 28, 0.88)';
+    ctx.fill();
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = isCloseObstacle ? '#141914' : color;
+    ctx.stroke();
+
+    ctx.fillStyle = isCloseObstacle ? '#fff' : color;
+    ctx.fillText(label, lx + padLeft, pillTop + 15);
+
+    // Sunlit field-paper Bibo artwork sticker badge perched on the left of the pill!
+    if (sticker) {
+      const cx = lx + 2;
+      const cy = pillTop + pillH * 0.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, badgeR, 0, Math.PI * 2);
+      ctx.fillStyle = '#F4EEE2';
+      ctx.fill();
+      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = '#141914';
+      ctx.stroke();
+
+      ctx.drawImage(sticker, cx - iconSize * 0.5, cy - iconSize * 0.5, iconSize, iconSize);
+    }
+  }
+
   _drawPoseSkeleton(ctx, d, color, isCloseObstacle, w) {
     const kps = d.keypoints;
     const kpThresh = 0.3;
@@ -690,14 +754,17 @@ export class YoloObstacleDetector {
       ctx.stroke();
     }
 
-    const label = `POSE ${Math.round(d.score * 100)}%`;
-    const tw = ctx.measureText(label).width + 12;
-    const lx = Math.max(4, Math.min(w - tw - 4, topX - tw * 0.5));
-    const ty = Math.max(24, topY - 10);
-    ctx.fillStyle = isCloseObstacle ? 'rgba(255, 77, 26, 0.94)' : 'rgba(11, 24, 28, 0.88)';
-    ctx.fillRect(lx, ty - 17, tw, 18);
-    ctx.fillStyle = isCloseObstacle ? '#fff' : color;
-    ctx.fillText(label, lx + 6, ty - 4);
+    this._drawLabelWithSticker(
+      ctx,
+      d,
+      topX,
+      topY - 6,
+      color,
+      isCloseObstacle,
+      w,
+      true,
+      `POSE ${Math.round(d.score * 100)}%`
+    );
   }
 
   /**
@@ -793,18 +860,7 @@ export class YoloObstacleDetector {
         ctx.fillStyle = color;
         ctx.fill();
 
-        const label = `${d.label.toUpperCase()} ${Math.round(d.score * 100)}%`;
-        const tw = ctx.measureText(label).width + 12;
-        const lx = Math.max(4, Math.min(w - tw - 4, ax - tw * 0.5));
-        const ty = Math.max(24, ay - 6);
-        ctx.fillStyle = isCloseObstacle
-          ? 'rgba(255, 77, 26, 0.94)'
-          : d.isObstacle
-            ? 'rgba(20, 25, 20, 0.88)'
-            : 'rgba(11, 24, 28, 0.86)';
-        ctx.fillRect(lx, ty - 17, tw, 18);
-        ctx.fillStyle = isCloseObstacle ? '#fff' : color;
-        ctx.fillText(label, lx + 6, ty - 4);
+        this._drawLabelWithSticker(ctx, d, ax, ay - 4, color, isCloseObstacle, w, true);
       } else {
         ctx.fillStyle = isCloseObstacle
           ? 'rgba(255, 77, 26, 0.14)'
@@ -834,18 +890,7 @@ export class YoloObstacleDetector {
         ctx.lineTo(d.sx2, d.sy2 - corner);
         ctx.stroke();
 
-        const label = `${d.label.toUpperCase()} ${Math.round(d.score * 100)}%`;
-        const tw = ctx.measureText(label).width + 12;
-        const lx = Math.max(4, Math.min(w - tw - 4, d.sx1));
-        const ty = Math.max(22, d.sy1 - 2);
-        ctx.fillStyle = isCloseObstacle
-          ? 'rgba(255, 77, 26, 0.94)'
-          : d.isObstacle
-            ? 'rgba(20, 25, 20, 0.88)'
-            : 'rgba(11, 24, 28, 0.86)';
-        ctx.fillRect(lx, ty - 17, tw, 18);
-        ctx.fillStyle = isCloseObstacle ? '#fff' : color;
-        ctx.fillText(label, lx + 6, ty - 4);
+        this._drawLabelWithSticker(ctx, d, d.sx1, d.sy1, color, isCloseObstacle, w, false);
       }
     }
 
