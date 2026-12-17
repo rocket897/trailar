@@ -1,18 +1,21 @@
-// bibo.run — Dedicated Web Worker for Frame-Drop-Free YOLOv8n Obstacle Detection
+// bibo.run — Dedicated Web Worker for Frame-Drop-Free YOLOv8n-Seg Instance Segmentation
 // Runs completely on a background CPU core (SIMD WASM) inside a dedicated Web Worker
 // so Three.js WebGL keeps 100% exclusive access to the mobile GPU with zero frame drops!
 
 /* global importScripts, ort, OffscreenCanvas */
 
 const ORT_CDN = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/';
-const MODEL_CACHE_NAME = 'bibo-yolo-models-v2';
+const MODEL_CACHE_NAME = 'bibo-yolo-models-v3-seg';
+const LEGACY_CACHE_NAMES = ['bibo-yolo-models-v1', 'bibo-yolo-models-v2'];
 
 const DEFAULT_MODEL_URLS = [
+  '../models/yolov8n-seg-320.onnx',
+  '../models/yolov8n-seg.onnx',
+  'https://cdn.jsdelivr.net/gh/Hyuto/yolov8-seg-onnxruntime-web@master/public/model/yolov8n-seg.onnx',
+  'https://raw.githubusercontent.com/Hyuto/yolov8-seg-onnxruntime-web/master/public/model/yolov8n-seg.onnx',
   '../models/yolov8n-320.onnx',
   '../models/yolov8n.onnx',
   'https://cdn.jsdelivr.net/gh/Hyuto/yolov8-onnxruntime-web@master/public/model/yolov8n.onnx',
-  'https://huggingface.co/SpotLab/YOLOv8Detection/resolve/3005c6751fb19cdeb6b10c066185908faf66a097/yolov8n.onnx',
-  'https://huggingface.co/Kalray/yolov8/resolve/main/yolov8n.onnx',
 ];
 
 const COCO_CLASSES = [
@@ -41,6 +44,11 @@ const INV_255 = 1 / 255;
 let session = null;
 let inputName = 'images';
 let outputName = 'output0';
+let protoOutputName = null;
+let numMaskProtos = 0;
+let protoH = 0;
+let protoW = 0;
+let hasSegmentation = false;
 let inputSize = 640;
 let activeBackend = 'wasm';
 let ortLoaded = false;
@@ -48,6 +56,7 @@ let ortLoaded = false;
 let prepCanvas = null;
 let prepCtx = null;
 let inputBuffer = null;
+let maskGridBuf = new Float32Array(0);
 let supportsOffscreen2d = false;
 
 function checkOffscreenSupport() {
@@ -78,6 +87,13 @@ function ensureBuffers(size) {
   }
 }
 
+function ensureMaskGrid(len) {
+  if (maskGridBuf.length < len) {
+    maskGridBuf = new Float32Array(len);
+  }
+  return maskGridBuf;
+}
+
 function loadOrtRuntime() {
   if (ortLoaded && typeof self.ort !== 'undefined') return;
   // Pure SIMD WASM runtime inside our dedicated Worker:
@@ -102,6 +118,10 @@ async function fetchModelWithProgress(modelUrls) {
   try {
     if (typeof caches !== 'undefined') {
       cache = await caches.open(MODEL_CACHE_NAME);
+      // Clean up legacy detection-only model caches to keep storage lean
+      for (const oldName of LEGACY_CACHE_NAMES) {
+        caches.delete(oldName).catch(() => {});
+      }
     }
   } catch {
     cache = null;
@@ -113,7 +133,7 @@ async function fetchModelWithProgress(modelUrls) {
       if (cache) {
         const cachedRes = await cache.match(resolvedUrl);
         if (cachedRes && cachedRes.ok) {
-          self.postMessage({ type: 'progress', message: 'Loading cached YOLOv8n…', pct: 95 });
+          self.postMessage({ type: 'progress', message: 'Loading cached YOLOv8-Seg…', pct: 95 });
           const buf = await cachedRes.arrayBuffer();
           if (buf.byteLength > 1000000) {
             return { bytes: new Uint8Array(buf), url: resolvedUrl };
@@ -128,7 +148,7 @@ async function fetchModelWithProgress(modelUrls) {
       let merged = null;
 
       if (!res.body || !total) {
-        self.postMessage({ type: 'progress', message: 'Downloading YOLO…', pct: 40 });
+        self.postMessage({ type: 'progress', message: 'Downloading YOLO-Seg…', pct: 40 });
         const buf = await res.arrayBuffer();
         if (buf.byteLength <= 1000000) continue;
         merged = new Uint8Array(buf);
@@ -148,7 +168,7 @@ async function fetchModelWithProgress(modelUrls) {
             lastPct = pct;
             self.postMessage({
               type: 'progress',
-              message: `Downloading YOLO… ${pct}%`,
+              message: `Downloading YOLO-Seg… ${pct}%`,
               pct,
             });
           }
@@ -182,7 +202,7 @@ async function fetchModelWithProgress(modelUrls) {
     }
   }
 
-  throw lastError || new Error('Could not download yolov8n.onnx');
+  throw lastError || new Error('Could not download yolov8n-seg.onnx');
 }
 
 function parseExpectedSizeFromError(err) {
@@ -195,6 +215,17 @@ function parseExpectedSizeFromError(err) {
     }
   }
   return null;
+}
+
+function disposeOutputs(outputs) {
+  if (!outputs) return;
+  const keys = Object.keys(outputs);
+  for (let i = 0; i < keys.length; i++) {
+    const t = outputs[keys[i]];
+    if (t && typeof t.dispose === 'function') {
+      t.dispose();
+    }
+  }
 }
 
 async function warmupAndVerifyInputSize(initialSize) {
@@ -214,14 +245,36 @@ async function warmupAndVerifyInputSize(initialSize) {
 
     try {
       const outputs = await session.run({ [inputName]: tensor });
-      if (!outputs[outputName]) {
-        const firstKey = Object.keys(outputs)[0];
-        if (firstKey) outputName = firstKey;
+      const keys = Object.keys(outputs);
+      protoOutputName = null;
+      numMaskProtos = 0;
+      protoH = 0;
+      protoW = 0;
+      hasSegmentation = false;
+
+      let detKey = null;
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i];
+        const t = outputs[key];
+        const dims = (t && t.dims) || [];
+        if (dims.length === 4 && dims[1] >= 8 && dims[2] >= 32 && dims[3] >= 32) {
+          protoOutputName = key;
+          numMaskProtos = dims[1];
+          protoH = dims[2];
+          protoW = dims[3];
+        } else if (!detKey) {
+          detKey = key;
+        }
       }
-      const outTensor = outputs[outputName];
-      if (outTensor && typeof outTensor.dispose === 'function') {
-        outTensor.dispose();
+
+      if (detKey) {
+        outputName = detKey;
+      } else if (keys[0]) {
+        outputName = keys[0];
       }
+
+      hasSegmentation = Boolean(protoOutputName && numMaskProtos > 0 && protoH > 0 && protoW > 0);
+      disposeOutputs(outputs);
       return size;
     } catch (err) {
       lastErr = err;
@@ -237,13 +290,13 @@ async function warmupAndVerifyInputSize(initialSize) {
 
 async function initModel({ modelUrls } = {}) {
   supportsOffscreen2d = checkOffscreenSupport();
-  self.postMessage({ type: 'progress', message: 'Starting YOLO worker…', pct: 2 });
+  self.postMessage({ type: 'progress', message: 'Starting YOLO-Seg worker…', pct: 2 });
   loadOrtRuntime();
 
-  self.postMessage({ type: 'progress', message: 'Fetching YOLOv8n…', pct: 5 });
+  self.postMessage({ type: 'progress', message: 'Fetching YOLOv8n-Seg…', pct: 5 });
   const fetched = await fetchModelWithProgress(modelUrls || DEFAULT_MODEL_URLS);
 
-  self.postMessage({ type: 'progress', message: 'Compiling YOLOv8n…', pct: 97 });
+  self.postMessage({ type: 'progress', message: 'Compiling YOLOv8n-Seg…', pct: 97 });
   session = await ort.InferenceSession.create(fetched.bytes, {
     executionProviders: ['wasm'],
     graphOptimizationLevel: 'all',
@@ -254,7 +307,7 @@ async function initModel({ modelUrls } = {}) {
   outputName = (session.outputNames && session.outputNames[0]) || 'output0';
 
   const initialGuess = /320/.test(fetched.url) ? 320 : 640;
-  self.postMessage({ type: 'progress', message: 'Warming up YOLOv8n…', pct: 99 });
+  self.postMessage({ type: 'progress', message: 'Warming up YOLOv8n-Seg…', pct: 99 });
   const verifiedSize = await warmupAndVerifyInputSize(initialGuess);
   ensureBuffers(verifiedSize);
 
@@ -262,6 +315,7 @@ async function initModel({ modelUrls } = {}) {
     type: 'ready',
     inputSize,
     backend: activeBackend,
+    hasSegmentation,
     supportsOffscreen2d,
   });
 }
@@ -287,7 +341,7 @@ function rgbaToChwFloat32(rgba, size, dst) {
 }
 
 function parseYoloOutput(data, dims, padX, padY, scale, vw, vh) {
-  const confThresh = 0.2;
+  const confThresh = 0.22;
   const boxes = [];
   let maxScore = 0;
   let topLabel = '';
@@ -296,13 +350,16 @@ function parseYoloOutput(data, dims, padX, padY, scale, vw, vh) {
     return { boxes, maxScore, topLabel };
   }
 
-  const transposed = dims.length === 3 && dims[1] <= 128 && dims[2] > dims[1];
+  const transposed = dims.length === 3 && dims[1] <= 256 && dims[2] > dims[1];
   const numAttrs = dims.length === 3 ? (transposed ? dims[1] : dims[2]) : dims[1];
   const numAnchors = dims.length === 3 ? (transposed ? dims[2] : dims[1]) : dims[0];
-  const numClasses = numAttrs - 4;
+  const maskCoeffCount = hasSegmentation ? numMaskProtos : 0;
+  const numClasses = numAttrs - 4 - maskCoeffCount;
   if (numClasses <= 0 || numAnchors <= 0) {
     return { boxes, maxScore, topLabel };
   }
+
+  const coeffOffset = 4 + numClasses;
 
   for (let i = 0; i < numAnchors; i++) {
     let bestScore = 0;
@@ -355,21 +412,46 @@ function parseYoloOutput(data, dims, padX, padY, scale, vw, vh) {
       h *= inputSize;
     }
 
-    const x1 = Math.max(0, (cx - w * 0.5 - padX) / scale);
-    const y1 = Math.max(0, (cy - h * 0.5 - padY) / scale);
-    const x2 = Math.min(vw, (cx + w * 0.5 - padX) / scale);
-    const y2 = Math.min(vh, (cy + h * 0.5 - padY) / scale);
+    const mx1 = Math.max(0, cx - w * 0.5);
+    const my1 = Math.max(0, cy - h * 0.5);
+    const mx2 = Math.min(inputSize, cx + w * 0.5);
+    const my2 = Math.min(inputSize, cy + h * 0.5);
+
+    const x1 = Math.max(0, (mx1 - padX) / scale);
+    const y1 = Math.max(0, (my1 - padY) / scale);
+    const x2 = Math.min(vw, (mx2 - padX) / scale);
+    const y2 = Math.min(vh, (my2 - padY) / scale);
 
     if (x2 - x1 < 6 || y2 - y1 < 6) continue;
+
+    let maskCoeffs = null;
+    if (maskCoeffCount > 0) {
+      maskCoeffs = new Float32Array(maskCoeffCount);
+      if (transposed) {
+        for (let k = 0; k < maskCoeffCount; k++) {
+          maskCoeffs[k] = data[(coeffOffset + k) * numAnchors + i];
+        }
+      } else {
+        const base = i * numAttrs + coeffOffset;
+        for (let k = 0; k < maskCoeffCount; k++) {
+          maskCoeffs[k] = data[base + k];
+        }
+      }
+    }
 
     boxes.push({
       x1,
       y1,
       x2,
       y2,
+      mx1,
+      my1,
+      mx2,
+      my2,
       score: bestScore,
       classId: bestClass,
       label: COCO_CLASSES[bestClass] || `obj-${bestClass}`,
+      maskCoeffs,
     });
   }
 
@@ -395,16 +477,401 @@ function nms(boxes, iouThresh) {
     const candidate = boxes[i];
     let keep = true;
     for (let j = 0; j < selected.length; j++) {
-      // Class-aware NMS so overlapping distinct objects (e.g. person + phone + chair) all keep boxes
+      // Class-aware NMS so overlapping distinct objects (e.g. person + phone + chair) all keep outlines
       if (selected[j].classId === candidate.classId && iou(candidate, selected[j]) > iouThresh) {
         keep = false;
         break;
       }
     }
     if (keep) selected.push(candidate);
-    if (selected.length >= 40) break;
+    if (selected.length >= 24) break;
   }
   return selected;
+}
+
+// ---------- Sub-pixel Marching Squares & Ramer–Douglas–Peucker Simplification ----------
+
+function interpZero(vA, vB) {
+  const denom = vA - vB;
+  if (Math.abs(denom) < 1e-6) return 0.5;
+  const t = vA / denom;
+  return t < 0.05 ? 0.05 : t > 0.95 ? 0.95 : t;
+}
+
+function rdpChain(xs, ys, start, end, epsSq, outX, outY) {
+  const ax = xs[start];
+  const ay = ys[start];
+  const bx = xs[end];
+  const by = ys[end];
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+
+  let maxDistSq = -1;
+  let splitIdx = -1;
+  for (let i = start + 1; i < end; i++) {
+    const px = xs[i] - ax;
+    const py = ys[i] - ay;
+    let distSq;
+    if (lenSq < 1e-6) {
+      distSq = px * px + py * py;
+    } else {
+      const t = Math.max(0, Math.min(1, (px * dx + py * dy) / lenSq));
+      const ex = px - t * dx;
+      const ey = py - t * dy;
+      distSq = ex * ex + ey * ey;
+    }
+    if (distSq > maxDistSq) {
+      maxDistSq = distSq;
+      splitIdx = i;
+    }
+  }
+
+  if (maxDistSq > epsSq && splitIdx > start && splitIdx < end) {
+    rdpChain(xs, ys, start, splitIdx, epsSq, outX, outY);
+    rdpChain(xs, ys, splitIdx, end, epsSq, outX, outY);
+  } else {
+    outX.push(bx);
+    outY.push(by);
+  }
+}
+
+function simplifyClosedPolygon(xs, ys, epsilon) {
+  const n = xs.length;
+  if (n <= 4) {
+    const flat = new Array(n * 2);
+    for (let i = 0; i < n; i++) {
+      flat[i * 2] = Math.round(xs[i] * 10) / 10;
+      flat[i * 2 + 1] = Math.round(ys[i] * 10) / 10;
+    }
+    return flat;
+  }
+
+  // Split closed loop at the vertex farthest from vertex 0 into two open chains
+  let farIdx = Math.floor(n / 2);
+  let maxDistSq = -1;
+  const x0 = xs[0];
+  const y0 = ys[0];
+  for (let i = 1; i < n; i++) {
+    const dx = xs[i] - x0;
+    const dy = ys[i] - y0;
+    const d2 = dx * dx + dy * dy;
+    if (d2 > maxDistSq) {
+      maxDistSq = d2;
+      farIdx = i;
+    }
+  }
+
+  const epsSq = epsilon * epsilon;
+  const outX = [x0];
+  const outY = [y0];
+  rdpChain(xs, ys, 0, farIdx, epsSq, outX, outY);
+
+  // Second half from farIdx back to 0
+  const halfLen = n - farIdx + 1;
+  const xs2 = new Float32Array(halfLen);
+  const ys2 = new Float32Array(halfLen);
+  for (let i = 0; i < n - farIdx; i++) {
+    xs2[i] = xs[farIdx + i];
+    ys2[i] = ys[farIdx + i];
+  }
+  xs2[halfLen - 1] = x0;
+  ys2[halfLen - 1] = y0;
+  rdpChain(xs2, ys2, 0, halfLen - 1, epsSq, outX, outY);
+
+  // Drop duplicate closing point (always matches vertex 0)
+  const finalLen = Math.max(0, outX.length - 1);
+  if (finalLen < 3) return [];
+  const flat = new Array(finalLen * 2);
+  for (let i = 0; i < finalLen; i++) {
+    flat[i * 2] = Math.round(outX[i] * 10) / 10;
+    flat[i * 2 + 1] = Math.round(outY[i] * 10) / 10;
+  }
+  return flat;
+}
+
+function extractMaskContours(
+  det,
+  protoData,
+  padX,
+  padY,
+  scale,
+  coverScale,
+  offsetX,
+  offsetY,
+  screenW,
+  screenH
+) {
+  if (!det.maskCoeffs || !protoData || numMaskProtos <= 0 || protoW <= 0 || protoH <= 0) {
+    return null;
+  }
+
+  const strideX = inputSize / protoW;
+  const strideY = inputSize / protoH;
+
+  const minProtoX = det.mx1 / strideX;
+  const minProtoY = det.my1 / strideY;
+  const maxProtoX = det.mx2 / strideX;
+  const maxProtoY = det.my2 / strideY;
+
+  const px1 = Math.max(0, Math.floor(minProtoX));
+  const py1 = Math.max(0, Math.floor(minProtoY));
+  const px2 = Math.min(protoW - 1, Math.ceil(maxProtoX));
+  const py2 = Math.min(protoH - 1, Math.ceil(maxProtoY));
+
+  const boxW = px2 - px1 + 1;
+  const boxH = py2 - py1 + 1;
+  if (boxW < 2 || boxH < 2) return null;
+
+  const gw = boxW + 2;
+  const gh = boxH + 2;
+  const grid = ensureMaskGrid(gw * gh);
+
+  // Zero interior first, then accumulate k=0..31 sequentially for cache locality
+  for (let gy = 1; gy <= boxH; gy++) {
+    const rowStart = gy * gw + 1;
+    grid.fill(0, rowStart, rowStart + boxW);
+  }
+
+  const coeffs = det.maskCoeffs;
+  const planeSize = protoH * protoW;
+  for (let k = 0; k < numMaskProtos; k++) {
+    const c = coeffs[k];
+    if (c === 0) continue;
+    const planeOff = k * planeSize;
+    for (let dy = 0; dy < boxH; dy++) {
+      const gridRow = (dy + 1) * gw + 1;
+      const protoRow = planeOff + (py1 + dy) * protoW + px1;
+      for (let dx = 0; dx < boxW; dx++) {
+        grid[gridRow + dx] += c * protoData[protoRow + dx];
+      }
+    }
+  }
+
+  // Pad 1-pixel border with -1.0 so every contour closes cleanly at bbox/screen edges
+  grid.fill(-1.0, 0, gw);
+  grid.fill(-1.0, (gh - 1) * gw, gh * gw);
+  for (let gy = 1; gy < gh - 1; gy++) {
+    grid[gy * gw] = -1.0;
+    grid[gy * gw + (gw - 1)] = -1.0;
+  }
+
+  // Compute true mask lane pixel distribution for smarter obstacle steering
+  const invScaleCover = coverScale / scale;
+  const invScreenW = 1 / Math.max(1, screenW);
+  let totalMaskPx = 0;
+  let laneLeftPx = 0;
+  let laneCenterPx = 0;
+  let laneRightPx = 0;
+
+  for (let dy = 0; dy < boxH; dy++) {
+    const gridRow = (dy + 1) * gw + 1;
+    for (let dx = 0; dx < boxW; dx++) {
+      if (grid[gridRow + dx] > 0) {
+        totalMaskPx++;
+        const sx = ((px1 + dx + 0.5) * strideX - padX) * invScaleCover + offsetX;
+        const nx = sx * invScreenW;
+        if (nx >= 0 && nx < 0.34) laneLeftPx++;
+        else if (nx >= 0.34 && nx <= 0.66) laneCenterPx++;
+        else if (nx > 0.66 && nx <= 1.0) laneRightPx++;
+      }
+    }
+  }
+
+  if (totalMaskPx < 4) return null;
+
+  // Marching Squares with exact integer edge keys (H(x,y) = ((y*gw+x)<<1), V(x,y) = ((y*gw+x)<<1)|1)
+  // Oriented with inside (v > 0) strictly to the right of directed segment (from -> to)
+  const edgeNext = new Map();
+  const edgePtX = new Map();
+  const edgePtY = new Map();
+
+  const addSeg = (kFrom, fx, fy, kTo, tx, ty) => {
+    edgeNext.set(kFrom, kTo);
+    edgePtX.set(kFrom, fx);
+    edgePtY.set(kFrom, fy);
+    if (!edgePtX.has(kTo)) {
+      edgePtX.set(kTo, tx);
+      edgePtY.set(kTo, ty);
+    }
+  };
+
+  for (let y = 0; y < gh - 1; y++) {
+    const row0 = y * gw;
+    const row1 = (y + 1) * gw;
+    for (let x = 0; x < gw - 1; x++) {
+      const v0 = grid[row0 + x];
+      const v1 = grid[row0 + x + 1];
+      const v2 = grid[row1 + x + 1];
+      const v3 = grid[row1 + x];
+
+      const idx =
+        (v0 > 0 ? 8 : 0) |
+        (v1 > 0 ? 4 : 0) |
+        (v2 > 0 ? 2 : 0) |
+        (v3 > 0 ? 1 : 0);
+
+      if (idx === 0 || idx === 15) continue;
+
+      const kT = (row0 + x) << 1;
+      const kR = ((row0 + x + 1) << 1) | 1;
+      const kB = (row1 + x) << 1;
+      const kL = ((row0 + x) << 1) | 1;
+
+      const tx = x + interpZero(v0, v1);
+      const ty = y;
+      const rx = x + 1;
+      const ry = y + interpZero(v1, v2);
+      const bx = x + interpZero(v3, v2);
+      const by = y + 1;
+      const lx = x;
+      const ly = y + interpZero(v0, v3);
+
+      switch (idx) {
+        case 1:
+          addSeg(kL, lx, ly, kB, bx, by);
+          break;
+        case 2:
+          addSeg(kB, bx, by, kR, rx, ry);
+          break;
+        case 3:
+          addSeg(kL, lx, ly, kR, rx, ry);
+          break;
+        case 4:
+          addSeg(kR, rx, ry, kT, tx, ty);
+          break;
+        case 5: {
+          const center = 0.25 * (v0 + v1 + v2 + v3);
+          if (center > 0) {
+            addSeg(kL, lx, ly, kT, tx, ty);
+            addSeg(kR, rx, ry, kB, bx, by);
+          } else {
+            addSeg(kR, rx, ry, kT, tx, ty);
+            addSeg(kL, lx, ly, kB, bx, by);
+          }
+          break;
+        }
+        case 6:
+          addSeg(kB, bx, by, kT, tx, ty);
+          break;
+        case 7:
+          addSeg(kL, lx, ly, kT, tx, ty);
+          break;
+        case 8:
+          addSeg(kT, tx, ty, kL, lx, ly);
+          break;
+        case 9:
+          addSeg(kT, tx, ty, kB, bx, by);
+          break;
+        case 10: {
+          const center = 0.25 * (v0 + v1 + v2 + v3);
+          if (center > 0) {
+            addSeg(kT, tx, ty, kR, rx, ry);
+            addSeg(kB, bx, by, kL, lx, ly);
+          } else {
+            addSeg(kT, tx, ty, kL, lx, ly);
+            addSeg(kB, bx, by, kR, rx, ry);
+          }
+          break;
+        }
+        case 11:
+          addSeg(kT, tx, ty, kR, rx, ry);
+          break;
+        case 12:
+          addSeg(kR, rx, ry, kL, lx, ly);
+          break;
+        case 13:
+          addSeg(kR, rx, ry, kB, bx, by);
+          break;
+        case 14:
+          addSeg(kB, bx, by, kL, lx, ly);
+          break;
+        default:
+          break;
+      }
+    }
+  }
+
+  // Chain directed segments into closed loops
+  const visited = new Set();
+  const rawLoops = [];
+
+  for (const startKey of edgeNext.keys()) {
+    if (visited.has(startKey)) continue;
+    const xs = [];
+    const ys = [];
+    let curr = startKey;
+    let steps = 0;
+    const maxSteps = edgeNext.size + 2;
+
+    while (curr !== undefined && !visited.has(curr) && steps < maxSteps) {
+      visited.add(curr);
+      const gx = edgePtX.get(curr);
+      const gy = edgePtY.get(curr);
+      const protoX = Math.max(minProtoX, Math.min(maxProtoX, px1 + gx - 0.5));
+      const protoY = Math.max(minProtoY, Math.min(maxProtoY, py1 + gy - 0.5));
+      const sx = Math.max(0, Math.min(screenW, (protoX * strideX - padX) * invScaleCover + offsetX));
+      const sy = Math.max(0, Math.min(screenH, (protoY * strideY - padY) * invScaleCover + offsetY));
+      xs.push(sx);
+      ys.push(sy);
+      curr = edgeNext.get(curr);
+      steps++;
+    }
+
+    if (xs.length < 4) continue;
+
+    // Shoelace area in screen CSS px²
+    let area2 = 0;
+    for (let i = 0, j = xs.length - 1; i < xs.length; j = i++) {
+      area2 += xs[j] * ys[i] - xs[i] * ys[j];
+    }
+    const absArea = Math.abs(area2) * 0.5;
+    if (absArea < 48) continue;
+
+    rawLoops.push({ xs, ys, absArea });
+  }
+
+  if (rawLoops.length === 0) return null;
+
+  rawLoops.sort((a, b) => b.absArea - a.absArea);
+  const largestArea = rawLoops[0].absArea;
+  const contours = [];
+
+  for (let i = 0; i < rawLoops.length && contours.length < 4; i++) {
+    const loop = rawLoops[i];
+    if (i > 0 && loop.absArea < largestArea * 0.04) continue;
+    const simplified = simplifyClosedPolygon(loop.xs, loop.ys, 2.0);
+    if (simplified.length >= 6) {
+      contours.push(simplified);
+    }
+  }
+
+  if (contours.length === 0) return null;
+
+  // Anchor label right at the top-most point of the primary silhouette contour
+  const main = contours[0];
+  let anchorX = main[0];
+  let anchorY = main[1];
+  for (let i = 2; i < main.length; i += 2) {
+    if (main[i + 1] < anchorY) {
+      anchorX = main[i];
+      anchorY = main[i + 1];
+    }
+  }
+
+  const visibleLanePx = laneLeftPx + laneCenterPx + laneRightPx;
+  const laneDenom = visibleLanePx > 0 ? visibleLanePx : totalMaskPx;
+
+  return {
+    contours,
+    anchorX,
+    anchorY,
+    laneFractions: {
+      left: laneLeftPx / laneDenom,
+      center: laneCenterPx / laneDenom,
+      right: laneRightPx / laneDenom,
+    },
+  };
 }
 
 function analyzeLaneClearance(detections) {
@@ -420,10 +887,17 @@ function analyzeLaneClearance(detections) {
     if (d.ny2 < 0.42 || boxH < 0.14) continue;
 
     const proximity = Math.min(1, boxH * 1.15 + Math.max(0, d.ny2 - 0.55) * 0.9);
-    const invW = 1 / Math.max(0.01, boxW);
-    const leftOv = Math.max(0, Math.min(d.nx2, 0.34) - Math.max(d.nx1, 0.0)) * invW;
-    const centerOv = Math.max(0, Math.min(d.nx2, 0.66) - Math.max(d.nx1, 0.34)) * invW;
-    const rightOv = Math.max(0, Math.min(d.nx2, 1.0) - Math.max(d.nx1, 0.66)) * invW;
+    let leftOv, centerOv, rightOv;
+    if (d.laneFractions) {
+      leftOv = d.laneFractions.left;
+      centerOv = d.laneFractions.center;
+      rightOv = d.laneFractions.right;
+    } else {
+      const invW = 1 / Math.max(0.01, boxW);
+      leftOv = Math.max(0, Math.min(d.nx2, 0.34) - Math.max(d.nx1, 0.0)) * invW;
+      centerOv = Math.max(0, Math.min(d.nx2, 0.66) - Math.max(d.nx1, 0.34)) * invW;
+      rightOv = Math.max(0, Math.min(d.nx2, 1.0) - Math.max(d.nx1, 0.66)) * invW;
+    }
 
     lanes.left = Math.min(1, lanes.left + proximity * leftOv);
     lanes.center = Math.min(1, lanes.center + proximity * centerOv);
@@ -525,57 +999,90 @@ async function runInferenceOnInput({
 
     const tensor = new ort.Tensor('float32', inputBuffer, [1, 3, S, S]);
     const outputs = await session.run({ [inputName]: tensor });
-    const outTensor = outputs[outputName];
-    const outData =
-      typeof outTensor.getData === 'function' ? await outTensor.getData() : outTensor.data;
-    const outDims = outTensor.dims;
 
-    const parsed = parseYoloOutput(outData, outDims, padX, padY, scale, videoWidth, videoHeight);
-    if (outTensor && typeof outTensor.dispose === 'function') {
-      outTensor.dispose();
+    let parsed;
+    let protoData = null;
+    try {
+      const outTensor = outputs[outputName];
+      const outData =
+        typeof outTensor.getData === 'function' ? await outTensor.getData() : outTensor.data;
+      const outDims = outTensor.dims;
+
+      parsed = parseYoloOutput(outData, outDims, padX, padY, scale, videoWidth, videoHeight);
+
+      if (hasSegmentation && protoOutputName && outputs[protoOutputName]) {
+        const protoTensor = outputs[protoOutputName];
+        protoData =
+          typeof protoTensor.getData === 'function'
+            ? await protoTensor.getData()
+            : protoTensor.data;
+      }
+
+      const kept = nms(parsed.boxes, 0.45);
+
+      const coverScale = Math.max(screenW / videoWidth, screenH / videoHeight);
+      const offsetX = (screenW - videoWidth * coverScale) * 0.5;
+      const offsetY = (screenH - videoHeight * coverScale) * 0.5;
+
+      const detections = kept.map((d) => {
+        const sx1 = Math.max(0, Math.min(screenW, d.x1 * coverScale + offsetX));
+        const sy1 = Math.max(0, Math.min(screenH, d.y1 * coverScale + offsetY));
+        const sx2 = Math.max(0, Math.min(screenW, d.x2 * coverScale + offsetX));
+        const sy2 = Math.max(0, Math.min(screenH, d.y2 * coverScale + offsetY));
+
+        const maskInfo = protoData
+          ? extractMaskContours(
+              d,
+              protoData,
+              padX,
+              padY,
+              scale,
+              coverScale,
+              offsetX,
+              offsetY,
+              screenW,
+              screenH
+            )
+          : null;
+
+        return {
+          label: d.label,
+          classId: d.classId,
+          score: d.score,
+          sx1,
+          sy1,
+          sx2,
+          sy2,
+          nx1: sx1 / Math.max(1, screenW),
+          ny1: sy1 / Math.max(1, screenH),
+          nx2: sx2 / Math.max(1, screenW),
+          ny2: sy2 / Math.max(1, screenH),
+          isObstacle: OBSTACLE_CLASSES.has(d.label),
+          contours: maskInfo ? maskInfo.contours : null,
+          anchorX: maskInfo ? maskInfo.anchorX : sx1,
+          anchorY: maskInfo ? maskInfo.anchorY : sy1,
+          laneFractions: maskInfo ? maskInfo.laneFractions : null,
+        };
+      });
+
+      const guidance = analyzeLaneClearance(detections);
+      const latencyMs = Math.round(performance.now() - t0);
+
+      self.postMessage({
+        type: 'result',
+        detections,
+        guidance,
+        latencyMs,
+        backend: activeBackend,
+        hasSegmentation,
+        inputSize,
+        maxScore: parsed.maxScore,
+        topLabel: parsed.topLabel,
+        avgLuma: Math.round(avgLuma),
+      });
+    } finally {
+      disposeOutputs(outputs);
     }
-
-    const kept = nms(parsed.boxes, 0.45);
-
-    const coverScale = Math.max(screenW / videoWidth, screenH / videoHeight);
-    const offsetX = (screenW - videoWidth * coverScale) * 0.5;
-    const offsetY = (screenH - videoHeight * coverScale) * 0.5;
-
-    const detections = kept.map((d) => {
-      const sx1 = Math.max(0, Math.min(screenW, d.x1 * coverScale + offsetX));
-      const sy1 = Math.max(0, Math.min(screenH, d.y1 * coverScale + offsetY));
-      const sx2 = Math.max(0, Math.min(screenW, d.x2 * coverScale + offsetX));
-      const sy2 = Math.max(0, Math.min(screenH, d.y2 * coverScale + offsetY));
-      return {
-        label: d.label,
-        classId: d.classId,
-        score: d.score,
-        sx1,
-        sy1,
-        sx2,
-        sy2,
-        nx1: sx1 / Math.max(1, screenW),
-        ny1: sy1 / Math.max(1, screenH),
-        nx2: sx2 / Math.max(1, screenW),
-        ny2: sy2 / Math.max(1, screenH),
-        isObstacle: OBSTACLE_CLASSES.has(d.label),
-      };
-    });
-
-    const guidance = analyzeLaneClearance(detections);
-    const latencyMs = Math.round(performance.now() - t0);
-
-    self.postMessage({
-      type: 'result',
-      detections,
-      guidance,
-      latencyMs,
-      backend: activeBackend,
-      inputSize,
-      maxScore: parsed.maxScore,
-      topLabel: parsed.topLabel,
-      avgLuma: Math.round(avgLuma),
-    });
   } finally {
     if (bitmap) {
       try {

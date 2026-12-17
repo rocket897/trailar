@@ -1,8 +1,8 @@
-// bibo.run — Frame-Drop-Free YOLOv8n Obstacle Detector (Web Worker + Zero-Copy ImageBitmap)
-// Offloads model download, preprocessing, ONNX Runtime Web (WebGPU / SIMD WASM), NMS, and
-// 3-lane clearance completely into `js/yolo-worker.js` so the main AR thread stays at 60 FPS.
+// bibo.run — Frame-Drop-Free YOLOv8n-Seg Instance Segmentation (Web Worker + Zero-Copy ImageBitmap)
+// Offloads model download, preprocessing, ONNX Runtime Web (SIMD WASM), NMS, mask contour tracing,
+// and 3-lane clearance completely into `js/yolo-worker.js` so the main AR thread stays at 60 FPS.
 
-const WORKER_URL = new URL('./yolo-worker.js?v=66', import.meta.url);
+const WORKER_URL = new URL('./yolo-worker.js?v=67', import.meta.url);
 
 // Standard 80 COCO class names used by YOLOv8n
 export const COCO_CLASSES = [
@@ -40,6 +40,7 @@ export class YoloObstacleDetector {
     this.enabled = false;
     this.runningInference = false;
     this.backend = 'wasm';
+    this.hasSegmentation = false;
     this.inputSize = 640;
     this._workerSupportsOffscreen = true;
     this._consecutiveErrors = 0;
@@ -144,10 +145,12 @@ export class YoloObstacleDetector {
         this._ready = true;
         this.inputSize = msg.inputSize || 640;
         this.backend = msg.backend || 'wasm';
+        this.hasSegmentation = Boolean(msg.hasSegmentation);
         this._workerSupportsOffscreen = Boolean(msg.supportsOffscreen2d);
         if (this._onProgress) {
+          const tag = this.hasSegmentation ? 'YOLO-Seg' : 'YOLO';
           this._onProgress(
-            `YOLO Ready (${this.backend.toUpperCase()} ${this.inputSize}px)`,
+            `${tag} Ready (${this.backend.toUpperCase()} ${this.inputSize}px)`,
             100
           );
         }
@@ -162,6 +165,9 @@ export class YoloObstacleDetector {
         this._consecutiveErrors = 0;
         this.lastLatencyMs = msg.latencyMs || 0;
         this.backend = msg.backend || this.backend;
+        if (typeof msg.hasSegmentation === 'boolean') {
+          this.hasSegmentation = msg.hasSegmentation;
+        }
         this.lastMaxScore = msg.maxScore || 0;
         this.lastTopLabel = msg.topLabel || '';
         this.lastAvgLuma = typeof msg.avgLuma === 'number' ? msg.avgLuma : 0;
@@ -431,9 +437,29 @@ export class YoloObstacleDetector {
     this._displayBoxes = updated;
   }
 
+  _traceSmoothContour(ctx, pts) {
+    const n = pts.length >> 1;
+    if (n < 3) return;
+    const lastIdx = (n - 1) * 2;
+    const startMidX = (pts[lastIdx] + pts[0]) * 0.5;
+    const startMidY = (pts[lastIdx + 1] + pts[1]) * 0.5;
+    ctx.moveTo(startMidX, startMidY);
+    for (let p = 0; p < n; p++) {
+      const idx = p * 2;
+      const cx = pts[idx];
+      const cy = pts[idx + 1];
+      const nextIdx = p + 1 < n ? idx + 2 : 0;
+      const midX = (cx + pts[nextIdx]) * 0.5;
+      const midY = (cy + pts[nextIdx + 1]) * 0.5;
+      ctx.quadraticCurveTo(cx, cy, midX, midY);
+    }
+    ctx.closePath();
+  }
+
   /**
-   * Draw full bounding boxes + corner accents for ALL detected COCO objects,
-   * a 3-lane clearance bar, and a compact live inference telemetry tag.
+   * Draw smooth silhouette outlines + translucent shape masks for ALL detected COCO objects
+   * (falling back to bounding boxes when a detection has no mask contour), plus a 3-lane
+   * clearance bar and a compact live inference telemetry tag.
    */
   _drawOverlay(now) {
     if (!this.ctx) return;
@@ -454,21 +480,31 @@ export class YoloObstacleDetector {
 
     for (let i = 0; i < this._displayBoxes.length; i++) {
       const d = this._displayBoxes[i];
-      const dx1 = d.tx1 - d.sx1;
-      const dy1 = d.ty1 - d.sy1;
-      const dx2 = d.tx2 - d.sx2;
-      const dy2 = d.ty2 - d.sy2;
-      if (Math.abs(dx1) > 0.6 || Math.abs(dy1) > 0.6 || Math.abs(dx2) > 0.6 || Math.abs(dy2) > 0.6) {
-        d.sx1 += dx1 * lerp;
-        d.sy1 += dy1 * lerp;
-        d.sx2 += dx2 * lerp;
-        d.sy2 += dy2 * lerp;
-        stillMoving = true;
-      } else {
+      const hasContours = Array.isArray(d.contours) && d.contours.length > 0;
+
+      if (hasContours) {
+        // Snap bbox metadata for silhouette detections so 2D overlay only redraws on new worker results
         d.sx1 = d.tx1;
         d.sy1 = d.ty1;
         d.sx2 = d.tx2;
         d.sy2 = d.ty2;
+      } else {
+        const dx1 = d.tx1 - d.sx1;
+        const dy1 = d.ty1 - d.sy1;
+        const dx2 = d.tx2 - d.sx2;
+        const dy2 = d.ty2 - d.sy2;
+        if (Math.abs(dx1) > 0.6 || Math.abs(dy1) > 0.6 || Math.abs(dx2) > 0.6 || Math.abs(dy2) > 0.6) {
+          d.sx1 += dx1 * lerp;
+          d.sy1 += dy1 * lerp;
+          d.sx2 += dx2 * lerp;
+          d.sy2 += dy2 * lerp;
+          stillMoving = true;
+        } else {
+          d.sx1 = d.tx1;
+          d.sy1 = d.ty1;
+          d.sx2 = d.tx2;
+          d.sy2 = d.ty2;
+        }
       }
 
       const bw = d.sx2 - d.sx1;
@@ -478,48 +514,99 @@ export class YoloObstacleDetector {
       const isCloseObstacle = d.isObstacle && d.ny2 >= 0.42 && bh / Math.max(1, h) >= 0.14;
       const color = isCloseObstacle ? '#ff4d1a' : d.isObstacle ? '#f4b400' : '#00e5c3';
 
-      // Translucent tint + full bounding rectangle so every detected object stands out clearly
-      ctx.fillStyle = isCloseObstacle
-        ? 'rgba(255, 77, 26, 0.14)'
-        : d.isObstacle
-          ? 'rgba(244, 180, 0, 0.08)'
-          : 'rgba(0, 229, 195, 0.08)';
-      ctx.fillRect(d.sx1, d.sy1, bw, bh);
+      if (hasContours) {
+        // Build unified path for outer silhouette + any interior holes
+        ctx.beginPath();
+        for (let c = 0; c < d.contours.length; c++) {
+          this._traceSmoothContour(ctx, d.contours[c]);
+        }
 
-      ctx.strokeStyle = color;
-      ctx.lineWidth = isCloseObstacle ? 2.6 : 2.0;
-      ctx.strokeRect(d.sx1, d.sy1, bw, bh);
+        // Translucent shape fill with evenodd rule so interior cutouts stay clear
+        ctx.fillStyle = isCloseObstacle
+          ? 'rgba(255, 77, 26, 0.22)'
+          : d.isObstacle
+            ? 'rgba(244, 180, 0, 0.14)'
+            : 'rgba(0, 229, 195, 0.14)';
+        ctx.fill('evenodd');
 
-      // Crisp thick corner accents
-      const corner = Math.min(16, bw * 0.25, bh * 0.25);
-      ctx.lineWidth = isCloseObstacle ? 3.4 : 2.8;
-      ctx.beginPath();
-      ctx.moveTo(d.sx1, d.sy1 + corner);
-      ctx.lineTo(d.sx1, d.sy1);
-      ctx.lineTo(d.sx1 + corner, d.sy1);
-      ctx.moveTo(d.sx2 - corner, d.sy1);
-      ctx.lineTo(d.sx2, d.sy1);
-      ctx.lineTo(d.sx2, d.sy1 + corner);
-      ctx.moveTo(d.sx1, d.sy2 - corner);
-      ctx.lineTo(d.sx1, d.sy2);
-      ctx.lineTo(d.sx1 + corner, d.sy2);
-      ctx.moveTo(d.sx2 - corner, d.sy2);
-      ctx.lineTo(d.sx2, d.sy2);
-      ctx.lineTo(d.sx2, d.sy2 - corner);
-      ctx.stroke();
+        // Fast double-stroke neon outline (avoids expensive mobile canvas shadowBlur)
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = isCloseObstacle
+          ? 'rgba(255, 77, 26, 0.36)'
+          : d.isObstacle
+            ? 'rgba(244, 180, 0, 0.30)'
+            : 'rgba(0, 229, 195, 0.30)';
+        ctx.lineWidth = isCloseObstacle ? 6.0 : 4.8;
+        ctx.stroke();
 
-      const label = `${d.label.toUpperCase()} ${Math.round(d.score * 100)}%`;
-      const tw = ctx.measureText(label).width + 12;
-      const lx = Math.max(4, Math.min(w - tw - 4, d.sx1));
-      const ty = Math.max(22, d.sy1 - 2);
-      ctx.fillStyle = isCloseObstacle
-        ? 'rgba(255, 77, 26, 0.94)'
-        : d.isObstacle
-          ? 'rgba(20, 25, 20, 0.88)'
-          : 'rgba(11, 24, 28, 0.86)';
-      ctx.fillRect(lx, ty - 17, tw, 18);
-      ctx.fillStyle = isCloseObstacle ? '#fff' : color;
-      ctx.fillText(label, lx + 6, ty - 4);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = isCloseObstacle ? 2.6 : 2.1;
+        ctx.stroke();
+
+        // Anchor label pill right at the top-most point of the object's silhouette
+        const ax = typeof d.anchorX === 'number' ? d.anchorX : (d.sx1 + d.sx2) * 0.5;
+        const ay = typeof d.anchorY === 'number' ? d.anchorY : d.sy1;
+        ctx.beginPath();
+        ctx.arc(ax, ay, 3, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+
+        const label = `${d.label.toUpperCase()} ${Math.round(d.score * 100)}%`;
+        const tw = ctx.measureText(label).width + 12;
+        const lx = Math.max(4, Math.min(w - tw - 4, ax - tw * 0.5));
+        const ty = Math.max(24, ay - 6);
+        ctx.fillStyle = isCloseObstacle
+          ? 'rgba(255, 77, 26, 0.94)'
+          : d.isObstacle
+            ? 'rgba(20, 25, 20, 0.88)'
+            : 'rgba(11, 24, 28, 0.86)';
+        ctx.fillRect(lx, ty - 17, tw, 18);
+        ctx.fillStyle = isCloseObstacle ? '#fff' : color;
+        ctx.fillText(label, lx + 6, ty - 4);
+      } else {
+        // Fallback bounding box when no mask contour is available
+        ctx.fillStyle = isCloseObstacle
+          ? 'rgba(255, 77, 26, 0.14)'
+          : d.isObstacle
+            ? 'rgba(244, 180, 0, 0.08)'
+            : 'rgba(0, 229, 195, 0.08)';
+        ctx.fillRect(d.sx1, d.sy1, bw, bh);
+
+        ctx.strokeStyle = color;
+        ctx.lineWidth = isCloseObstacle ? 2.6 : 2.0;
+        ctx.strokeRect(d.sx1, d.sy1, bw, bh);
+
+        const corner = Math.min(16, bw * 0.25, bh * 0.25);
+        ctx.lineWidth = isCloseObstacle ? 3.4 : 2.8;
+        ctx.beginPath();
+        ctx.moveTo(d.sx1, d.sy1 + corner);
+        ctx.lineTo(d.sx1, d.sy1);
+        ctx.lineTo(d.sx1 + corner, d.sy1);
+        ctx.moveTo(d.sx2 - corner, d.sy1);
+        ctx.lineTo(d.sx2, d.sy1);
+        ctx.lineTo(d.sx2, d.sy1 + corner);
+        ctx.moveTo(d.sx1, d.sy2 - corner);
+        ctx.lineTo(d.sx1, d.sy2);
+        ctx.lineTo(d.sx1 + corner, d.sy2);
+        ctx.moveTo(d.sx2 - corner, d.sy2);
+        ctx.lineTo(d.sx2, d.sy2);
+        ctx.lineTo(d.sx2, d.sy2 - corner);
+        ctx.stroke();
+
+        const label = `${d.label.toUpperCase()} ${Math.round(d.score * 100)}%`;
+        const tw = ctx.measureText(label).width + 12;
+        const lx = Math.max(4, Math.min(w - tw - 4, d.sx1));
+        const ty = Math.max(22, d.sy1 - 2);
+        ctx.fillStyle = isCloseObstacle
+          ? 'rgba(255, 77, 26, 0.94)'
+          : d.isObstacle
+            ? 'rgba(20, 25, 20, 0.88)'
+            : 'rgba(11, 24, 28, 0.86)';
+        ctx.fillRect(lx, ty - 17, tw, 18);
+        ctx.fillStyle = isCloseObstacle ? '#fff' : color;
+        ctx.fillText(label, lx + 6, ty - 4);
+      }
     }
 
     // Subtle 3-lane clearance bar + live YOLO telemetry above the bottom dock
@@ -550,7 +637,8 @@ export class YoloObstacleDetector {
             ? ` · max:${this.lastTopLabel.toUpperCase()} ${maxPct}%`
             : ''
         : '';
-    const statsTag = `YOLO ${this.backend.toUpperCase()} · ${this.lastLatencyMs || '…'}ms · ${this._displayBoxes.length} OBJ${diagExtra}`;
+    const modeLabel = this.hasSegmentation ? 'YOLO-SEG' : 'YOLO';
+    const statsTag = `${modeLabel} ${this.backend.toUpperCase()} · ${this.lastLatencyMs || '…'}ms · ${this._displayBoxes.length} OBJ${diagExtra}`;
     ctx.font = '700 10px "Space Mono", -apple-system, BlinkMacSystemFont, monospace';
     const stW = ctx.measureText(statsTag).width + 14;
     const stX = (w - stW) * 0.5;

@@ -23,7 +23,7 @@ import {
 import { SensorController } from './sensors.js?v=61';
 import { ARRenderer } from './ar-renderer.js?v=58';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
-import { YoloObstacleDetector } from './yolo-detector.js?v=66';
+import { YoloObstacleDetector } from './yolo-detector.js?v=67';
 import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=62';
 import {
   drawHandshakeQrCanvas,
@@ -2827,10 +2827,11 @@ class TrailApp {
       } catch {
         // ignore storage errors
       }
-      this._setYoloButtonState('active', 'YOLO ON');
+      this._setYoloButtonState('active', this.yolo.hasSegmentation ? 'SEG ON' : 'YOLO ON');
       if (!silent) {
         const modeTag = this.yolo.backend === 'webgpu' ? 'WebGPU Worker' : 'WASM Worker';
-        this.showToast(`YOLO radar ON (${modeTag} · ${this.yolo.inputSize}px · 60 FPS AR)`);
+        const segTag = this.yolo.hasSegmentation ? 'YOLO-Seg outlines' : 'YOLO radar';
+        this.showToast(`${segTag} ON (${modeTag} · ${this.yolo.inputSize}px · 60 FPS AR)`);
       }
     } catch (err) {
       console.warn('[bibo.run] YOLO radar load failed:', err);
