@@ -894,11 +894,11 @@ export class YoloObstacleDetector {
       }
     }
 
-    // Subtle 3-lane clearance bar + live YOLO telemetry above the bottom dock
+    // Razor-thin 3-lane clearance hairline pinned to the very top edge (bottom stays 100% clear)
     const barW = Math.min(220, w * 0.56);
     const segW = (barW - 8) / 3;
     const startX = (w - barW) * 0.5;
-    const barY = h - 96;
+    const barY = 1;
     const laneKeys = ['left', 'center', 'right'];
 
     for (let idx = 0; idx < 3; idx++) {
@@ -906,31 +906,12 @@ export class YoloObstacleDetector {
       const x = startX + idx * (segW + 4);
       ctx.fillStyle =
         val >= 0.45
-          ? 'rgba(255, 77, 26, 0.9)'
+          ? 'rgba(255, 77, 26, 0.92)'
           : val >= 0.25
             ? 'rgba(244, 180, 0, 0.88)'
             : 'rgba(0, 229, 195, 0.65)';
-      ctx.fillRect(x, barY, segW, 5);
+      ctx.fillRect(x, barY, segW, 3);
     }
-
-    const maxPct = Math.round(this.lastMaxScore * 100);
-    const diagExtra =
-      this._displayBoxes.length === 0
-        ? this.lastAvgLuma < 2 && this.lastResultAt > 0
-          ? ' · CAM BLACK'
-          : this.lastTopLabel
-            ? ` · max:${this.lastTopLabel.toUpperCase()} ${maxPct}%`
-            : ''
-        : '';
-    const statsTag = `${this.modelName.toUpperCase()} · ${this.lastLatencyMs || '…'}ms · ${this._displayBoxes.length} OBJ${diagExtra}`;
-    ctx.font = '700 10px "Space Mono", -apple-system, BlinkMacSystemFont, monospace';
-    const stW = ctx.measureText(statsTag).width + 14;
-    const stX = (w - stW) * 0.5;
-    const stY = barY - 8;
-    ctx.fillStyle = 'rgba(20, 25, 20, 0.78)';
-    ctx.fillRect(stX, stY - 14, stW, 16);
-    ctx.fillStyle = '#00e5c3';
-    ctx.fillText(statsTag, stX + 7, stY - 3);
 
     this._needsRedraw = stillMoving;
   }

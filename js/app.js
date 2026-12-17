@@ -23,7 +23,7 @@ import {
 import { SensorController } from './sensors.js?v=61';
 import { ARRenderer } from './ar-renderer.js?v=58';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=19';
-import { YoloObstacleDetector, YOLO_MODELS } from './yolo-detector.js?v=70';
+import { YoloObstacleDetector, YOLO_MODELS } from './yolo-detector.js?v=71';
 import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=62';
 import {
   drawHandshakeQrCanvas,
@@ -116,7 +116,7 @@ class TrailApp {
       if (!this.yolo.enabled || this.yolo.loading) return;
       this._setYoloButtonState(
         'active',
-        count > 0 ? `${this.yolo.modelName} · ${count}` : `${this.yolo.modelName}`
+        count > 0 ? `YOLO · ${count}` : 'YOLO ON'
       );
     };
     this.yolo.onError = (message) => {
@@ -248,6 +248,7 @@ class TrailApp {
       liveBiboLabel: $('live-bibo-label'),
       xrOverlay: $('xr-overlay'),
       topHud: $('top-hud'),
+      btnHudToggle: $('btn-hud-toggle'),
       bottomDock: $('bottom-dock'),
       destModal: $('dest-modal'),
       stepPill: $('step-pill'),
@@ -705,7 +706,14 @@ class TrailApp {
       }
     });
 
-    // Bottom dock buttons — 1-tap SHARE SNAP while running (no extra modal); DETOUR switches to nearest live Bibo
+    // Top HUD collapse/expand toggle & top action buttons
+    if (this.dom.btnHudToggle && this.dom.topHud) {
+      this.dom.btnHudToggle.addEventListener('click', () => {
+        const compact = this.dom.topHud.classList.toggle('hud-compact');
+        this.dom.btnHudToggle.setAttribute('aria-expanded', compact ? 'false' : 'true');
+        this.dom.btnHudToggle.setAttribute('aria-label', compact ? 'Expand HUD' : 'Collapse HUD');
+      });
+    }
     if (this.dom.btnYoloRadar) {
       this.dom.btnYoloRadar.addEventListener('click', () => this._toggleYoloRadar());
     }
@@ -2809,7 +2817,7 @@ class TrailApp {
       this.dom.perfInferWrap.classList.toggle('hidden', !showInfer);
       if (showInfer) {
         this.dom.perfMs.textContent =
-          s.latencyMs > 0 ? `${s.latencyMs}ms · ${s.yoloHz.toFixed(1)}Hz` : '…';
+          s.latencyMs > 0 ? `${s.latencyMs}ms` : '…';
       }
     }
   }
@@ -2850,14 +2858,14 @@ class TrailApp {
 
     this._switchingYoloModelId = modelId;
     this._syncYoloModelBar();
-    this._setYoloButtonState('loading', `${spec.shortName} …`);
+    this._setYoloButtonState('loading', 'LOAD …');
 
     try {
       await this.yolo.switchModel(modelId, (msg, pct) => {
         const shortLbl =
           typeof pct === 'number' && pct > 0 && pct < 100
-            ? `${spec.shortName} ${pct}%`
-            : `${spec.shortName} …`;
+            ? `${pct}%`
+            : 'LOAD …';
         this._setYoloButtonState('loading', shortLbl);
       });
 
@@ -2870,7 +2878,7 @@ class TrailApp {
 
       this.yolo.setEnabled(true);
       this._yoloWanted = true;
-      this._setYoloButtonState('active', this.yolo.modelName);
+      this._setYoloButtonState('active', 'YOLO ON');
       this._syncYoloModelBar();
       const mb =
         this.yolo.modelByteSize > 0
@@ -2954,13 +2962,13 @@ class TrailApp {
 
     try {
       if (!this.yolo.isReady) {
-        this._setYoloButtonState('loading', `${this.yolo.modelName} …`);
+        this._setYoloButtonState('loading', 'LOAD …');
         this._syncYoloModelBar();
         await this.yolo.load((msg, pct) => {
           const shortLbl =
             typeof pct === 'number' && pct > 0 && pct < 100
-              ? `${this.yolo.modelName} ${pct}%`
-              : `${this.yolo.modelName} …`;
+              ? `${pct}%`
+              : 'LOAD …';
           this._setYoloButtonState('loading', shortLbl);
         });
       }
@@ -2978,7 +2986,7 @@ class TrailApp {
       } catch {
         // ignore storage errors
       }
-      this._setYoloButtonState('active', this.yolo.modelName);
+      this._setYoloButtonState('active', 'YOLO ON');
       this._syncYoloModelBar();
       if (!silent) {
         const modeTag = this.yolo.backend === 'webgpu' ? 'WebGPU Worker' : 'WASM Worker';
@@ -3029,7 +3037,7 @@ class TrailApp {
     const btn = this.dom.btnSnapPostcard;
     const lbl = btn?.querySelector('span');
     if (btn) btn.disabled = true;
-    if (lbl) lbl.textContent = 'SNAPPING…';
+    if (lbl) lbl.textContent = 'SNAP…';
 
     // Subtle shutter flash without opening any modal window
     const flash = document.createElement('div');
@@ -3080,7 +3088,7 @@ class TrailApp {
     } finally {
       this._uploadingSnapshot = false;
       if (btn) btn.disabled = false;
-      if (lbl) lbl.textContent = 'SHARE SNAP';
+      if (lbl) lbl.textContent = 'SNAP';
     }
   }
 }
