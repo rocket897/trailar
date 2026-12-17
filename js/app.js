@@ -1982,6 +1982,9 @@ class TrailApp {
     this.dom.splash.classList.add('hidden');
     this.dom.topHud.classList.remove('hidden');
     this.dom.bottomDock.classList.remove('hidden');
+    if (this.dom.btnSnapPostcard) {
+      this.dom.btnSnapPostcard.classList.remove('hidden');
+    }
   }
 
   _popPill(el) {
@@ -3070,9 +3073,10 @@ class TrailApp {
     unlockAudio();
 
     const btn = this.dom.btnSnapPostcard;
-    const lbl = btn?.querySelector('span');
-    if (btn) btn.disabled = true;
-    if (lbl) lbl.textContent = 'SNAP…';
+    if (btn) {
+      btn.disabled = true;
+      btn.classList.add('snapping');
+    }
 
     // Subtle shutter flash without opening any modal window
     const flash = document.createElement('div');
@@ -3122,8 +3126,10 @@ class TrailApp {
       }
     } finally {
       this._uploadingSnapshot = false;
-      if (btn) btn.disabled = false;
-      if (lbl) lbl.textContent = 'SNAP';
+      if (btn) {
+        btn.disabled = false;
+        btn.classList.remove('snapping');
+      }
     }
   }
 }

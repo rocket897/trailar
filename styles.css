@@ -105,7 +105,8 @@ body {
   border: 0;
 }
 
-.xr-overlay .modal-backdrop {
+.xr-overlay .modal-backdrop,
+.xr-overlay .snap-fab {
   pointer-events: auto;
 }
 
@@ -1449,10 +1450,10 @@ body.xr-active #yolo-canvas {
   50% { opacity: 1; }
 }
 
-/* Compact Arcade Toast (sits cleanly at bottom edge now that bottom dock is gone) */
+/* Compact Arcade Toast */
 .toast {
   position: fixed;
-  bottom: max(16px, env(safe-area-inset-bottom));
+  bottom: max(22px, env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
   z-index: 50;
@@ -1466,15 +1467,50 @@ body.xr-active #yolo-canvas {
   font-size: 11px;
   font-weight: 700;
   text-align: center;
-  max-width: 90vw;
+  max-width: min(68vw, 290px);
 }
 
-/* Top-Pinned Compact 4-Button Game Action Toolbar (formerly bottom dock) */
+/* Bottom-Right Circular Red Camera Snap Button */
+.snap-fab {
+  position: fixed;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  z-index: 26;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #e52521;
+  color: #fffdf8;
+  border: 3px solid var(--ink);
+  box-shadow: 0 4px 0 var(--ink), inset 0 0 0 3px rgba(255, 255, 255, 0.28);
+  cursor: pointer;
+  transition: transform 0.08s ease, box-shadow 0.08s ease, background 0.14s ease;
+}
+
+.snap-fab:active {
+  transform: translateY(2px) scale(0.94);
+  box-shadow: 0 2px 0 var(--ink), inset 0 0 0 3px rgba(255, 255, 255, 0.35);
+}
+
+.snap-fab.snapping {
+  background: #b91c1c;
+  animation: snapFabPulse 0.7s ease-in-out infinite;
+}
+
+@keyframes snapFabPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(0.92); }
+}
+
+/* Top-Pinned Compact 3-Button Game Action Toolbar */
 .bottom-dock {
   width: 100%;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
   pointer-events: none;
 }
 
@@ -1873,7 +1909,7 @@ body.xr-active #yolo-canvas {
 .beacon-consent-card {
   position: fixed;
   left: 50%;
-  bottom: max(16px, env(safe-area-inset-bottom));
+  bottom: max(84px, calc(env(safe-area-inset-bottom) + 78px));
   transform: translateX(-50%);
   width: min(92vw, 390px);
   z-index: 55;
