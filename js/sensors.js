@@ -126,6 +126,8 @@ export class SensorController {
     this._relEventCount = 0;
     this._relGyroVerified = false;
     this._lastRelAt = 0;
+    this._relNorthDeg = null;
+    this._usingAbsoluteFallback = false;
     this._lastAbsHeading = null;
     this._northAlignDeg = 0;
     this._northAlignInit = false;
@@ -537,14 +539,17 @@ export class SensorController {
       // Once Android's pure relative gyro (GAME_ROTATION_VECTOR) is verified & live,
       // use `deviceorientationabsolute` ONLY to lock North once (zero indoor magnetometer warp!).
       if (this._relGyroVerified && now - this._lastRelAt < 400) {
-        if (!this._northAlignInit && this._gyroQuat) {
+        if (this._relNorthDeg === null && this._gyroQuat) {
           const relAngles = extractCameraAnglesFromQuat(this._gyroQuat);
-          this._northAlignDeg = ((rawHeading - relAngles.headingDeg + 540) % 360) - 180;
+          this._relNorthDeg = ((rawHeading - relAngles.headingDeg + 540) % 360) - 180;
+          this._northAlignDeg = this._relNorthDeg;
           this._northAlignInit = true;
         }
         return;
       }
 
+      // Relative gyro hasn't verified yet or temporarily paused >400ms -> seamless absolute fallback!
+      this._usingAbsoluteFallback = true;
       this.hasOrientation = true;
       this._gyroQuat = qRaw;
       this._northAlignDeg = 0;
@@ -553,17 +558,23 @@ export class SensorController {
       // Relative `deviceorientation`: verify yaw actually tracks real motion before switching off absolute!
       this._lastRelAt = now;
       this._relEventCount += 1;
+
       if (this._relFirstHeading === null) {
         this._relFirstHeading = rawHeading;
       } else if (!this._relGyroVerified && this._relEventCount >= 5) {
         const moved = Math.abs(((rawHeading - this._relFirstHeading + 540) % 360) - 180);
         if (moved > 2.5) {
           this._relGyroVerified = true;
-          // Lock North once from the last absolute magnetometer heading so transition is seamless!
-          if (this._lastAbsHeading !== null) {
-            this._northAlignDeg = ((this._lastAbsHeading - rawHeading + 540) % 360) - 180;
+          // Lock relative North offset seamlessly to current heading so handoff has 0.0° jump!
+          const refHeading = this.headingInitialized
+            ? this.stabilizedHeading
+            : this._lastAbsHeading;
+          if (refHeading !== null) {
+            this._relNorthDeg = ((refHeading - rawHeading + 540) % 360) - 180;
+            this._northAlignDeg = this._relNorthDeg;
             this._northAlignInit = true;
           }
+          this._usingAbsoluteFallback = false;
         }
       }
 
@@ -572,19 +583,34 @@ export class SensorController {
         return;
       }
 
+      // If switching back after an absolute fallback takeover during a >400ms relative-gyro gap,
+      // re-sync `_relNorthDeg` to the current world heading so there is NEVER a heading jump!
+      if (this._usingAbsoluteFallback) {
+        const refHeading = this.headingInitialized
+          ? this.stabilizedHeading
+          : this._lastAbsHeading;
+        if (refHeading !== null) {
+          this._relNorthDeg = ((refHeading - rawHeading + 540) % 360) - 180;
+        }
+        this._usingAbsoluteFallback = false;
+      }
+
       this.hasOrientation = true;
       this._gyroQuat = qRaw;
 
       if (hasWebkitCompass) {
         // iOS Safari: lock relative gyro yaw to magnetic North once (never drag camera during turns!)
         this.hasCompass = true;
-        if (!this._northAlignInit) {
-          this._northAlignDeg = ((e.webkitCompassHeading - rawHeading + 540) % 360) - 180;
-          this._northAlignInit = true;
+        if (this._relNorthDeg === null) {
+          this._relNorthDeg = ((e.webkitCompassHeading - rawHeading + 540) % 360) - 180;
         }
-      } else if (this._lastAbsHeading !== null && !this._northAlignInit) {
+      } else if (this._lastAbsHeading !== null && this._relNorthDeg === null) {
         this.hasCompass = true;
-        this._northAlignDeg = ((this._lastAbsHeading - rawHeading + 540) % 360) - 180;
+        this._relNorthDeg = ((this._lastAbsHeading - rawHeading + 540) % 360) - 180;
+      }
+
+      if (this._relNorthDeg !== null) {
+        this._northAlignDeg = this._relNorthDeg;
         this._northAlignInit = true;
       }
     }

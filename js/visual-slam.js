@@ -30,6 +30,39 @@ function qRot(q, vx, vy, vz) {
   };
 }
 
+function qSlerp(a, b, t) {
+  let dot = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+  let bx = b.x;
+  let by = b.y;
+  let bz = b.z;
+  let bw = b.w;
+  if (dot < 0) {
+    dot = -dot;
+    bx = -bx;
+    by = -by;
+    bz = -bz;
+    bw = -bw;
+  }
+  if (dot > 0.9995) {
+    const x = a.x + (bx - a.x) * t;
+    const y = a.y + (by - a.y) * t;
+    const z = a.z + (bz - a.z) * t;
+    const w = a.w + (bw - a.w) * t;
+    const len = Math.hypot(x, y, z, w) || 1;
+    return { x: x / len, y: y / len, z: z / len, w: w / len };
+  }
+  const theta0 = Math.acos(Math.min(1, dot));
+  const sin0 = Math.sin(theta0);
+  const w0 = Math.sin((1 - t) * theta0) / sin0;
+  const w1 = Math.sin(t * theta0) / sin0;
+  return {
+    x: a.x * w0 + bx * w1,
+    y: a.y * w0 + by * w1,
+    z: a.z * w0 + bz * w1,
+    w: a.w * w0 + bw * w1,
+  };
+}
+
 function median(arr) {
   if (!arr.length) return 0;
   const s = arr.slice().sort((a, b) => a - b);
@@ -51,6 +84,9 @@ export class GroundPlaneVIO {
     this.hasPrev = false;
     this.prevQuat = null;
     this.prevAt = 0;
+    // Same-clock quaternion history to match ~42ms mobile camera pipeline shutter delay!
+    this._quatHistory = [];
+    this.videoLatencyMs = 42;
 
     // Active tracked 2D corner points in normalized viewport UV [0..1]
     this.features = []; // [{ x, y, age }] in pixel coords [0..w, 0..h]
@@ -71,6 +107,7 @@ export class GroundPlaneVIO {
     this.hasPrev = false;
     this.prevQuat = null;
     this.prevAt = 0;
+    this._quatHistory = [];
     this.features = [];
     this.east = 0;
     this.north = 0;
@@ -269,6 +306,31 @@ export class GroundPlaneVIO {
   }
 
   /**
+   * Sample the quaternion at `now - videoLatencyMs` (same performance.now() clock)
+   * so gyro rotation stays aligned with the camera pipeline's ~2-3 frame video delay.
+   */
+  _recordAndMatchQuat(now, currQuat) {
+    const qCopy = { x: currQuat.x, y: currQuat.y, z: currQuat.z, w: currQuat.w };
+    const hist = this._quatHistory;
+    hist.push({ at: now, q: qCopy });
+    while (hist.length > 16 || (hist.length > 2 && now - hist[0].at > 260)) {
+      hist.shift();
+    }
+    const targetAt = now - this.videoLatencyMs;
+    if (hist.length < 2 || targetAt <= hist[0].at) {
+      return hist[0].q;
+    }
+    for (let i = hist.length - 2; i >= 0; i--) {
+      const a = hist[i];
+      const b = hist[i + 1];
+      if (targetAt >= a.at && targetAt <= b.at && b.at > a.at) {
+        return qSlerp(a.q, b.q, (targetAt - a.at) / (b.at - a.at));
+      }
+    }
+    return qCopy;
+  }
+
+  /**
    * Process one camera video frame + current 3D ENU camera quaternion to estimate physical translation.
    */
   update(videoEl, currQuat, vFovDeg = 64, eyeHeight = 1.65) {
@@ -277,6 +339,9 @@ export class GroundPlaneVIO {
       this.isLocked = false;
       return { east: this.east, north: this.north, locked: false, inliers: 0 };
     }
+
+    // Always record fresh 60Hz gyro pose even on frames skipped by minIntervalMs!
+    const qMatched = this._recordAndMatchQuat(now, currQuat);
 
     if (now - this.lastTickAt < this.minIntervalMs) {
       return {
@@ -318,7 +383,7 @@ export class GroundPlaneVIO {
       curr[i] = rgba[p] * 0.299 + rgba[p + 1] * 0.587 + rgba[p + 2] * 0.114;
     }
 
-    const qCopy = { x: currQuat.x, y: currQuat.y, z: currQuat.z, w: currQuat.w };
+    const qCopy = qMatched;
 
     if (!this.hasPrev || !this.prevQuat) {
       this.prevGray.set(curr);
@@ -403,12 +468,12 @@ export class GroundPlaneVIO {
         const stepN = sumN / inliers;
         const stepDist = Math.hypot(stepE, stepN);
 
-        // Dampen during fast camera whips (>55 deg/s) where video-vs-gyro latency causes small residuals
+        // Attenuate during brisk pans (>18 deg/s) so any residual camera-latency mismatch never causes fake translation
         const whipGain =
-          angSpeedDegPerSec > 95
+          angSpeedDegPerSec > 50
             ? 0
-            : angSpeedDegPerSec > 45
-              ? 1 - (angSpeedDegPerSec - 45) / 50
+            : angSpeedDegPerSec > 18
+              ? 1 - (angSpeedDegPerSec - 18) / 32
               : 1;
 
         // Tiny 2.5mm noise deadzone prevents stationary drift while preserving slow physical steps!

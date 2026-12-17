@@ -20,10 +20,10 @@ import {
   searchPlace,
   SOLO_CHAPTERS,
 } from './geo.js?v=57';
-import { SensorController } from './sensors.js?v=67';
-import { ARRenderer } from './ar-renderer.js?v=64';
+import { SensorController } from './sensors.js?v=68';
+import { ARRenderer } from './ar-renderer.js?v=65';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=22';
-import { GroundPlaneVIO } from './visual-slam.js?v=1';
+import { GroundPlaneVIO } from './visual-slam.js?v=2';
 import { YoloObstacleDetector, YOLO_MODELS } from './yolo-detector.js?v=71';
 import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=62';
 import {
@@ -192,6 +192,8 @@ class TrailApp {
     this.isAutoStarterQuest = false;
     this.reanchoredStarterToGps = false;
     this.realignedStarterToHeading = false;
+    this._starterOrigin = null;
+    this._starterHeading = null;
     this.questStartSteps = 0;
     this._lastDisplayedSteps = -1;
     this._syncedSteps = 0;
@@ -2276,6 +2278,8 @@ class TrailApp {
       this.ar.isXRActive && this.ar.xrLastEffectiveHeading !== null
         ? this.ar.xrLastEffectiveHeading
         : this.sensors.heading;
+    this._starterOrigin = { lat: this.sensors.position.lat, lng: this.sensors.position.lng };
+    this._starterHeading = faceHeading;
     this.rawCheckpoints = buildDemoTrail(this.sensors.position, this._soloChapterIdx, faceHeading);
     this.realignedStarterToHeading = Boolean(this.sensors.hasCompass);
     this.waypoints = densifyRoute(this.rawCheckpoints, 16);
@@ -2592,12 +2596,15 @@ class TrailApp {
         this.ar.isXRActive && this.ar.xrLastEffectiveHeading !== null
           ? this.ar.xrLastEffectiveHeading
           : this.sensors.heading;
+      this._starterOrigin = { lat: this.sensors.position.lat, lng: this.sensors.position.lng };
+      this._starterHeading = faceHeading;
       this.rawCheckpoints = buildDemoTrail(this.sensors.position, this._soloChapterIdx, faceHeading);
       this.waypoints = densifyRoute(this.rawCheckpoints, 16);
       this.ar.resetTrailBuddy();
     }
 
-    // Re-anchor the initial auto-spawned quest onto the player's real GPS location on first fix
+    // Relocate the auto-spawned starter trail onto the player's first real GPS fix
+    // WITHOUT rotating the trail to the current phone heading or resetting Bibo!
     if (
       this.sensors.hasRealGps &&
       this.isAutoStarterQuest &&
@@ -2606,16 +2613,25 @@ class TrailApp {
       !this.duoRouteTarget
     ) {
       this.reanchoredStarterToGps = true;
-      const faceHeading =
-        this.ar.isXRActive && this.ar.xrLastEffectiveHeading !== null
-          ? this.ar.xrLastEffectiveHeading
-          : this.sensors.heading;
-      this.rawCheckpoints = buildDemoTrail(this.sensors.position, this._soloChapterIdx, faceHeading);
+      const lockedHeading =
+        typeof this._starterHeading === 'number'
+          ? this._starterHeading
+          : this.ar.isXRActive && this.ar.xrLastEffectiveHeading !== null
+            ? this.ar.xrLastEffectiveHeading
+            : this.sensors.heading;
+      const oldOrigin = this._starterOrigin;
+      const newOrigin = { lat: this.sensors.position.lat, lng: this.sensors.position.lng };
+      this._starterOrigin = newOrigin;
+      this.rawCheckpoints = buildDemoTrail(newOrigin, this._soloChapterIdx, lockedHeading);
       this.waypoints = densifyRoute(this.rawCheckpoints, 16);
-      this.ar.xrAnchorGps = null;
-      this.ar.camAnchorGps = null;
-      this.vio.resetOriginOnly();
-      this.ar.resetTrailBuddy();
+      if (oldOrigin) {
+        this.ar.relocateOriginForFirstGpsFix(oldOrigin, newOrigin, this.waypoints);
+      } else {
+        this.ar.xrAnchorGps = null;
+        this.ar.camAnchorGps = null;
+        this.vio.resetOriginOnly();
+        this.ar.resetTrailBuddy();
+      }
     }
   }
 
@@ -2902,6 +2918,7 @@ class TrailApp {
         playerPos: this.sensors.position,
         headingDeg: this.sensors.heading,
         hasCompass: this.sensors.hasCompass,
+        gpsFixAt: this.sensors.hasRealGps ? this.sensors.lastValidGpsAt : 0,
         pitchDeg: this.sensors.pitch,
         rollDeg: this.sensors.roll,
         cameraQuat: this.sensors.cameraQuaternion,

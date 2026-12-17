@@ -68,6 +68,7 @@ export class ARRenderer {
     // Standard Camera VIO 6DoF anchor state (iOS Safari + non-WebXR Android + YOLO mode)
     this.camAnchorGps = null;
     this.camLastEffectivePos = null;
+    this._lastAppliedGpsFixAt = 0;
     this.trackingMode = 'cam-3dof'; // 'xr-anchor' | 'xr-6dof' | 'vio-6dof' | 'cam-3dof'
     this._xrTmpPos = new THREE.Vector3();
     this._xrTmpQuat = new THREE.Quaternion();
@@ -432,6 +433,7 @@ export class ARRenderer {
     this.xrLastPitchDeg = null;
     this.camAnchorGps = null;
     this.camLastEffectivePos = null;
+    this._lastAppliedGpsFixAt = 0;
     this.trackingMode = 'cam-3dof';
     this.xrReticle.visible = false;
     this.worldGroup.position.set(0, 0, 0);
@@ -1001,6 +1003,30 @@ export class ARRenderer {
     this.buddyState.hopTimer = 0;
     this.buddyState.trailSig = '';
     this.buddy.visible = false;
+  }
+
+  /**
+   * Relocate Bibo and the current anchor from a provisional origin to the first real GPS fix
+   * WITHOUT rotating the trail or resetting Bibo's position relative to the player!
+   */
+  relocateOriginForFirstGpsFix(oldOrigin, newOrigin, waypoints) {
+    if (!oldOrigin || !newOrigin) return;
+    if (this.buddyState.pos) {
+      const enu = latLngToLocalENU(oldOrigin, this.buddyState.pos);
+      this.buddyState.pos = offsetLatLng(newOrigin, enu.east, enu.north);
+      if (waypoints && waypoints.length > 0) {
+        const last = waypoints[waypoints.length - 1];
+        this.buddyState.trailSig = `${waypoints.length}:${last.lat.toFixed(5)},${last.lng.toFixed(5)}`;
+      }
+    }
+    if (this.xrAnchorGps) {
+      const enu = latLngToLocalENU(oldOrigin, this.xrAnchorGps);
+      this.xrAnchorGps = offsetLatLng(newOrigin, enu.east, enu.north);
+    }
+    if (this.camAnchorGps) {
+      const enu = latLngToLocalENU(oldOrigin, this.camAnchorGps);
+      this.camAnchorGps = offsetLatLng(newOrigin, enu.east, enu.north);
+    }
   }
 
   /**
@@ -2617,6 +2643,7 @@ export class ARRenderer {
     playerPos,
     headingDeg,
     hasCompass = false,
+    gpsFixAt = 0,
     pitchDeg,
     rollDeg = 0,
     cameraQuat = null,
@@ -2709,26 +2736,30 @@ export class ARRenderer {
         const localNorth = -(dx * sinN + dz * cosN);
         this.xrLastEffectivePos = offsetLatLng(this.xrAnchorGps, localEast, localNorth);
 
-        // Only re-anchor gently if high-accuracy GPS diverges >12m from 6DoF odometry (or snap on >250m initial GPS lock!)
-        const acc = Number.isFinite(playerPos.accuracy) ? playerPos.accuracy : 99;
-        const driftM = haversineDistance(this.xrLastEffectivePos, playerPos);
-        if (driftM > 250) {
-          this.xrAnchorGps = { lat: playerPos.lat, lng: playerPos.lng };
-          const prevX = this.xrAnchorPos.x;
-          const prevZ = this.xrAnchorPos.z;
-          this.xrAnchorPos.set(xrCamPos.x, 0, xrCamPos.z);
-          this._xrAnchorOffsetX += this.xrAnchorPos.x - prevX;
-          this._xrAnchorOffsetZ += this.xrAnchorPos.z - prevZ;
-        } else if (acc <= 18 && driftM > 12) {
-          this.xrAnchorGps = {
-            lat: this.xrLastEffectivePos.lat + (playerPos.lat - this.xrLastEffectivePos.lat) * 0.25,
-            lng: this.xrLastEffectivePos.lng + (playerPos.lng - this.xrLastEffectivePos.lng) * 0.25,
-          };
-          const prevX = this.xrAnchorPos.x;
-          const prevZ = this.xrAnchorPos.z;
-          this.xrAnchorPos.set(xrCamPos.x, 0, xrCamPos.z);
-          this._xrAnchorOffsetX += this.xrAnchorPos.x - prevX;
-          this._xrAnchorOffsetZ += this.xrAnchorPos.z - prevZ;
+        // Only re-anchor ONCE per brand-new GPS fix (never reapply stale GPS across frames!)
+        const isFreshFix = gpsFixAt > 0 && gpsFixAt !== this._lastAppliedGpsFixAt;
+        if (isFreshFix) {
+          const acc = Number.isFinite(playerPos.accuracy) ? playerPos.accuracy : 99;
+          const driftM = haversineDistance(this.xrLastEffectivePos, playerPos);
+          this._lastAppliedGpsFixAt = gpsFixAt;
+          if (driftM > 250) {
+            this.xrAnchorGps = { lat: playerPos.lat, lng: playerPos.lng };
+            const prevX = this.xrAnchorPos.x;
+            const prevZ = this.xrAnchorPos.z;
+            this.xrAnchorPos.set(xrCamPos.x, 0, xrCamPos.z);
+            this._xrAnchorOffsetX += this.xrAnchorPos.x - prevX;
+            this._xrAnchorOffsetZ += this.xrAnchorPos.z - prevZ;
+          } else if (acc <= 18 && driftM > 12) {
+            this.xrAnchorGps = {
+              lat: this.xrLastEffectivePos.lat + (playerPos.lat - this.xrLastEffectivePos.lat) * 0.25,
+              lng: this.xrLastEffectivePos.lng + (playerPos.lng - this.xrLastEffectivePos.lng) * 0.25,
+            };
+            const prevX = this.xrAnchorPos.x;
+            const prevZ = this.xrAnchorPos.z;
+            this.xrAnchorPos.set(xrCamPos.x, 0, xrCamPos.z);
+            this._xrAnchorOffsetX += this.xrAnchorPos.x - prevX;
+            this._xrAnchorOffsetZ += this.xrAnchorPos.z - prevZ;
+          }
         }
       }
 
@@ -2756,23 +2787,29 @@ export class ARRenderer {
         const vioNorth = vioState.north || 0;
         this.camLastEffectivePos = offsetLatLng(this.camAnchorGps, vioEast, vioNorth);
 
-        // Gently sync anchor if real high-accuracy GPS diverges significantly (or snap on >250m initial GPS lock!)
-        const acc = Number.isFinite(playerPos.accuracy) ? playerPos.accuracy : 99;
-        const driftM = haversineDistance(this.camLastEffectivePos, playerPos);
-        const reanchorDist = vioState.locked ? 12 : 4.5;
-        if (driftM > 250) {
-          this.camAnchorGps = { lat: playerPos.lat, lng: playerPos.lng };
-          this.camLastEffectivePos = { ...this.camAnchorGps };
-          if (typeof onVioReanchor === 'function') onVioReanchor();
-          this.camera.position.set(0, EYE_HEIGHT, 0);
-        } else if (acc <= 25 && driftM > reanchorDist) {
-          this.camAnchorGps = {
-            lat: this.camLastEffectivePos.lat + (playerPos.lat - this.camLastEffectivePos.lat) * 0.35,
-            lng: this.camLastEffectivePos.lng + (playerPos.lng - this.camLastEffectivePos.lng) * 0.35,
-          };
-          this.camLastEffectivePos = { ...this.camAnchorGps };
-          if (typeof onVioReanchor === 'function') onVioReanchor();
-          this.camera.position.set(0, EYE_HEIGHT, 0);
+        // Only re-anchor ONCE per brand-new GPS fix (never reapply stale GPS across frames!)
+        const isFreshFix = gpsFixAt > 0 && gpsFixAt !== this._lastAppliedGpsFixAt;
+        if (isFreshFix) {
+          const acc = Number.isFinite(playerPos.accuracy) ? playerPos.accuracy : 99;
+          const driftM = haversineDistance(this.camLastEffectivePos, playerPos);
+          const reanchorDist = vioState.locked ? 12 : 4.5;
+          this._lastAppliedGpsFixAt = gpsFixAt;
+          if (driftM > 250) {
+            this.camAnchorGps = { lat: playerPos.lat, lng: playerPos.lng };
+            this.camLastEffectivePos = { ...this.camAnchorGps };
+            if (typeof onVioReanchor === 'function') onVioReanchor();
+            this.camera.position.set(0, EYE_HEIGHT, 0);
+          } else if (acc <= 25 && driftM > reanchorDist) {
+            this.camAnchorGps = {
+              lat: this.camLastEffectivePos.lat + (playerPos.lat - this.camLastEffectivePos.lat) * 0.35,
+              lng: this.camLastEffectivePos.lng + (playerPos.lng - this.camLastEffectivePos.lng) * 0.35,
+            };
+            this.camLastEffectivePos = { ...this.camAnchorGps };
+            if (typeof onVioReanchor === 'function') onVioReanchor();
+            this.camera.position.set(0, EYE_HEIGHT, 0);
+          } else {
+            this.camera.position.set(vioEast, EYE_HEIGHT, -vioNorth);
+          }
         } else {
           this.camera.position.set(vioEast, EYE_HEIGHT, -vioNorth);
         }
