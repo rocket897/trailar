@@ -401,7 +401,7 @@ class TrailApp {
       }
 
       let xrStarted = false;
-      if (this.xrSupported) {
+      if (this.xrSupported && !this._yoloWanted) {
         xrStarted = await this.ar.startWebXR(this.dom.xrOverlay, () => this._onWebXREnd());
       }
 
@@ -1960,16 +1960,17 @@ class TrailApp {
     if (!document.body.classList.contains('bibo-ar-running')) return;
 
     // Seamlessly fall back to standard camera + optical flow stabilization
+    this.yolo.resize();
     const ok = await this.sensors.startCamera();
     if (ok) {
       this.dom.video.classList.add('active');
+      this.yolo.resize();
       if (this._yoloWanted && !this.yolo.enabled && !this.yolo.loading) {
-        setTimeout(() => {
-          if (this.sensors.cameraActive && !this.ar.isXRActive && this._yoloWanted) {
-            this._enableYoloRadar({ silent: true });
-          }
-        }, 900);
+        this._enableYoloRadar({ silent: false });
       }
+    } else if (this._yoloWanted) {
+      this._setYoloButtonState('off', 'YOLO');
+      this.showToast('Could not open camera for YOLO radar — check camera permission.');
     }
   }
 
@@ -2774,11 +2775,34 @@ class TrailApp {
 
   async _enableYoloRadar({ silent = false } = {}) {
     if (this.yolo.loading) return;
-    if (this.ar.isXRActive || !this.sensors.cameraActive) {
-      if (!silent) {
-        this.showToast('YOLO radar needs standard camera mode (WebXR owns camera feed).');
+
+    // WebXR (ARCore) owns the camera exclusively — seamlessly switch to Standard Camera Mode on tap!
+    if (this.ar.isXRActive) {
+      this._yoloWanted = true;
+      try {
+        localStorage.setItem(YOLO_PREF_STORAGE_KEY, '1');
+      } catch {
+        // ignore storage errors
       }
+      this._setYoloButtonState('loading', 'CAM …');
+      if (!silent) {
+        this.showToast('Switching to Camera Mode for YOLO radar…');
+      }
+      await this.ar.stopWebXR();
       return;
+    }
+
+    if (!this.sensors.cameraActive) {
+      const ok = await this.sensors.startCamera();
+      if (ok) {
+        this.dom.video.classList.add('active');
+        this.yolo.resize();
+      } else {
+        if (!silent) {
+          this.showToast('Camera feed unavailable — allow camera access for YOLO radar.');
+        }
+        return;
+      }
     }
 
     try {
