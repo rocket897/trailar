@@ -48,17 +48,27 @@ export class ARRenderer {
     this.xrRefSpace = null;
     this.xrViewerSpace = null;
     this.xrHitTestSource = null;
+    this.xrFloorAnchor = null;
+    this._xrCreatingAnchor = false;
+    this._xrAnchorOffsetX = 0;
+    this._xrAnchorOffsetZ = 0;
+    this._xrUsingLocalFloor = false;
     this.xrGlBinding = null;
     this._pendingSnapRequest = null;
     this._camBlitProg = null;
     this.xrGroundLocked = false;
     this.xrGroundY = -EYE_HEIGHT;
     this.xrNorthOffsetRad = null;
+    this._xrNorthLockedWithCompass = false;
     this.xrAnchorPos = null;
     this.xrAnchorGps = null;
     this.xrLastEffectiveHeading = null;
     this.xrLastEffectivePos = null;
     this.xrLastPitchDeg = null;
+    // Standard Camera VIO 6DoF anchor state (iOS Safari + non-WebXR Android + YOLO mode)
+    this.camAnchorGps = null;
+    this.camLastEffectivePos = null;
+    this.trackingMode = 'cam-3dof'; // 'xr-anchor' | 'xr-6dof' | 'vio-6dof' | 'cam-3dof'
     this._xrTmpPos = new THREE.Vector3();
     this._xrTmpQuat = new THREE.Quaternion();
     this._xrTmpScale = new THREE.Vector3();
@@ -281,11 +291,13 @@ export class ARRenderer {
 
   async startWebXR(overlayRoot, onEnd) {
     if (this.xrSession) return true;
-    const supported = await this.isWebXRSupported();
-    if (!supported) return false;
+    if (!navigator.xr || typeof navigator.xr.requestSession !== 'function') {
+      return false;
+    }
 
+    // Call requestSession synchronously inside user gesture (never await isSessionSupported first!)
     const sessionInit = {
-      optionalFeatures: ['hit-test', 'local-floor', 'dom-overlay', 'camera-access'],
+      optionalFeatures: ['hit-test', 'anchors', 'local-floor', 'dom-overlay', 'camera-access'],
     };
     if (overlayRoot) {
       sessionInit.domOverlay = { root: overlayRoot };
@@ -295,6 +307,11 @@ export class ARRenderer {
       const session = await navigator.xr.requestSession('immersive-ar', sessionInit);
       this.xrSession = session;
       this.xrGroundLocked = false;
+      this.xrFloorAnchor = null;
+      this._xrCreatingAnchor = false;
+      this._xrAnchorOffsetX = 0;
+      this._xrAnchorOffsetZ = 0;
+      this._xrUsingLocalFloor = false;
       this.xrGroundY = -EYE_HEIGHT;
       this.xrNorthOffsetRad = null;
       this._xrNorthLockedWithCompass = false;
@@ -309,8 +326,18 @@ export class ARRenderer {
         if (onEnd) onEnd();
       });
 
-      this.renderer.xr.setReferenceSpaceType('local');
-      await this.renderer.xr.setSession(session);
+      // Prefer 'local-floor' (ARCore native floor y=0), gracefully fall back to 'local'
+      try {
+        this.renderer.xr.setReferenceSpaceType('local-floor');
+        await this.renderer.xr.setSession(session);
+        this._xrUsingLocalFloor = true;
+        this.xrGroundY = 0;
+      } catch {
+        this.renderer.xr.setReferenceSpaceType('local');
+        await this.renderer.xr.setSession(session);
+        this._xrUsingLocalFloor = false;
+        this.xrGroundY = -EYE_HEIGHT;
+      }
 
       try {
         if (typeof XRWebGLBinding !== 'undefined') {
@@ -373,6 +400,18 @@ export class ARRenderer {
         // ignore
       }
     }
+    if (this.xrFloorAnchor) {
+      try {
+        this.xrFloorAnchor.delete();
+      } catch {
+        // ignore
+      }
+      this.xrFloorAnchor = null;
+    }
+    this._xrCreatingAnchor = false;
+    this._xrAnchorOffsetX = 0;
+    this._xrAnchorOffsetZ = 0;
+    this._xrUsingLocalFloor = false;
     this.xrSession = null;
     this.xrRefSpace = null;
     this.xrViewerSpace = null;
@@ -391,6 +430,9 @@ export class ARRenderer {
     this.xrLastEffectiveHeading = null;
     this.xrLastEffectivePos = null;
     this.xrLastPitchDeg = null;
+    this.camAnchorGps = null;
+    this.camLastEffectivePos = null;
+    this.trackingMode = 'cam-3dof';
     this.xrReticle.visible = false;
     this.worldGroup.position.set(0, 0, 0);
     this.worldGroup.rotation.set(0, 0, 0);
@@ -2578,6 +2620,8 @@ export class ARRenderer {
     pitchDeg,
     rollDeg = 0,
     cameraQuat = null,
+    vioState = null,
+    onVioReanchor = null,
     waypoints,
     activeIndex,
     obstacles,
@@ -2605,9 +2649,21 @@ export class ARRenderer {
     let xrFwd = null;
 
     if (isXR) {
-      const xrCam = this.renderer.xr.getCamera(this.camera);
-      xrCam.matrixWorld.decompose(this._xrTmpPos, this._xrTmpQuat, this._xrTmpScale);
-      xrCamPos = this._xrTmpPos;
+      const refSpace = this.renderer.xr.getReferenceSpace() || this.xrRefSpace;
+      if (refSpace) this.xrRefSpace = refSpace;
+
+      const viewerPose = refSpace && typeof xrFrame.getViewerPose === 'function'
+        ? xrFrame.getViewerPose(refSpace)
+        : null;
+      if (viewerPose && viewerPose.transform) {
+        this._xrTmpPos.copy(viewerPose.transform.position);
+        this._xrTmpQuat.copy(viewerPose.transform.orientation);
+        xrCamPos = this._xrTmpPos;
+      } else {
+        const xrCam = this.renderer.xr.getCamera(this.camera);
+        xrCam.matrixWorld.decompose(this._xrTmpPos, this._xrTmpQuat, this._xrTmpScale);
+        xrCamPos = this._xrTmpPos;
+      }
 
       // Horizontal forward direction in XR world space
       xrFwd = this._xrTmpFwd.set(0, 0, -1).applyQuaternion(this._xrTmpQuat);
@@ -2634,14 +2690,16 @@ export class ARRenderer {
       effectiveHeadingDeg = (((xrYawRad + this.xrNorthOffsetRad) / DEG2RAD) % 360 + 360) % 360;
       this.xrLastEffectiveHeading = effectiveHeadingDeg;
 
-      // Ground-plane hit-testing: pin trail & orbs onto real sidewalk height
-      this._updateXRGroundLock(xrFrame, xrCamPos, dt);
-
-      // Anchor worldGroup in ARCore 6DoF space — NEVER let stationary GPS jitter slide the 6DoF world!
+      // Anchor worldGroup in ARCore 6DoF space before updating hardware XRAnchor pose!
       if (!this.xrAnchorPos || !this.xrAnchorGps) {
         this.xrAnchorPos = new THREE.Vector3(xrCamPos.x, 0, xrCamPos.z);
         this.xrAnchorGps = playerPos ? { lat: playerPos.lat, lng: playerPos.lng } : null;
-      } else if (playerPos) {
+      }
+
+      // Ground-plane hit-testing + native hardware XRAnchor floor pinning!
+      this._updateXRGroundLock(xrFrame, xrCamPos, dt);
+
+      if (playerPos && this.xrAnchorPos && this.xrAnchorGps) {
         // Compute current player GPS from rock-solid ARCore 6DoF walking displacement
         const dx = xrCamPos.x - this.xrAnchorPos.x;
         const dz = xrCamPos.z - this.xrAnchorPos.z;
@@ -2651,15 +2709,26 @@ export class ARRenderer {
         const localNorth = -(dx * sinN + dz * cosN);
         this.xrLastEffectivePos = offsetLatLng(this.xrAnchorGps, localEast, localNorth);
 
-        // Only re-anchor gently if high-accuracy GPS diverges >12m from 6DoF odometry (long multi-block walk)
+        // Only re-anchor gently if high-accuracy GPS diverges >12m from 6DoF odometry (or snap on >250m initial GPS lock!)
         const acc = Number.isFinite(playerPos.accuracy) ? playerPos.accuracy : 99;
         const driftM = haversineDistance(this.xrLastEffectivePos, playerPos);
-        if (acc <= 18 && driftM > 12) {
+        if (driftM > 250) {
+          this.xrAnchorGps = { lat: playerPos.lat, lng: playerPos.lng };
+          const prevX = this.xrAnchorPos.x;
+          const prevZ = this.xrAnchorPos.z;
+          this.xrAnchorPos.set(xrCamPos.x, 0, xrCamPos.z);
+          this._xrAnchorOffsetX += this.xrAnchorPos.x - prevX;
+          this._xrAnchorOffsetZ += this.xrAnchorPos.z - prevZ;
+        } else if (acc <= 18 && driftM > 12) {
           this.xrAnchorGps = {
             lat: this.xrLastEffectivePos.lat + (playerPos.lat - this.xrLastEffectivePos.lat) * 0.25,
             lng: this.xrLastEffectivePos.lng + (playerPos.lng - this.xrLastEffectivePos.lng) * 0.25,
           };
+          const prevX = this.xrAnchorPos.x;
+          const prevZ = this.xrAnchorPos.z;
           this.xrAnchorPos.set(xrCamPos.x, 0, xrCamPos.z);
+          this._xrAnchorOffsetX += this.xrAnchorPos.x - prevX;
+          this._xrAnchorOffsetZ += this.xrAnchorPos.z - prevZ;
         }
       }
 
@@ -2670,12 +2739,52 @@ export class ARRenderer {
       );
       this.worldGroup.rotation.set(0, this.xrNorthOffsetRad, 0);
       renderOriginPos = this.xrAnchorGps || playerPos;
+      this.trackingMode = this.xrFloorAnchor ? 'xr-anchor' : 'xr-6dof';
       this.simBackdrop.visible = false;
     } else {
-      // Standard Camera Mode — apply full 3D gyro quaternion (zero gimbal lock + roll lock!)
+      // Standard Camera Mode (iOS Safari, non-ARCore Android, or YOLO mode):
+      // Full 3D gyro quaternion + Ground-Plane Visual-Inertial Odometry (VIO 6DoF translation!)
       this.worldGroup.position.set(0, 0, 0);
       this.worldGroup.rotation.set(0, 0, 0);
-      this.camera.position.set(0, EYE_HEIGHT, 0);
+
+      const useVio = Boolean(vioState && cameraFeedActive && playerPos);
+      if (useVio) {
+        if (!this.camAnchorGps) {
+          this.camAnchorGps = { lat: playerPos.lat, lng: playerPos.lng };
+        }
+        const vioEast = vioState.east || 0;
+        const vioNorth = vioState.north || 0;
+        this.camLastEffectivePos = offsetLatLng(this.camAnchorGps, vioEast, vioNorth);
+
+        // Gently sync anchor if real high-accuracy GPS diverges significantly (or snap on >250m initial GPS lock!)
+        const acc = Number.isFinite(playerPos.accuracy) ? playerPos.accuracy : 99;
+        const driftM = haversineDistance(this.camLastEffectivePos, playerPos);
+        const reanchorDist = vioState.locked ? 12 : 4.5;
+        if (driftM > 250) {
+          this.camAnchorGps = { lat: playerPos.lat, lng: playerPos.lng };
+          this.camLastEffectivePos = { ...this.camAnchorGps };
+          if (typeof onVioReanchor === 'function') onVioReanchor();
+          this.camera.position.set(0, EYE_HEIGHT, 0);
+        } else if (acc <= 25 && driftM > reanchorDist) {
+          this.camAnchorGps = {
+            lat: this.camLastEffectivePos.lat + (playerPos.lat - this.camLastEffectivePos.lat) * 0.35,
+            lng: this.camLastEffectivePos.lng + (playerPos.lng - this.camLastEffectivePos.lng) * 0.35,
+          };
+          this.camLastEffectivePos = { ...this.camAnchorGps };
+          if (typeof onVioReanchor === 'function') onVioReanchor();
+          this.camera.position.set(0, EYE_HEIGHT, 0);
+        } else {
+          this.camera.position.set(vioEast, EYE_HEIGHT, -vioNorth);
+        }
+        renderOriginPos = this.camAnchorGps;
+        this.trackingMode = vioState.locked ? 'vio-6dof' : 'cam-3dof';
+      } else {
+        this.camAnchorGps = null;
+        this.camLastEffectivePos = null;
+        this.camera.position.set(0, EYE_HEIGHT, 0);
+        this.trackingMode = 'cam-3dof';
+      }
+
       if (cameraQuat) {
         this.camera.quaternion.set(cameraQuat.x, cameraQuat.y, cameraQuat.z, cameraQuat.w);
       } else {
@@ -2702,7 +2811,9 @@ export class ARRenderer {
     }
 
     // Update active hand-inked orbs, pavement arrows, Paper-Bibo buddies, guide dart, signs, and comic bursts
-    const activePlayerPos = this.xrLastEffectivePos || playerPos;
+    const activePlayerPos = isXR
+      ? this.xrLastEffectivePos || playerPos
+      : this.camLastEffectivePos || playerPos;
     const activeWaypoints = hideArDuringAlign ? [] : waypoints;
     this._updateWaypoints(activePlayerPos, renderOriginPos, activeWaypoints, activeIndex, elapsed);
     this._updateTrailChevrons(renderOriginPos, activeWaypoints, activeIndex, elapsed);
@@ -2785,7 +2896,30 @@ export class ARRenderer {
   }
 
   _updateXRGroundLock(xrFrame, xrCamPos, dt) {
-    if (!this.xrHitTestSource || !this.xrRefSpace) {
+    const refSpace = this.renderer.xr.getReferenceSpace() || this.xrRefSpace;
+    if (!refSpace) {
+      this.xrReticle.visible = false;
+      return;
+    }
+    this.xrRefSpace = refSpace;
+
+    // 1) If ARCore already created a hardware XRAnchor on the floor, track its exact world-locked pose!
+    if (this.xrFloorAnchor) {
+      const anchorPose = xrFrame.getPose(this.xrFloorAnchor.anchorSpace, refSpace);
+      if (anchorPose && anchorPose.transform) {
+        const p = anchorPose.transform.position;
+        this.xrGroundY = p.y;
+        if (this.xrAnchorPos) {
+          this.xrAnchorPos.set(p.x + this._xrAnchorOffsetX, 0, p.z + this._xrAnchorOffsetZ);
+        }
+        this.xrGroundLocked = true;
+        this._xrGroundLockTimer = Math.min(3, this._xrGroundLockTimer + dt);
+        this.xrReticle.visible = false;
+        return;
+      }
+    }
+
+    if (!this.xrHitTestSource) {
       this.xrReticle.visible = false;
       return;
     }
@@ -2794,7 +2928,8 @@ export class ARRenderer {
     let foundGround = false;
 
     for (let i = 0; i < hits.length; i++) {
-      const pose = hits[i].getPose(this.xrRefSpace);
+      const hit = hits[i];
+      const pose = hit.getPose(refSpace);
       if (!pose) continue;
 
       this._xrTmpHitMat.fromArray(pose.transform.matrix);
@@ -2802,15 +2937,44 @@ export class ARRenderer {
       // Extract surface normal (Y-axis column of hit transform)
       this._xrTmpHitUp.setFromMatrixColumn(this._xrTmpHitMat, 1).normalize();
 
-      // Accept horizontal ground-like planes below eye level; freeze once locked so tables/chairs don't shift floor!
-      if (this._xrTmpHitUp.y > 0.78 && this._xrTmpHitPos.y < xrCamPos.y - 0.5) {
+      // Accept horizontal ground-like planes below eye level; pin hardware XRAnchor on first solid floor hit!
+      if (this._xrTmpHitUp.y > 0.78 && this._xrTmpHitPos.y < xrCamPos.y - 0.45) {
         if (!this.xrGroundLocked || this._xrGroundLockTimer < 1.2) {
-          const smooth = this.xrGroundLocked ? 0.15 : 0.55;
+          const smooth = this.xrGroundLocked ? 0.15 : 0.65;
           this.xrGroundY += (this._xrTmpHitPos.y - this.xrGroundY) * smooth;
         }
         this.xrGroundLocked = true;
         this._xrGroundLockTimer = Math.min(3, this._xrGroundLockTimer + dt);
         foundGround = true;
+
+        // Upgrade to native ARCore XRAnchor so physical floor position stays locked even across loop closures!
+        if (!this.xrFloorAnchor && !this._xrCreatingAnchor && typeof hit.createAnchor === 'function') {
+          this._xrCreatingAnchor = true;
+          const hitX = this._xrTmpHitPos.x;
+          const hitZ = this._xrTmpHitPos.z;
+          const snapAnchorX = this.xrAnchorPos ? this.xrAnchorPos.x : xrCamPos.x;
+          const snapAnchorZ = this.xrAnchorPos ? this.xrAnchorPos.z : xrCamPos.z;
+          const sessionAtCreate = this.xrSession;
+          hit
+            .createAnchor()
+            .then((anchor) => {
+              if (this.xrSession !== sessionAtCreate) {
+                try {
+                  anchor.delete();
+                } catch {
+                  // ignore
+                }
+                return;
+              }
+              this.xrFloorAnchor = anchor;
+              this._xrAnchorOffsetX = snapAnchorX - hitX;
+              this._xrAnchorOffsetZ = snapAnchorZ - hitZ;
+              this._xrCreatingAnchor = false;
+            })
+            .catch(() => {
+              this._xrCreatingAnchor = false;
+            });
+        }
 
         // Briefly pulse ground-lock ring when first locking, then fade out to keep game view clean
         if (this._xrGroundLockTimer < 1.8) {
@@ -2826,8 +2990,10 @@ export class ARRenderer {
     }
 
     if (!foundGround && !this.xrGroundLocked) {
-      // Gently track default eye-height estimate until a real plane is found
-      this.xrGroundY += (xrCamPos.y - EYE_HEIGHT - this.xrGroundY) * 0.1;
+      // Only fall back to eye-height estimate when using 'local' without 'local-floor'
+      if (!this._xrUsingLocalFloor) {
+        this.xrGroundY += (xrCamPos.y - EYE_HEIGHT - this.xrGroundY) * 0.08;
+      }
       this.xrReticle.visible = false;
     }
   }

@@ -21,8 +21,9 @@ import {
   SOLO_CHAPTERS,
 } from './geo.js?v=57';
 import { SensorController } from './sensors.js?v=67';
-import { ARRenderer } from './ar-renderer.js?v=63';
+import { ARRenderer } from './ar-renderer.js?v=64';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=22';
+import { GroundPlaneVIO } from './visual-slam.js?v=1';
 import { YoloObstacleDetector, YOLO_MODELS } from './yolo-detector.js?v=71';
 import { DuoMatchmaker, SQUAD_COLORS, observeLiveBiboCount } from './duo-match.js?v=62';
 import {
@@ -115,6 +116,7 @@ class TrailApp {
       this.showToast(`Bibo spotted Bibo #${targetNum} (${partner?.name || 'Explorer'}) ahead!`);
     };
     this.opticalFlow = new OpticalFlowStabilizer(64, 48);
+    this.vio = new GroundPlaneVIO(160, 120);
     let savedYoloModel = 'v10n-fp32';
     try {
       const storedModel = localStorage.getItem(YOLO_MODEL_STORAGE_KEY);
@@ -274,6 +276,7 @@ class TrailApp {
       yoloRadarLabel: $('yolo-radar-label'),
       yoloAlertPill: $('yolo-alert-pill'),
       perfStatsBar: $('perf-stats-bar'),
+      perfTrack: $('perf-track'),
       perfFps: $('perf-fps'),
       perfCpu: $('perf-cpu'),
       perfRamKey: $('perf-ram-key'),
@@ -438,12 +441,15 @@ class TrailApp {
         }
       }
 
+      // Always try native WebXR 6DoF FIRST synchronously inside user tap so ARCore pins Bibo to real floor!
       let xrStarted = false;
-      if (this.xrSupported && !this._yoloWanted) {
+      if (this.xrSupported) {
         xrStarted = await this.ar.startWebXR(this.dom.xrOverlay, () => this._onWebXREnd());
       }
 
       if (xrStarted) {
+        this._yoloWanted = false;
+        this.vio.reset();
         document.documentElement.classList.add('xr-active');
         document.body.classList.add('xr-active');
         this._notifiedGroundLock = false;
@@ -454,6 +460,7 @@ class TrailApp {
         const res = await this.sensors.startLiveSensors();
         if (res.camera) {
           this.dom.video.classList.add('active');
+          this.vio.reset();
           if (this._yoloWanted && !this.yolo.enabled && !this.yolo.loading) {
             setTimeout(() => {
               if (this.sensors.cameraActive && !this.ar.isXRActive && this._yoloWanted) {
@@ -2074,6 +2081,7 @@ class TrailApp {
     document.documentElement.classList.remove('xr-active');
     document.body.classList.remove('xr-active');
     this.opticalFlow.reset();
+    this.vio.reset();
 
     if (!document.body.classList.contains('bibo-ar-running')) return;
 
@@ -2604,12 +2612,18 @@ class TrailApp {
           : this.sensors.heading;
       this.rawCheckpoints = buildDemoTrail(this.sensors.position, this._soloChapterIdx, faceHeading);
       this.waypoints = densifyRoute(this.rawCheckpoints, 16);
+      this.ar.xrAnchorGps = null;
+      this.ar.camAnchorGps = null;
+      this.vio.resetOriginOnly();
       this.ar.resetTrailBuddy();
     }
   }
 
   _updateGameplayAndHUD() {
-    const pos = (this.ar.isXRActive && this.ar.xrLastEffectivePos) || this.sensors.position;
+    const pos =
+      (this.ar.isXRActive && this.ar.xrLastEffectivePos) ||
+      this.ar.camLastEffectivePos ||
+      this.sensors.position;
     const heading =
       this.ar.isXRActive && this.ar.xrLastEffectiveHeading !== null
         ? this.ar.xrLastEffectiveHeading
@@ -2833,22 +2847,37 @@ class TrailApp {
       const dt = Math.min((now - this._lastFrameTime) / 1000, 0.1);
       this._lastFrameTime = now;
 
-      // Only use optical-flow rotation fallback if hardware 3D gyro orientation isn't active
-      if (!xrFrame && this.sensors.cameraActive && !this.sensors.hasOrientation) {
-        const flow = this.opticalFlow.sample(this.dom.video, this.ar.camera.fov);
-        if (!flow.skipped) {
-          this.sensors.applyOpticalFlow(
-            flow.deltaYawDeg,
-            flow.deltaPitchDeg,
-            flow.confidence
+      // In Standard Camera Mode (iOS Safari, non-ARCore Android, or YOLO mode),
+      // run Gyro-Guided Ground-Plane VIO so physical phone translation keeps Bibo anchored in space!
+      let vioState = null;
+      if (!xrFrame && this.sensors.cameraActive) {
+        if (this.sensors.hasOrientation && this.sensors.cameraQuaternion) {
+          vioState = this.vio.update(
+            this.dom.video,
+            this.sensors.cameraQuaternion,
+            this.ar.camera.fov,
+            1.65
           );
+        } else {
+          const flow = this.opticalFlow.sample(this.dom.video, this.ar.camera.fov);
+          if (!flow.skipped) {
+            this.sensors.applyOpticalFlow(
+              flow.deltaYawDeg,
+              flow.deltaPitchDeg,
+              flow.confidence
+            );
+          }
         }
+      } else if (xrFrame && this.vio.hasPrev) {
+        this.vio.reset();
       }
 
       // Keep Duo Matchmaker synced with latest position, steps, and orbs
       if (this.duo.status !== 'offline') {
         const curPos =
-          (this.ar.isXRActive && this.ar.xrLastEffectivePos) || this.sensors.position;
+          (this.ar.isXRActive && this.ar.xrLastEffectivePos) ||
+          this.ar.camLastEffectivePos ||
+          this.sensors.position;
         this.duo.updateMyState({
           lat: curPos.lat,
           lng: curPos.lng,
@@ -2868,7 +2897,7 @@ class TrailApp {
         : (this.yolo.clearOverlay(), null);
       this._syncYoloAlertUI(yoloGuidance);
 
-      // Render AR scene first so WebXR 6DoF pose & ground-lock are fresh for HUD
+      // Render AR scene first so WebXR 6DoF pose & ground-lock (or VIO 6DoF) are fresh for HUD
       this.ar.render({
         playerPos: this.sensors.position,
         headingDeg: this.sensors.heading,
@@ -2876,6 +2905,8 @@ class TrailApp {
         pitchDeg: this.sensors.pitch,
         rollDeg: this.sensors.roll,
         cameraQuat: this.sensors.cameraQuaternion,
+        vioState,
+        onVioReanchor: () => this.vio.resetOriginOnly(),
         waypoints: this.waypoints,
         activeIndex: this.activeIndex,
         obstacles: this.obstacles,
@@ -2906,6 +2937,20 @@ class TrailApp {
     this._lastPerfUiAt = now;
 
     const s = this.yolo.getPerfStats(now);
+    if (this.dom.perfTrack) {
+      const m = this.ar.trackingMode;
+      const lbl =
+        m === 'xr-anchor'
+          ? 'XR+'
+          : m === 'xr-6dof'
+            ? 'XR'
+            : m === 'vio-6dof'
+              ? 'VIO'
+              : '3DoF';
+      this.dom.perfTrack.textContent = lbl;
+      this.dom.perfTrack.classList.toggle('warn', m === 'cam-3dof');
+      this.dom.perfTrack.classList.remove('bad');
+    }
     if (this.dom.perfFps) {
       this.dom.perfFps.textContent = s.fps > 0 ? String(s.fps) : '--';
       this.dom.perfFps.classList.toggle('bad', s.fps > 0 && s.fps < 28);
@@ -3138,6 +3183,23 @@ class TrailApp {
       this._setYoloButtonState('off', 'YOLO');
       this._syncYoloModelBar();
       this._syncYoloAlertUI(this.yolo.guidance);
+
+      // Re-enter native WebXR 6DoF when YOLO is turned off on ARCore-capable Android Chrome!
+      if (this.xrSupported && !this.ar.isXRActive) {
+        this.sensors.stopCamera();
+        this.dom.video.classList.remove('active');
+        this.vio.reset();
+        const xrOk = await this.ar.startWebXR(this.dom.xrOverlay, () => this._onWebXREnd());
+        if (xrOk) {
+          document.documentElement.classList.add('xr-active');
+          document.body.classList.add('xr-active');
+          this._notifiedGroundLock = false;
+          this.showToast('YOLO OFF · Back in WebXR 6DoF AR');
+          return;
+        }
+        const camOk = await this.sensors.startCamera();
+        if (camOk) this.dom.video.classList.add('active');
+      }
       this.showToast('YOLO obstacle radar OFF');
       return;
     }
