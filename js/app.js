@@ -21,7 +21,7 @@ import {
   SOLO_CHAPTERS,
 } from './geo.js?v=57';
 import { SensorController } from './sensors.js?v=71';
-import { ARRenderer } from './ar-renderer.js?v=70';
+import { ARRenderer } from './ar-renderer.js?v=71';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=22';
 import { GroundPlaneVIO } from './visual-slam.js?v=3';
 import { WeaponThrowAnimator } from './weapon-throw.js?v=1';
@@ -86,6 +86,29 @@ const ACTIVE_TRAIL_TTL_MS = 2 * 60 * 60 * 1000; // Preserve unfinished solo trai
 const YOLO_PREF_STORAGE_KEY = 'bibo_yolo_enabled_v1';
 const YOLO_MODEL_STORAGE_KEY = 'bibo_yolo_model_v1';
 
+const BIBO_HIT_LINES = [
+  "I'M GETTING FUCKED!",
+  'SHOOT, YOU PUSSY!',
+  "MY DICK'S IN ORBIT!",
+  'FUCK! MY GOOD BALL!',
+  'WRONG FUCKING ORBS!',
+  'MY ASS HAS A HITBOX?!',
+  'HARDER! ...I MEAN OW!',
+  'DID I JUST MOAN?!',
+  "THAT'S MY WIFE'S JOB!",
+  'MY SAFEWORD IS SHOOT!',
+];
+const BIBO_HIT_BY_CREATURE = {
+  wasp: 'IT STUNG MY DICK!',
+  crow: 'IT PECKED MY PECKER!',
+  cloud: 'THUNDERCLAPPED MY ASS!',
+  moth: 'IT ATE MY THONG!',
+  beetle: 'SIR NUTCRACKER!',
+  gargoyle: 'ONE EYE. BOTH NUTS!',
+  lantern: 'MY ASS IS HAUNTED!',
+  wyvern: 'MY PUBES ARE ON FIRE!',
+};
+
 function isMobileDevice() {
   if (navigator.userAgentData && navigator.userAgentData.mobile === true) {
     return true;
@@ -112,12 +135,16 @@ class TrailApp {
     this._skySaves = 0;
     this._skyCombo = 0;
     this._lastSkySaveAt = 0;
-    this.ar.onBiboBonked = ({ creatureName, sx, sy }) => {
+    let lastHitLine = null;
+    this.ar.onBiboBonked = ({ creatureId, sx, sy }) => {
       this._skyCombo = 0;
       playBiboBonk();
-      const cries = ['EEP! SHOOT IT!', 'BONK! HALP!', 'SAVE ME!!', `OUCH! ${creatureName.toUpperCase()}!`];
-      const msg = cries[Math.floor(Math.random() * cries.length)];
-      this._spawnHudBubble(sx, sy - 44, msg, true);
+      const special = BIBO_HIT_BY_CREATURE[creatureId];
+      const lines = BIBO_HIT_LINES.filter((line) => line !== lastHitLine);
+      lastHitLine = special && special !== lastHitLine && Math.random() < 1 / 3
+        ? special
+        : lines[Math.floor(Math.random() * lines.length)];
+      this._spawnHudBubble(sx, sy - 44, lastHitLine, true, { inset: 144, durationMs: 1600 });
     };
     this.ar.onBossSpawned = ({ name, maxHp }) => {
       playBossAlert();
@@ -1414,17 +1441,19 @@ class TrailApp {
     return false;
   }
 
-  _spawnHudBubble(x, y, text, mega = false) {
+  _spawnHudBubble(x, y, text, mega = false, { inset = 82, durationMs = 950 } = {}) {
     if (!this.dom.hudFxLayer) return;
-    const bx = Math.max(82, Math.min(window.innerWidth - 82, x));
+    const margin = Math.min(inset, window.innerWidth / 2);
+    const bx = Math.max(margin, Math.min(window.innerWidth - margin, x));
     const by = Math.max(92, Math.min(window.innerHeight - 100, y));
     const bubble = document.createElement('div');
     bubble.className = `boop-bubble${mega ? ' mega' : ''}`;
     bubble.style.left = `${bx}px`;
     bubble.style.top = `${by}px`;
+    bubble.style.animationDuration = `${durationMs}ms`;
     bubble.textContent = text;
     this.dom.hudFxLayer.appendChild(bubble);
-    setTimeout(() => bubble.remove(), 1100);
+    setTimeout(() => bubble.remove(), durationMs + 150);
   }
 
   _spawnZapRing(x, y, isHit = true) {

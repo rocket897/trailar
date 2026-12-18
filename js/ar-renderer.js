@@ -1849,6 +1849,7 @@ export class ARRenderer {
             bWorld.y += 1.2;
             const scr = this._projectToScreen(bWorld);
             this.onBiboBonked({
+              creatureId: c.spec.id,
               creatureName: c.spec.name,
               sx: scr ? scr.sx : window.innerWidth * 0.5,
               sy: scr ? scr.sy : window.innerHeight * 0.5,
