@@ -23,7 +23,8 @@ import {
 import { SensorController } from './sensors.js?v=71';
 import { ARRenderer } from './ar-renderer.js?v=71';
 import { OpticalFlowStabilizer } from './optical-flow.js?v=22';
-import { GroundPlaneVIO } from './visual-slam.js?v=3';
+import { GroundPlaneVIO } from './visual-slam.js?v=4';
+import { createFrameProfiler } from './frame-profile.js?v=1';
 import { WeaponThrowAnimator } from './weapon-throw.js?v=1';
 import { playPosterCrumpleDrop, preloadPosterCrumple } from './poster-crumple.js?v=1';
 import { YoloObstacleDetector, YOLO_MODELS } from './yolo-detector.js?v=71';
@@ -109,6 +110,11 @@ const BIBO_HIT_BY_CREATURE = {
   wyvern: 'MY PUBES ARE ON FIRE!',
 };
 
+// These labels are checked every render tick, including in WebXR.
+function setHudText(el, value) {
+  if (el.textContent !== value) el.textContent = value;
+}
+
 function isMobileDevice() {
   if (navigator.userAgentData && navigator.userAgentData.mobile === true) {
     return true;
@@ -157,6 +163,11 @@ class TrailApp {
     };
     this.opticalFlow = new OpticalFlowStabilizer(64, 48);
     this.vio = new GroundPlaneVIO(160, 120);
+    const options = new URLSearchParams(window.location.search);
+    this._loadKlt = options.get('tracking') !== 'js';
+    this._profileFrame = options.get('profile') === '1' && this.dom.perfStatsBar
+      ? createFrameProfiler(this.dom.perfStatsBar)
+      : null;
     this.weapons = new WeaponThrowAnimator(this.dom.hudFxLayer);
     let savedYoloModel = 'v10n-fp32';
     try {
@@ -2841,6 +2852,15 @@ class TrailApp {
     }
   }
 
+  _updateTrailReadout(title, distance, collected, total) {
+    const { cueTitle, nextDist, orbCount, progressFill } = this.dom;
+    setHudText(cueTitle, title);
+    setHudText(nextDist, distance);
+    setHudText(orbCount, `${collected}/${total}`);
+    const width = total ? Math.round(100 * (collected / total)) + '%' : '0%';
+    if (progressFill.style.width !== width) progressFill.style.width = width;
+  }
+
   _updateGameplayAndHUD() {
     const pos =
       (this.ar.isXRActive && this.ar.xrLastEffectivePos) ||
@@ -2868,26 +2888,18 @@ class TrailApp {
       if (grew) this._popPill(this.dom.stepPill);
     }
 
-    if (this.waypoints.length === 0) {
-      this.dom.cueIcon.classList.remove('cue-ahead', 'cue-bear', 'cue-turn');
-      this.dom.cueIcon.textContent = this._pendingRouteRetry ? '↻' : '◆';
-      this.dom.cueTitle.textContent = this._pendingRouteRetry ? 'RETRYING ROUTE…' : 'TAP TRAIL';
-      this.dom.nextDist.textContent = '';
-      this.dom.progressFill.style.width = '0%';
-      this.dom.orbCount.textContent = '0/0';
-      this.dom.offscreenCue.classList.add('hidden');
-      return;
-    }
-
-    if (this.activeIndex >= this.waypoints.length) {
-      const totalCollected = this._collectedOrbOffset + this.waypoints.length;
-      this.dom.cueIcon.classList.remove('cue-ahead', 'cue-bear', 'cue-turn');
-      this.dom.cueIcon.textContent = '★';
-      this.dom.cueTitle.textContent = 'CLEARED';
-      this.dom.nextDist.textContent = '0 m';
-      this.dom.progressFill.style.width = '100%';
-      this.dom.orbCount.textContent = `${totalCollected}/${totalCollected}`;
-      this.dom.offscreenCue.classList.add('hidden');
+    const { cueIcon, offscreenCue } = this.dom;
+    if (this.waypoints.length === 0 || this.activeIndex >= this.waypoints.length) {
+      if (cueIcon.className !== 'cue-icon') cueIcon.className = 'cue-icon';
+      if (!offscreenCue.classList.contains('hidden')) offscreenCue.classList.add('hidden');
+      if (this.waypoints.length === 0) {
+        setHudText(cueIcon, this._pendingRouteRetry ? '↻' : '◆');
+        this._updateTrailReadout(this._pendingRouteRetry ? 'RETRYING ROUTE…' : 'TAP TRAIL', '', 0, 0);
+      } else {
+        const total = this._collectedOrbOffset + this.waypoints.length;
+        setHudText(cueIcon, '★');
+        this._updateTrailReadout('CLEARED', '0 m', total, total);
+      }
       return;
     }
 
@@ -2988,7 +3000,10 @@ class TrailApp {
 
     const hasAnchorPos = this.sensors.hasRealGps || this.sensors.hasLastKnownPos;
     const absAngle = Math.abs(relAngle);
-    this.dom.cueIcon.classList.remove('cue-ahead', 'cue-bear', 'cue-turn');
+    const cueClass = !hasAnchorPos ? 'cue-icon'
+      : absAngle <= 22 ? 'cue-icon cue-ahead'
+      : absAngle <= 58 ? 'cue-icon cue-bear' : 'cue-icon cue-turn';
+    if (cueIcon.className !== cueClass) cueIcon.className = cueClass;
     if (hasAnchorPos) {
       if (typeof this._cueArrowAngle !== 'number') {
         this._cueArrowAngle = relAngle;
@@ -2999,58 +3014,44 @@ class TrailApp {
         if (delta < -180) delta += 360;
         this._cueArrowAngle += delta;
       }
-      let arrowGlyph = this.dom.cueIcon.querySelector('.cue-arrow-glyph');
+      let arrowGlyph = cueIcon.firstElementChild;
       if (!arrowGlyph) {
-        this.dom.cueIcon.textContent = '';
+        cueIcon.textContent = '';
         arrowGlyph = document.createElement('span');
         arrowGlyph.className = 'cue-arrow-glyph';
         arrowGlyph.textContent = '▲';
-        this.dom.cueIcon.appendChild(arrowGlyph);
+        cueIcon.appendChild(arrowGlyph);
       }
-      arrowGlyph.style.transform = `rotate(${Math.round(this._cueArrowAngle)}deg)`;
-      if (absAngle <= 22) {
-        this.dom.cueIcon.classList.add('cue-ahead');
-      } else if (absAngle <= 58) {
-        this.dom.cueIcon.classList.add('cue-bear');
-      } else {
-        this.dom.cueIcon.classList.add('cue-turn');
-      }
+      const rotation = `rotate(${Math.round(this._cueArrowAngle)}deg)`;
+      if (arrowGlyph.style.transform !== rotation) arrowGlyph.style.transform = rotation;
     } else {
-      this.dom.cueIcon.textContent = '📡';
+      setHudText(cueIcon, '📡');
     }
-    this.dom.cueTitle.textContent = this.sensors.hasRealGps
+    const title = this.sensors.hasRealGps
       ? cue.label
       : this.sensors.gpsPermissionRevoked
         ? 'ENABLE GPS'
         : this.sensors.hasLastKnownPos
           ? 'GPS RECONNECTING'
           : 'WAITING FOR GPS';
-    this.dom.nextDist.textContent = hasAnchorPos ? formatDistance(dNext) : '—';
+    this._updateTrailReadout(
+      title,
+      hasAnchorPos ? formatDistance(dNext) : '—',
+      this._collectedOrbOffset + this.activeIndex,
+      this._collectedOrbOffset + this.waypoints.length
+    );
 
-    const collectedTotal = this._collectedOrbOffset + this.activeIndex;
-    const trailTotal = this._collectedOrbOffset + this.waypoints.length;
-    const pct = Math.round((collectedTotal / Math.max(1, trailTotal)) * 100);
-    this.dom.progressFill.style.width = `${pct}%`;
-    this.dom.orbCount.textContent = `${collectedTotal}/${trailTotal}`;
-
-    // Big zero-text animated directional arrows when next orb is off-center
-    const wasVisible = !this.dom.offscreenCue.classList.contains('hidden');
-    const showThreshold = wasVisible ? 20 : 24;
-    if (hasAnchorPos && absAngle > showThreshold) {
-      this.dom.offscreenCue.classList.remove('hidden', 'left', 'right', 'bear', 'uturn');
-      if (absAngle > 135) {
-        this.dom.offscreenCue.classList.add('uturn');
-        this.dom.offscreenCue.setAttribute('aria-label', 'Turn around');
-      } else {
-        const dirClass = relAngle < 0 ? 'left' : 'right';
-        this.dom.offscreenCue.classList.add(dirClass);
-        if (absAngle <= 58) {
-          this.dom.offscreenCue.classList.add('bear');
-        }
-        this.dom.offscreenCue.setAttribute('aria-label', relAngle < 0 ? 'Turn left' : 'Turn right');
+    // Preserve the original hysteresis without rewriting the animated cue every frame.
+    const wasVisible = !offscreenCue.classList.contains('hidden');
+    if (hasAnchorPos && absAngle > (wasVisible ? 20 : 24)) {
+      const direction = absAngle > 135 ? 'uturn' : relAngle < 0 ? 'left' : 'right';
+      const classes = 'offscreen-cue ' + direction + (absAngle <= 58 ? ' bear' : '');
+      if (offscreenCue.className !== classes) {
+        offscreenCue.className = classes;
+        offscreenCue.setAttribute('aria-label', direction === 'uturn' ? 'Turn around' : 'Turn ' + direction);
       }
-    } else {
-      this.dom.offscreenCue.classList.add('hidden');
+    } else if (wasVisible) {
+      offscreenCue.classList.add('hidden');
     }
   }
 
@@ -3072,14 +3073,23 @@ class TrailApp {
       // In Standard Camera Mode (iOS Safari, non-ARCore Android, or YOLO mode),
       // run Gyro-Guided Ground-Plane VIO so physical phone translation keeps Bibo anchored in space!
       let vioState = null;
+      let trackingMs = null;
       if (!xrFrame && this.sensors.cameraActive) {
         if (this.sensors.hasOrientation && this.sensors.cameraQuaternion) {
+          if (this._loadKlt) {
+            this._loadKlt = false;
+            void this.vio.enableWasm();
+          }
+          const previousSample = this.vio.prevAt;
           vioState = this.vio.update(
             this.dom.video,
             this.sensors.cameraQuaternion,
             this.ar.camera.fov,
             1.65
           );
+          if (this._profileFrame && this.vio.prevAt !== previousSample) {
+            trackingMs = performance.now() - frameStart;
+          }
         } else {
           const flow = this.opticalFlow.sample(this.dom.video, this.ar.camera.fov);
           if (!flow.skipped) {
@@ -3151,7 +3161,12 @@ class TrailApp {
       this._updateGameplayAndHUD();
 
       this.yolo.recordFrameSample(performance.now() - frameStart, now);
-      this._updatePerfHUD(now);
+      if (this._profileFrame) {
+        const mode = xrFrame ? 'XR' : vioState ? this.vio.backend : this.sensors.cameraActive ? 'Flow' : 'Idle';
+        this._profileFrame(now, mode, trackingMs);
+      } else {
+        this._updatePerfHUD(now);
+      }
     });
   }
 

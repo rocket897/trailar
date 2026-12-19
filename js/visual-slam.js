@@ -81,6 +81,11 @@ export class GroundPlaneVIO {
 
     this.prevGray = new Float32Array(width * height);
     this.currGray = new Float32Array(width * height);
+    this._klt = null;
+    // Sequential forward/backward searches can reuse the same scratch space.
+    this._template = new Float32Array(49);
+    this._gradientX = new Float32Array(49);
+    this._gradientY = new Float32Array(49);
     this.hasPrev = false;
     this.prevQuat = null;
     this.prevAt = 0;
@@ -103,6 +108,44 @@ export class GroundPlaneVIO {
     this.lastTickAt = 0;
     this.minIntervalMs = 24; // ~40 Hz tracking
     this._lockedUntil = 0;
+  }
+
+  get backend() {
+    return this._klt ? 'Wasm' : 'JS';
+  }
+
+  // Keep tracking in JS during compilation. If the module arrives mid-run,
+  // preserve the last sample and its matching gyro timestamp.
+  async enableWasm() {
+    if (this.w !== 160 || this.h !== 120 || typeof WebAssembly === 'undefined') return false;
+    try {
+      const response = await fetch(new URL('./klt.wasm?v=1', import.meta.url));
+      if (!response.ok) return false;
+      const { instance } = await WebAssembly.instantiate(await response.arrayBuffer());
+      const { memory, FRAMES, RESULT, track_pair } = instance.exports;
+      const n = this.w * this.h;
+      const first = new Float32Array(memory.buffer, FRAMES.value, n);
+      const second = new Float32Array(memory.buffer, FRAMES.value + first.byteLength, n);
+      const result = new Float64Array(memory.buffer, RESULT.value, 2);
+      if (typeof track_pair !== 'function') return false;
+      if (this.hasPrev) first.set(this.prevGray);
+      this.prevGray = first;
+      this.currGray = second;
+      this._klt = { first, result, track_pair };
+      return true;
+    } catch {
+      // Offline cache miss, unsupported engine or CSP. Keep the JS tracker.
+      return false;
+    }
+  }
+
+  _commitFrame(quat, now) {
+    const previous = this.prevGray;
+    this.prevGray = this.currGray;
+    this.currGray = previous;
+    this.prevQuat = quat;
+    this.prevAt = now;
+    this.hasPrev = true;
   }
 
   reset() {
@@ -181,9 +224,9 @@ export class GroundPlaneVIO {
     let gxx = 0;
     let gxy = 0;
     let gyy = 0;
-    const tpl = new Float32Array(49);
-    const ixArr = new Float32Array(49);
-    const iyArr = new Float32Array(49);
+    const tpl = this._template;
+    const ixArr = this._gradientX;
+    const iyArr = this._gradientY;
     let k = 0;
 
     for (let dy = -r; dy <= r; dy++) {
@@ -238,6 +281,24 @@ export class GroundPlaneVIO {
     if (rmse > 26) return null;
     if (Math.hypot(cx - gx, cy - gy) > 10) return null;
     return { x: cx, y: cy };
+  }
+
+  _trackPair(x, y, gx, gy) {
+    const klt = this._klt;
+    if (klt) {
+      try {
+        if (!klt.track_pair(this.prevGray === klt.first ? 0 : 1, x, y, gx, gy)) return null;
+        return { x: klt.result[0], y: klt.result[1] };
+      } catch {
+        // The kernel only reads the two inputs. Retry this point in JS on a trap.
+        this._klt = null;
+      }
+    }
+    const fwd = this._trackPatch(this.prevGray, this.currGray, x, y, gx, gy);
+    if (!fwd) return null;
+    const bwd = this._trackPatch(this.currGray, this.prevGray, fwd.x, fwd.y, x, y);
+    if (!bwd || Math.hypot(bwd.x - x, bwd.y - y) > 0.9) return null;
+    return fwd;
   }
 
   /**
@@ -481,10 +542,7 @@ export class GroundPlaneVIO {
     const qCopy = { x: qMatched.x, y: qMatched.y, z: qMatched.z, w: qMatched.w };
 
     if (!this.hasPrev || !this.prevQuat) {
-      this.prevGray.set(curr);
-      this.prevQuat = qCopy;
-      this.prevAt = now;
-      this.hasPrev = true;
+      this._commitFrame(qCopy, now);
       this.features = [];
       this._seedFeatures(curr);
       return { east: this.east, north: this.north, locked: false, inliers: 0 };
@@ -510,13 +568,9 @@ export class GroundPlaneVIO {
       const pred = this._predictRotatedPixel(f.x, f.y, qRel, tanHalfH, tanHalfV);
       if (!pred) continue;
 
-      // Forward KLT: prev -> curr starting from gyro-predicted pixel
-      const fwd = this._trackPatch(this.prevGray, curr, f.x, f.y, pred.x, pred.y);
+      // Gyro-guided forward KLT and backward consistency check.
+      const fwd = this._trackPair(f.x, f.y, pred.x, pred.y);
       if (!fwd) continue;
-
-      // Backward KLT consistency check: curr -> prev (rejects shadows, moving cars & blur!)
-      const bwd = this._trackPatch(curr, this.prevGray, fwd.x, fwd.y, f.x, f.y);
-      if (!bwd || Math.hypot(bwd.x - f.x, bwd.y - f.y) > 0.9) continue;
 
       nextFeatures.push({ x: fwd.x, y: fwd.y, age: f.age + 1 });
       trackedPairs.push({ fx: f.x, fy: f.y, nx: fwd.x, ny: fwd.y });
@@ -544,9 +598,7 @@ export class GroundPlaneVIO {
       this._seedFeatures(curr);
     }
 
-    this.prevGray.set(curr);
-    this.prevQuat = qCopy;
-    this.prevAt = now;
+    this._commitFrame(qCopy, now);
 
     // Require strong consensus (>= 5 ground features) + reject rapid wrist-whip latency artifacts
     if (dEasts.length >= 5) {
